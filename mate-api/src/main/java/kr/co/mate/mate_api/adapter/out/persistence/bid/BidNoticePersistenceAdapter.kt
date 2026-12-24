@@ -6,21 +6,10 @@ import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeReannounceme
 import kr.co.mate.mate_api.application.port.out.bid.notice.command.BidNoticeUpsertCommand
 import kr.co.mate.mate_api.application.port.out.bid.notice.model.BidNoticeSourceKey
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeUpsertResult
-import kr.co.mate.mate_api.domain.bid.entity.BidNotice
-import kr.co.mate.mate_api.domain.bid.entity.BidNoticeAmountMetadata
-import kr.co.mate.mate_api.domain.bid.entity.BidNoticeEligibilityMetadata
-import kr.co.mate.mate_api.domain.bid.entity.BidNoticeJointSupplyMetadata
-import kr.co.mate.mate_api.domain.bid.entity.BidNoticeProcedureMetadata
-import kr.co.mate.mate_api.domain.bid.entity.ContractMethodDetailSnapshot
-import kr.co.mate.mate_api.domain.bid.entity.RegionalMandatoryJointContractRule
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueCalculationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus
-import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
-import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
-import kr.co.mate.mate_api.domain.common.vo.Money
-import kr.co.mate.mate_api.generated.jooq.tables.records.BidNoticesRecord
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_A_VALUES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES
@@ -45,41 +34,6 @@ class BidNoticePersistenceAdapter internal constructor(
     private val clock: Clock,
     private val userPublicationStore: BidNoticeUserPublicationStore,
 ) : BidNoticePersistencePort {
-    override fun findByBidNtceNoAndBidNtceOrd(
-        bidNtceNo: String,
-        bidNtceOrd: String,
-    ): BidNotice? =
-        dsl
-            .selectFrom(BID_NOTICES)
-            .where(activeCondition())
-            .and(BID_NOTICES.BID_NTCE_NO.eq(bidNtceNo))
-            .and(BID_NOTICES.BID_NTCE_ORD.eq(bidNtceOrd))
-            .fetchOne { it.toDomain() }
-
-    override fun findByBidNtceNoIn(bidNtceNos: List<String>): List<BidNotice> {
-        if (bidNtceNos.isEmpty()) return emptyList()
-
-        return dsl
-            .selectFrom(BID_NOTICES)
-            .where(activeCondition())
-            .and(BID_NOTICES.BID_NTCE_NO.`in`(bidNtceNos))
-            .fetch { it.toDomain() }
-    }
-
-    override fun findByBidNtceNoInAndBidNtceOrdIn(
-        bidNtceNos: List<String>,
-        bidNtceOrds: List<String>,
-    ): List<BidNotice> {
-        if (bidNtceNos.isEmpty() || bidNtceOrds.isEmpty()) return emptyList()
-
-        return dsl
-            .selectFrom(BID_NOTICES)
-            .where(activeCondition())
-            .and(BID_NOTICES.BID_NTCE_NO.`in`(bidNtceNos))
-            .and(BID_NOTICES.BID_NTCE_ORD.`in`(bidNtceOrds))
-            .fetch { it.toDomain() }
-    }
-
     /** 이미 저장된 공고를 잠근 뒤 갱신 여부를 판단하도록, 신규 저장과 기존 공고 갱신을 같은 트랜잭션으로 묶는다. */
     @Transactional
     override fun upsertAll(commands: List<BidNoticeUpsertCommand>): BidNoticeUpsertResult {
@@ -545,96 +499,7 @@ class BidNoticePersistenceAdapter internal constructor(
             .otherwise(BID_NOTICES.DEADLINE_REMINDER_ELIGIBLE_FROM)
     }
 
-    /** 출처 없는 기존 값과 과거 상세도 snapshot에 보존하며, 현재 값 여부는 domain이 판단한다. */
-    private fun BidNoticesRecord.toDomain(): BidNotice =
-        BidNotice(
-            bidNtceNo = required(bidNtceNo, "저장된 공고번호가 없습니다."),
-            bidNtceOrd = required(bidNtceOrd, "저장된 공고차수가 없습니다."),
-            noticeName = required(noticeName, "저장된 공고명이 없습니다."),
-            noticePublishedAt = noticePublishedAt.toApplicationLocalDateTime(),
-            bidQualificationRegistrationDeadlineAt = bidQualificationRegistrationDeadlineAt.toApplicationLocalDateTime(),
-            bidType = bidType.toEnum<BidType>("저장된 공고 유형이 올바르지 않습니다."),
-            status = status.toEnum<BidNoticeStatus>("저장된 공고 상태가 올바르지 않습니다."),
-            noticeChangedAt = noticeChangedAt.toApplicationLocalDateTime(),
-            changeReason = changeReason,
-            bidBeginDate = bidBeginDate.toApplicationLocalDateTime(),
-            bidEndDate = bidEndDate.toApplicationLocalDateTime(),
-            openDate = openDate.toApplicationLocalDateTime(),
-            orderAgencyName = orderAgencyName,
-            noticeAgencyOfficerName = noticeAgencyOfficerName,
-            noticeAgencyOfficerPhone = noticeAgencyOfficerPhone,
-            noticeAgencyOfficerEmail = noticeAgencyOfficerEmail,
-            demandAgencyName = demandAgencyName,
-            demandAgencyOfficerEmail = demandAgencyOfficerEmail,
-            orderingRegionName = orderingRegionName,
-            amountMetadata =
-                BidNoticeAmountMetadata(
-                    budgetAmount = budgetAmount?.let { Money.wons(it) },
-                    estimatedPrice = estimatedPrice?.let { Money.wons(it) },
-                    vatAmount = vatAmount?.let { Money.wons(it) },
-                    priceDecisionMethodName = priceDecisionMethodName,
-                ),
-            procedureMetadata =
-                BidNoticeProcedureMetadata(
-                    referenceNumber = referenceNumber,
-                    successfulBidMethodStandard = successfulBidMethodStandard,
-                    internationalBid = internationalBid,
-                    rebidAllowed = rebidAllowed,
-                    bidSecurityCreditorName = bidSecurityCreditorName,
-                ),
-            eligibilityMetadata =
-                BidNoticeEligibilityMetadata(
-                    performanceCompetition = performanceCompetition,
-                    manufacturingRestrictionRequired = manufacturingRestrictionRequired,
-                    mutualMarketEntryAllowed = mutualMarketEntryAllowed,
-                ),
-            jointSupplyMetadata =
-                BidNoticeJointSupplyMetadata(
-                    methodCode = jointSupplyMethodCode,
-                    methodName = jointSupplyMethodName,
-                    agreementReceiptMethod = jointSupplyAgreementReceiptMethod,
-                    agreementDeadlineAt = jointSupplyAgreementDeadlineAt.toApplicationLocalDateTime(),
-                    regionalMandatoryRule =
-                        regionalMandatoryJointContractRule.toNullableEnum<RegionalMandatoryJointContractRule>(
-                            "저장된 지역의무공동도급 규칙이 올바르지 않습니다.",
-                        ),
-                ),
-            contractMethod = contractMethod.toNullableEnum<ContractMethod>("저장된 계약방법이 올바르지 않습니다."),
-            sourceVersionAt = sourceVersionAt,
-            contractMethodDetailSnapshot =
-                ContractMethodDetailSnapshot(
-                    sourceVersionAt = contractMethodDetailSourceVersionAt,
-                    sourcePayloadId = contractMethodDetailSourcePayloadId,
-                    contractMethod = contractMethodDetailMethod.toNullableEnum<ContractMethod>("저장된 상세 계약방법이 올바르지 않습니다."),
-                    grade = contractMethodGrade?.toInt(),
-                    raw = contractMethodRaw,
-                ),
-            successfulBidMethod = successfulBidMethod,
-            lowerBoundRate = lowerBoundRate,
-            isLocalRestricted = isLocalRestricted ?: false,
-            isIndustryRestricted = isIndustryRestricted ?: false,
-            isSiteExplanationRequired = isSiteExplanationRequired ?: false,
-            isPqRequired = isPqRequired ?: false,
-            isDetailedBid = isDetailedBid ?: false,
-            bidMethod = bidMethod,
-            noticeUrl = noticeUrl,
-        )
-
     private fun LocalDateTime?.toApplicationOffsetDateTime(): OffsetDateTime? = this?.atZone(clock.zone)?.toOffsetDateTime()
-
-    private fun OffsetDateTime?.toApplicationLocalDateTime(): LocalDateTime? = this?.atZoneSameInstant(clock.zone)?.toLocalDateTime()
-
-    private inline fun <reified T : Enum<T>> String?.toEnum(message: String): T =
-        required(this, message).toNullableEnum<T>(message) ?: persistenceError(message)
-
-    private inline fun <reified T : Enum<T>> String?.toNullableEnum(message: String): T? {
-        val value = this ?: return null
-        return try {
-            enumValueOf<T>(value)
-        } catch (exception: IllegalArgumentException) {
-            persistenceError(message)
-        }
-    }
 
     private fun String.toBidType(): BidType =
         try {

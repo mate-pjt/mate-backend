@@ -4,6 +4,7 @@ import kr.co.mate.mate_api.application.port.input.companydocument.BusinessRegist
 import kr.co.mate.mate_api.application.port.input.companydocument.CompanyDocumentProcessingResult
 import kr.co.mate.mate_api.application.port.input.companydocument.GetCompanyDocumentProcessingCommand
 import kr.co.mate.mate_api.application.port.input.companydocument.GetCompanyDocumentProcessingUseCase
+import kr.co.mate.mate_api.application.port.input.companydocument.GetInProgressCompanyDocumentUseCase
 import kr.co.mate.mate_api.application.port.input.companydocument.RetryCompanyDocumentOcrCommand
 import kr.co.mate.mate_api.application.port.input.companydocument.RetryCompanyDocumentOcrResult
 import kr.co.mate.mate_api.application.port.input.companydocument.RetryCompanyDocumentOcrUseCase
@@ -26,6 +27,7 @@ class CompanyDocumentProcessingService(
     private val persistencePort: CompanyDocumentProcessingPersistencePort,
     private val clock: Clock,
 ) : GetCompanyDocumentProcessingUseCase,
+    GetInProgressCompanyDocumentUseCase,
     RetryCompanyDocumentOcrUseCase {
     override fun get(command: GetCompanyDocumentProcessingCommand): CompanyDocumentProcessingResult {
         val snapshot =
@@ -34,6 +36,11 @@ class CompanyDocumentProcessingService(
             ) ?: throw MateException(CompanyDocumentErrorCode.NOT_FOUND)
         return snapshot.toResult(OffsetDateTime.now(clock))
     }
+
+    override fun getInProgress(accountId: Long): CompanyDocumentProcessingResult? =
+        persistencePort
+            .findInProgressProcessing(accountId)
+            ?.toResult(OffsetDateTime.now(clock), requireExtractedFields = false)
 
     override fun retry(command: RetryCompanyDocumentOcrCommand): RetryCompanyDocumentOcrResult {
         val requestedAt = OffsetDateTime.now(clock)
@@ -66,8 +73,14 @@ class CompanyDocumentProcessingService(
         }
     }
 
-    /** 원본 열람 범위와 선택된 판본의 처리 단계에 맞춰 판독값, 회사 확인 정보와 현재 시각 기준 재시도 가능 여부를 결정한다. */
-    private fun CompanyDocumentProcessingSnapshot.toResult(now: OffsetDateTime): CompanyDocumentProcessingResult {
+    /**
+     * 원본 열람 범위와 선택된 판본의 처리 단계에 맞춰 판독값, 회사 확인 정보와 현재 시각 기준 재시도 가능 여부를 결정한다.
+     * @param requireExtractedFields true면 판독을 마쳤는데 판독값이 없는 과거 기록을 판본 충돌로 거절하고, false면 판독값을 null로 둔다.
+     */
+    private fun CompanyDocumentProcessingSnapshot.toResult(
+        now: OffsetDateTime,
+        requireExtractedFields: Boolean = true,
+    ): CompanyDocumentProcessingResult {
         val fields =
             if (canViewOriginal && status in OCR_COMPLETED_STATUSES) {
                 extractedFields?.let {
@@ -78,7 +91,7 @@ class CompanyDocumentProcessingService(
                         it.openingDate,
                         it.businessAddress,
                     )
-                } ?: throw MateException(CompanyDocumentErrorCode.VERSION_CONFLICT)
+                } ?: if (requireExtractedFields) throw MateException(CompanyDocumentErrorCode.VERSION_CONFLICT) else null
             } else {
                 null
             }

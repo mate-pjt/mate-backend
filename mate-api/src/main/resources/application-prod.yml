@@ -35,3 +35,10 @@ mate:
       enabled: true
   runtime:
     scheduling-enabled: true
+
+# 자동 생성 문서에는 관리자·내부 API가 모두 들어 있어 운영에서는 제공하지 않는다. 검토용 문서는 테스트 서버에 있다.
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false

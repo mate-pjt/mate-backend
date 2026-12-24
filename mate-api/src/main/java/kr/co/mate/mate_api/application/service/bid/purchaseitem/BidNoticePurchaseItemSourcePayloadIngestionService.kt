@@ -15,6 +15,7 @@ import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.Na
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobInsertResult
 import kr.co.mate.mate_api.application.service.bid.collectionrange.NaraRangeWriteFenceService
 import kr.co.mate.mate_api.application.service.bid.purchaseitem.event.BidNoticePurchaseItemSourcePayloadReceivedPayload
+import kr.co.mate.mate_api.application.service.nara.countNaraResponseItems
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticePurchaseItemManualCollectionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionMode
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
@@ -28,7 +29,6 @@ import kr.co.mate.mate_api.global.exception.NaraSourcePayloadErrorCode
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
-import tools.jackson.databind.JsonNode
 import java.time.Clock
 import java.time.OffsetDateTime
 
@@ -72,7 +72,7 @@ class BidNoticePurchaseItemSourcePayloadIngestionService(
             )
         }
         jobPort.findByRequestKeyIncludingDeleted(command.requestKey)?.let { return existing(it, command, metadata) }
-        val itemCount = calculateItemCount(command.payloadJson)
+        val itemCount = command.payloadJson.countNaraResponseItems()
         val job =
             jobPort.insertIfAbsent(
                 NaraSourcePayloadJobInsertCommand(
@@ -203,17 +203,6 @@ class BidNoticePurchaseItemSourcePayloadIngestionService(
             command.requestKey != BidNoticePurchaseItemRequestKey.page(manual.directRequestKey, metadata.pageNo)
         ) {
             conflict("수동 요청과 원문 Run, target, 업무 유형 또는 page requestKey가 일치하지 않습니다.")
-        }
-    }
-
-    private fun calculateItemCount(payload: JsonNode): Int {
-        val items = payload.path("response").path("body").path("items")
-        val item = items.path("item")
-        return when {
-            item.isArray -> item.size()
-            item.isObject -> 1
-            items.isArray -> items.size()
-            else -> 0
         }
     }
 

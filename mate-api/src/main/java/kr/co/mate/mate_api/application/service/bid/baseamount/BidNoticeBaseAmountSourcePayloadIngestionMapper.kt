@@ -6,9 +6,9 @@ import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNotice
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeBaseAmountSourcePayloadResult
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.NaraSourcePayloadJobInsertCommand
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobInsertResult
+import kr.co.mate.mate_api.application.service.nara.countNaraResponseItems
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
-import tools.jackson.databind.JsonNode
 import java.time.OffsetDateTime
 
 /** 접수 command의 non-null 업무 유형을 공통 Job 저장 계약에 전달한다. */
@@ -20,7 +20,7 @@ fun BidNoticeBaseAmountSourcePayloadIngestCommand.toJobInsertCommand(savedAt: Of
         collectionOperation = collectionOperation,
         businessType = businessType,
         pageNo = pageNo,
-        itemCount = payloadJson.calculateItemCount(),
+        itemCount = payloadJson.countNaraResponseItems(),
         savedAt = savedAt,
     )
 
@@ -42,7 +42,7 @@ fun BidNoticeBaseAmountSourcePayloadIngestCommand.toInsertCommand(
         requestedBidNtceNo = requestedBidNtceNo,
         requestedBidNtceOrd = requestedBidNtceOrd,
         manualCollectionRequestId = manualCollectionRequestId,
-        itemCount = payloadJson.calculateItemCount(),
+        itemCount = payloadJson.countNaraResponseItems(),
         payloadJson = payloadJson,
         fetchedAt = fetchedAt,
         savedAt = savedAt,
@@ -61,17 +61,6 @@ fun BidNoticeBaseAmountSourcePayloadResult.toIngestResult(
         excludedItemCount = job.excludedItemCount,
         duplicate = job.duplicate,
     )
-
-private fun JsonNode.calculateItemCount(): Int {
-    val items = path("response").path("body").path("items")
-    val item = items.path("item")
-    return when {
-        item.isArray -> item.size()
-        item.isObject -> 1
-        items.isArray -> items.size()
-        else -> 0
-    }
-}
 
 private fun NaraSourcePayloadJobStatus.toIngestStatus(): NaraSourcePayloadJobStatus =
     when (this) {

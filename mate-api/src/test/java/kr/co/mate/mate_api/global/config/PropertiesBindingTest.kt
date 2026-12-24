@@ -1,6 +1,5 @@
 package kr.co.mate.mate_api.global.config
 
-import kr.co.mate.mate_api.global.config.properties.AccountBusinessConnectionEnrichmentJobProperties
 import kr.co.mate.mate_api.global.config.properties.AirflowProperties
 import kr.co.mate.mate_api.global.config.properties.AuthenticationCleanupProperties
 import kr.co.mate.mate_api.global.config.properties.AuthenticationHttpProperties
@@ -221,27 +220,6 @@ class PropertiesBindingTest {
             assertThat(nts.toString()).contains("serviceKey=[REDACTED]")
             assertThat(nara.toString()).contains("serviceKey=[REDACTED]")
         }
-    }
-
-    @Test
-    @DisplayName("번호-only connection 보강 worker 설정은 5분 lease와 bounded scheduler lock을 사용한다")
-    fun accountBusinessConnectionEnrichmentPropertiesBinding() {
-        contextRunner.run { context ->
-            val properties = context.getBean(AccountBusinessConnectionEnrichmentJobProperties::class.java)
-
-            assertThat(properties.leaseDuration).isEqualTo(Duration.ofMinutes(5))
-            assertThat(properties.fixedDelay).isEqualTo(Duration.ofSeconds(1))
-            assertThat(properties.lockAtLeastFor).isEqualTo(Duration.ofMillis(100))
-            assertThat(properties.lockAtMostFor).isEqualTo(Duration.ofMinutes(6))
-        }
-    }
-
-    @Test
-    @DisplayName("번호-only connection 보강 worker lease는 5분을 초과할 수 없다")
-    fun accountBusinessConnectionEnrichmentPropertiesRejectsLongLease() {
-        contextRunner
-            .withPropertyValues("mate.account-business-connection.enrichment-job.lease-duration=301s")
-            .run { context -> assertThat(context).hasFailed() }
     }
 
     @Test

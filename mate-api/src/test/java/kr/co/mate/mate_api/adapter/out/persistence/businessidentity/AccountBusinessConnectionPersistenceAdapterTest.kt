@@ -5,18 +5,10 @@ import kr.co.mate.mate_api.application.port.input.companyregistration.CreateAcco
 import kr.co.mate.mate_api.application.port.input.companyregistration.CreateAccountBusinessConnectionUseCase
 import kr.co.mate.mate_api.application.port.out.companyregistration.AccountBusinessConnectionClearOutcome
 import kr.co.mate.mate_api.application.port.out.companyregistration.AccountBusinessConnectionCreationOutcome
-import kr.co.mate.mate_api.application.port.out.companyregistration.AccountBusinessConnectionEnrichmentPersistencePort
-import kr.co.mate.mate_api.application.port.out.companyregistration.AccountBusinessConnectionIndustryCandidate
 import kr.co.mate.mate_api.application.port.out.companyregistration.AccountBusinessConnectionPersistencePort
-import kr.co.mate.mate_api.application.port.out.companyregistration.ClaimAccountBusinessConnectionEnrichmentCommand
 import kr.co.mate.mate_api.application.port.out.companyregistration.ClearAccountBusinessConnectionPersistenceCommand
-import kr.co.mate.mate_api.application.port.out.companyregistration.CompleteAccountBusinessConnectionEnrichmentCommand
 import kr.co.mate.mate_api.application.port.out.companyregistration.CreateAccountBusinessConnectionPersistenceCommand
-import kr.co.mate.mate_api.application.port.out.companyregistration.FailAccountBusinessConnectionEnrichmentCommand
-import kr.co.mate.mate_api.application.port.out.companyregistration.FailExhaustedConnectionEnrichmentLeaseCommand
-import kr.co.mate.mate_api.application.port.out.companyregistration.ScheduleAccountBusinessConnectionEnrichmentRetryCommand
 import kr.co.mate.mate_api.application.service.companyregistration.CompanyOnboardingRequestDigester
-import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionEnrichmentFailureCategory
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionEnrichmentStatus
 import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentPolicy
@@ -34,7 +26,6 @@ import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
-import java.time.Duration
 import java.time.OffsetDateTime
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -46,9 +37,6 @@ import java.util.concurrent.TimeUnit
 class AccountBusinessConnectionPersistenceAdapterTest {
     @Autowired
     private lateinit var connectionPort: AccountBusinessConnectionPersistencePort
-
-    @Autowired
-    private lateinit var enrichmentPort: AccountBusinessConnectionEnrichmentPersistencePort
 
     @Autowired
     private lateinit var jdbcTemplate: JdbcTemplate
@@ -271,43 +259,6 @@ class AccountBusinessConnectionPersistenceAdapterTest {
     }
 
     @Test
-    fun `첫 Nara 실패는 5초 뒤 같은 job 재시도로 예약하고 connection은 ACTIVE로 유지한다`() {
-        val accountId = insertAccount("retry@example.com")
-        val claim = createLegacyAndClaim(accountId)
-
-        assertThat(
-            enrichmentPort.scheduleRetry(
-                ScheduleAccountBusinessConnectionEnrichmentRetryCommand(
-                    claim.jobId,
-                    claim.connectionId,
-                    claim.leaseOwner,
-                    1,
-                    AccountBusinessConnectionEnrichmentFailureCategory.NARA_UNAVAILABLE,
-                ),
-            ),
-        ).isTrue()
-
-        assertThat(
-            jdbcTemplate.queryForObject(
-                """
-                SELECT EXTRACT(EPOCH FROM (next_attempt_at - updated_at))::INTEGER
-                FROM account_business_connection_enrichment_jobs
-                WHERE id = ?
-                """.trimIndent(),
-                Int::class.java,
-                claim.jobId,
-            ),
-        ).isEqualTo(5)
-        assertThat(
-            jdbcTemplate.queryForObject(
-                "SELECT status FROM account_business_connections WHERE id=?",
-                String::class.java,
-                claim.connectionId,
-            ),
-        ).isEqualTo("ACTIVE")
-    }
-
-    @Test
     fun `이전 연결의 해제 요청이 늦게 도착해도 같은 번호로 다시 만든 연결과 보강 작업을 보존한다`() {
         val accountId = insertAccount("reconnected@example.com")
         val first = create(accountId, UUID.randomUUID()) as AccountBusinessConnectionCreationOutcome.Accepted
@@ -324,11 +275,12 @@ class AccountBusinessConnectionPersistenceAdapterTest {
     }
 
     @Test
-    fun `해제는 context를 삭제하고 job을 취소하며 processing worker의 늦은 완료를 차단한다`() {
+    fun `해제는 context를 삭제하고 남아 있던 옛 보강 job을 취소한다`() {
         val industryId = insertIndustry("1440", "활성 업종")
         val accountId = insertAccount("clear@example.com")
         val accepted = create(accountId, UUID.randomUUID()) as AccountBusinessConnectionCreationOutcome.Accepted
-        val claim = insertClaimedLegacyJob(accepted.current.connection.id)
+        val connectionId = accepted.current.connection.id
+        val jobId = insertClaimedLegacyJob(connectionId)
         jdbcTemplate.update(
             """
             INSERT INTO account_business_connection_filter_contexts
@@ -336,7 +288,7 @@ class AccountBusinessConnectionPersistenceAdapterTest {
                  enriched_at, created_at, updated_at)
             VALUES (?, ?, '1440', '활성 업종', ?, ?, ?)
             """.trimIndent(),
-            claim.connectionId,
+            connectionId,
             industryId,
             NOW,
             NOW,
@@ -351,18 +303,14 @@ class AccountBusinessConnectionPersistenceAdapterTest {
             jdbcTemplate.queryForObject(
                 "SELECT status FROM account_business_connection_enrichment_jobs WHERE id = ?",
                 String::class.java,
-                claim.jobId,
+                jobId,
             ),
         ).isEqualTo(AccountBusinessConnectionEnrichmentStatus.CANCELLED.name)
-        assertThat(
-            enrichmentPort.complete(completion(claim, listOf(candidate(1, "1440", true)))),
-        ).isFalse()
-        assertThat(count("account_business_connection_filter_contexts")).isZero()
         assertThat(
             jdbcTemplate.queryForObject(
                 "SELECT status FROM account_business_connections WHERE id = ?",
                 String::class.java,
-                claim.connectionId,
+                connectionId,
             ),
         ).isEqualTo("CLEARED")
         assertThat(count("account_business_connections")).isEqualTo(1)
@@ -403,131 +351,6 @@ class AccountBusinessConnectionPersistenceAdapterTest {
             ),
         ).isEqualTo("ACTIVE")
         assertThat(count("account_business_connection_filter_contexts")).isEqualTo(1)
-    }
-
-    @Test
-    fun `signup run connection의 네 번째 legacy lease 만료는 회수 대상에서 제외된다`() {
-        val accountId = insertAccount("expired@example.com")
-        val accepted = create(accountId, UUID.randomUUID()) as AccountBusinessConnectionCreationOutcome.Accepted
-        val jobId = insertClaimedLegacyJob(accepted.current.connection.id, 4).jobId
-
-        assertThat(enrichmentPort.failNextExhaustedLease(FailExhaustedConnectionEnrichmentLeaseCommand())).isFalse()
-        assertThat(
-            jdbcTemplate.queryForMap(
-                """
-                SELECT status, attempt_count, last_failure_category
-                FROM account_business_connection_enrichment_jobs
-                WHERE id = ?
-                """.trimIndent(),
-                jobId,
-            ),
-        ).containsEntry("status", "PROCESSING")
-            .containsEntry("attempt_count", 4)
-            .containsEntry("last_failure_category", null)
-    }
-
-    @Test
-    fun `signup run이 있으면 legacy claim과 이미 선점된 retry complete fail을 모두 거부한다`() {
-        val accountId = insertAccount("legacy-fence@example.com")
-        val accepted = create(accountId, UUID.randomUUID()) as AccountBusinessConnectionCreationOutcome.Accepted
-        val jobId = UUID.randomUUID()
-        jdbcTemplate.update(
-            """
-            INSERT INTO account_business_connection_enrichment_jobs
-                (id, connection_id, status, attempt_count, next_attempt_at, created_at, updated_at)
-            VALUES (?, ?, 'PENDING', 0, ?, ?, ?)
-            """.trimIndent(),
-            jobId,
-            accepted.current.connection.id,
-            NOW,
-            NOW,
-            NOW,
-        )
-        assertThat(
-            enrichmentPort.claimNext(ClaimAccountBusinessConnectionEnrichmentCommand(LEASE_OWNER, Duration.ofMinutes(1))),
-        ).isNull()
-        val startedAt = NOW.plusSeconds(1)
-        jdbcTemplate.update(
-            """
-            UPDATE account_business_connection_enrichment_jobs
-            SET status='PROCESSING', attempt_count=1, next_attempt_at=NULL, lease_owner=?, lease_until=?,
-                last_attempt_started_at=?, updated_at=?
-            WHERE id=?
-            """.trimIndent(),
-            LEASE_OWNER,
-            startedAt.plusMinutes(1),
-            startedAt,
-            startedAt,
-            jobId,
-        )
-
-        assertThat(
-            enrichmentPort.scheduleRetry(
-                ScheduleAccountBusinessConnectionEnrichmentRetryCommand(
-                    jobId,
-                    accepted.current.connection.id,
-                    LEASE_OWNER,
-                    1,
-                    AccountBusinessConnectionEnrichmentFailureCategory.NARA_UNAVAILABLE,
-                ),
-            ),
-        ).isFalse()
-        assertThat(
-            enrichmentPort.complete(
-                CompleteAccountBusinessConnectionEnrichmentCommand(
-                    jobId,
-                    accepted.current.connection.id,
-                    LEASE_OWNER,
-                    1,
-                    listOf(candidate(1, "1440", true)),
-                ),
-            ),
-        ).isFalse()
-        assertThat(
-            enrichmentPort.markFailed(
-                FailAccountBusinessConnectionEnrichmentCommand(
-                    jobId,
-                    accepted.current.connection.id,
-                    LEASE_OWNER,
-                    4,
-                    AccountBusinessConnectionEnrichmentFailureCategory.NARA_UNAVAILABLE,
-                ),
-            ),
-        ).isFalse()
-        assertThat(
-            jdbcTemplate.queryForObject(
-                "SELECT status FROM account_business_connection_enrichment_jobs WHERE id=?",
-                String::class.java,
-                jobId,
-            ),
-        ).isEqualTo("PROCESSING")
-        assertThat(count("account_business_connection_filter_contexts")).isZero()
-    }
-
-    @Test
-    fun `signup run이 없는 기존 legacy 네 번째 lease는 기존 정책대로 회수한다`() {
-        val claim = createLegacyAndClaim(insertAccount("legacy-expired@example.com"))
-        jdbcTemplate.update(
-            """
-            UPDATE account_business_connection_enrichment_jobs
-            SET attempt_count=4,
-                last_attempt_started_at=CURRENT_TIMESTAMP - INTERVAL '2 seconds',
-                lease_until=CURRENT_TIMESTAMP - INTERVAL '1 second',
-                updated_at=CURRENT_TIMESTAMP - INTERVAL '2 seconds'
-            WHERE id=?
-            """.trimIndent(),
-            claim.jobId,
-        )
-
-        assertThat(enrichmentPort.failNextExhaustedLease(FailExhaustedConnectionEnrichmentLeaseCommand())).isTrue()
-        assertThat(
-            jdbcTemplate.queryForMap(
-                "SELECT status, attempt_count, last_failure_category FROM account_business_connection_enrichment_jobs WHERE id=?",
-                claim.jobId,
-            ),
-        ).containsEntry("status", "FAILED")
-            .containsEntry("attempt_count", 4)
-            .containsEntry("last_failure_category", "PROCESSING_TIMEOUT")
     }
 
     @Test
@@ -586,61 +409,7 @@ class AccountBusinessConnectionPersistenceAdapterTest {
 
     private fun stepIds() = CompanyProfileEnrichmentPolicy.STEP_ORDER.associateWith { UUID.randomUUID() }
 
-    private fun createLegacyAndClaim(
-        accountId: Long,
-    ): kr.co.mate.mate_api.application.port.out.companyregistration.AccountBusinessConnectionEnrichmentClaim {
-        val connectionId = insertLegacyConnection(accountId)
-        jdbcTemplate.update(
-            """
-            INSERT INTO account_business_connection_enrichment_jobs
-                (id, connection_id, status, attempt_count, next_attempt_at, created_at, updated_at)
-            VALUES (?, ?, 'PENDING', 0, ?, ?, ?)
-            """.trimIndent(),
-            UUID.randomUUID(),
-            connectionId,
-            NOW,
-            NOW,
-            NOW,
-        )
-        return requireNotNull(
-            enrichmentPort.claimNext(
-                ClaimAccountBusinessConnectionEnrichmentCommand(LEASE_OWNER, Duration.ofMinutes(1)),
-            ),
-        )
-    }
-
-    private fun insertLegacyConnection(accountId: Long): UUID {
-        jdbcTemplate.update(
-            """
-            INSERT INTO business_identities(business_number, status, created_at, updated_at)
-            VALUES (?, 'UNVERIFIED', ?, ?)
-            ON CONFLICT (business_number) DO NOTHING
-            """.trimIndent(),
-            BUSINESS_NUMBER.value,
-            NOW,
-            NOW,
-        )
-        val connectionId = UUID.randomUUID()
-        jdbcTemplate.update(
-            """
-            INSERT INTO account_business_connections
-                (id, account_id, business_number, status, source, connected_at, created_at, updated_at)
-            VALUES (?, ?, ?, 'ACTIVE', 'NUMBER_ONLY', ?, ?, ?)
-            """.trimIndent(),
-            connectionId,
-            accountId,
-            BUSINESS_NUMBER.value,
-            NOW,
-            NOW,
-            NOW,
-        )
-        return connectionId
-    }
-
-    private fun insertClaimedLegacyJob(
-        connectionId: UUID,
-        attemptCount: Int = 1,
-    ): kr.co.mate.mate_api.application.port.out.companyregistration.AccountBusinessConnectionEnrichmentClaim {
+    private fun insertClaimedLegacyJob(connectionId: UUID): UUID {
         val jobId = UUID.randomUUID()
         val startedAt = NOW.plusSeconds(1)
         jdbcTemplate.update(
@@ -648,30 +417,22 @@ class AccountBusinessConnectionPersistenceAdapterTest {
             INSERT INTO account_business_connection_enrichment_jobs
                 (id, connection_id, status, attempt_count, next_attempt_at, lease_owner, lease_until,
                  last_attempt_started_at, created_at, updated_at)
-            VALUES (?, ?, 'PROCESSING', ?, NULL, ?, ?, ?, ?, ?)
+            VALUES (?, ?, 'PROCESSING', 1, NULL, ?, ?, ?, ?, ?)
             """.trimIndent(),
             jobId,
             connectionId,
-            attemptCount,
             LEASE_OWNER,
             startedAt.plusSeconds(1),
             startedAt,
             NOW,
             startedAt,
         )
-        return kr.co.mate.mate_api.application.port.out.companyregistration.AccountBusinessConnectionEnrichmentClaim(
-            jobId,
-            connectionId,
-            LEASE_OWNER,
-            attemptCount,
-            startedAt.plusSeconds(1),
-            BUSINESS_NUMBER.value,
-        )
+        return jobId
     }
 
     private fun completeSignupNara(
         accountId: Long,
-        candidates: List<AccountBusinessConnectionIndustryCandidate>,
+        candidates: List<ObservedIndustry>,
     ) {
         val accepted = create(accountId, UUID.randomUUID()) as AccountBusinessConnectionCreationOutcome.Accepted
         val runId = accepted.current.enrichmentRun.id
@@ -763,22 +524,11 @@ class AccountBusinessConnectionPersistenceAdapterTest {
         )
     }
 
-    private fun completion(
-        claim: kr.co.mate.mate_api.application.port.out.companyregistration.AccountBusinessConnectionEnrichmentClaim,
-        candidates: List<AccountBusinessConnectionIndustryCandidate>,
-    ) = CompleteAccountBusinessConnectionEnrichmentCommand(
-        claim.jobId,
-        claim.connectionId,
-        claim.leaseOwner,
-        claim.attemptCount,
-        candidates,
-    )
-
     private fun candidate(
         order: Int,
         code: String,
         representative: Boolean,
-    ) = AccountBusinessConnectionIndustryCandidate(order, code, "나라장터 업종 $code", representative)
+    ) = ObservedIndustry(order, code, "나라장터 업종 $code", representative)
 
     private fun insertAccount(email: String): Long =
         requireNotNull(
@@ -827,6 +577,13 @@ class AccountBusinessConnectionPersistenceAdapterTest {
             *V55_ANCHOR_CODES.toTypedArray(),
         )
     }
+
+    private data class ObservedIndustry(
+        val registrationOrder: Int,
+        val code: String,
+        val sourceName: String?,
+        val representative: Boolean,
+    )
 
     private companion object {
         val V55_ANCHOR_CODES = listOf("4989", "4991", "4992", "4993", "4995", "4998", "4999", "6201", "6202", "6203")
