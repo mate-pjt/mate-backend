@@ -33,7 +33,7 @@ class BidPriceConditionPersistenceAdapterTest {
     }
 
     @Test
-    fun `공고의 하한율과 추정가격, 공개된 기초금액을 분류마다 읽는다`() {
+    fun `공고의 하한율과 추정가격, 기초금액을 분류마다 읽고 0원은 비워 둔다`() {
         val noticeId = insertNotice("GOODS")
         insertBaseAmount(noticeId, classificationNo = "2", amount = "20.5", cost = null)
         insertBaseAmount(noticeId, classificationNo = "1", amount = "10", cost = 0)
@@ -49,7 +49,7 @@ class BidPriceConditionPersistenceAdapterTest {
         assertThat(source.baseAmounts)
             .usingRecursiveComparison()
             .withComparatorForType(BigDecimal::compareTo, BigDecimal::class.java)
-            .isEqualTo(mapOf("1" to baseAmountOf("10"), "2" to baseAmountOf("20.5")))
+            .isEqualTo(mapOf("1" to baseAmountOf("10"), "2" to baseAmountOf("20.5"), "3" to baseAmountOf(null)))
     }
 
     @Test
@@ -70,7 +70,7 @@ class BidPriceConditionPersistenceAdapterTest {
         assertThat(port.find(noticeId)).isNull()
     }
 
-    private fun baseAmountOf(amount: String) = BaseAmount(BigDecimal(amount), null, BigDecimal("-2"), BigDecimal("2"))
+    private fun baseAmountOf(amount: String?) = BaseAmount(amount?.let(::BigDecimal), null, BigDecimal("-2"), BigDecimal("2"))
 
     private fun insertNotice(businessType: String): Long =
         requireNotNull(

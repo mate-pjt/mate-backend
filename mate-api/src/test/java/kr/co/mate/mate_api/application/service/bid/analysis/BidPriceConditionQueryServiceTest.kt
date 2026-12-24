@@ -49,6 +49,10 @@ class BidPriceConditionQueryServiceTest {
         assertThat(oneUnpublished.baseAmount).isNull()
         assertThat(oneUnpublished.reservePriceRangeEndRate).isNull()
         assertThat(goodsConditions(emptyList()).baseAmount).isNull()
+        // 금액은 아직 0원이어도 범위를 먼저 공개한 분류는 범위를 견줄 수 있다.
+        val rangeOnly = goodsConditions(listOf("1", "2"), "1" to MILLION, "2" to null)
+        assertThat(rangeOnly.baseAmount).isNull()
+        assertThat(rangeOnly.reservePriceRangeEndRate).isEqualByComparingTo("2.5")
     }
 
     @Test
@@ -80,7 +84,7 @@ class BidPriceConditionQueryServiceTest {
 
     private fun goodsConditions(
         classificationNos: List<String>,
-        vararg published: Pair<String, BigDecimal>,
+        vararg published: Pair<String, BigDecimal?>,
     ): BidPriceConditionResult {
         val baseAmounts: Map<String?, BaseAmount> = published.associate { (no, amount) -> no to BASE_AMOUNT.copy(amount = amount) }
         return service(CONSTRUCTION.copy(businessType = BidType.GOODS, baseAmounts = baseAmounts), classificationNos).getConditions(7)

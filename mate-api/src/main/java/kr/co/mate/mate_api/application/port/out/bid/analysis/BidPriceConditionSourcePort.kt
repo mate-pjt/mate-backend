@@ -21,11 +21,12 @@ data class BidPriceConditionReadModel(
     val lowerLimitRate: BigDecimal?,
     /** 공사의 A값 합계. A값이 없거나 공사가 아닌 공고는 0, 있는지 아직 확인하지 못한 공사는 null이다. */
     val aValue: BigDecimal?,
-    /** 금액이 공개된 기초금액. 물품·용역은 입찰분류번호마다 하나씩, 공사는 null 하나로 찾는다. */
+    /** 저장된 기초금액. 물품·용역은 입찰분류번호마다 하나씩, 공사는 null 하나로 찾는다. */
     val baseAmounts: Map<String?, BaseAmount>,
 ) {
     data class BaseAmount(
-        val amount: BigDecimal,
+        /** 0원으로 저장된 금액은 아직 공개되지 않은 것이므로 null이다. 이때도 예비가격 범위는 있을 수 있다. */
+        val amount: BigDecimal?,
         val pureConstructionCost: BigDecimal?,
         /** 예비가격 범위의 시작과 끝(기초금액 대비 %). 예: -3, 3 */
         val reservePriceRangeBeginRate: BigDecimal?,
