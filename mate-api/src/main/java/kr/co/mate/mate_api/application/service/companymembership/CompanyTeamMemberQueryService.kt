@@ -134,8 +134,11 @@ class CompanyTeamMemberQueryService(
                     canChangePosition = false,
                     canRemove = false,
                     canSelfDemote = false,
-                    // 조회 전용 구성원은 관리자 수에 들어 있지 않으므로 남는 관리자가 한 명이면 충분하다.
-                    canLeave = isSelf && actor.mayLeave && activeAdminCount >= 1,
+                    // 검토 대상은 관리자 수에 없고 검토 중 새로 가입한 관리자는 있으므로, 본인을 뺀 관리자가 남는지 센다.
+                    canLeave =
+                        isSelf &&
+                            actor.mayLeave &&
+                            memberships.countActiveAdminsExcept(actor.membership.companyId, membershipId) > 0,
                     canRequestPermissionChange = false,
                     canRequestPositionChange = false,
                     canRequestRemoval = false,

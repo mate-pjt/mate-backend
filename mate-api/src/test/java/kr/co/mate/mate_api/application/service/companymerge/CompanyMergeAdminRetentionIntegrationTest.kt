@@ -5,6 +5,7 @@ import kr.co.mate.mate_api.adapter.input.web.companymerge.CompanyMergeController
 import kr.co.mate.mate_api.application.port.input.auth.AccountPrincipal
 import kr.co.mate.mate_api.application.port.input.companymembership.CompanyMembershipCommandUseCase
 import kr.co.mate.mate_api.application.port.input.companymembership.CompanyMembershipLeaveCommand
+import kr.co.mate.mate_api.application.port.input.companymembership.CompanyMembershipRemoveCommand
 import kr.co.mate.mate_api.application.port.input.companymembership.CompanyMembershipSelfDemotionCommand
 import kr.co.mate.mate_api.application.port.input.companymembership.CompanyTeamMemberDetailQuery
 import kr.co.mate.mate_api.application.port.input.companymembership.CompanyTeamMemberQueryUseCase
@@ -18,6 +19,7 @@ import kr.co.mate.mate_api.application.port.input.companymerge.GetCompanyMergeCa
 import kr.co.mate.mate_api.application.port.input.companymerge.ReviewCompanyMergeUseCase
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipPort
 import kr.co.mate.mate_api.application.port.out.companymembership.command.CompanyMembershipInsertCommand
+import kr.co.mate.mate_api.application.port.out.companymembership.command.CompanyMembershipPermissionReplaceCommand
 import kr.co.mate.mate_api.application.port.out.companymembership.result.CompanyMembershipRecord
 import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergeCommandPersistencePort
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipStatus
@@ -169,6 +171,47 @@ class CompanyMergeAdminRetentionIntegrationTest {
         assertThat(review.finalize(f.finalization(fixtures.revision(f))).status).isEqualTo(CompanyMergeCaseStatus.FINALIZED)
         assertThat(memberships.findById(leaver.id)?.status).isEqualTo(CompanyMembershipStatus.LEFT)
         assertThat(memberships.findById(staying.id)?.status).isEqualTo(CompanyMembershipStatus.REMOVED)
+    }
+
+    @Test
+    fun `구성원 검토 중 최초 인증자가 내보낸 구성원도 검토 대상에서 빠지고 남은 검토를 끝낼 수 있다`() {
+        val f = fixtures.create()
+        val removed = f.sources.first()
+        val staying = f.sources.last()
+        val viewer = CompanyPermissionPresetRegistry.permissionsFor(CompanyPermissionPreset.VIEWER)
+        // 관리자를 내보내려면 상대의 승인이 필요하므로 바로 내보낼 수 있는 일반 구성원으로 바꾼다.
+        memberships.replacePermissions(CompanyMembershipPermissionReplaceCommand(removed.id, 1L, viewer, OffsetDateTime.now()))
+        val revision = fixtures.revision(f)
+
+        val result = mutations.remove(CompanyMembershipRemoveCommand(f.reviewer.accountId, removed.id, 2L))
+
+        assertThat(result.status).isEqualTo(CompanyMembershipStatus.REMOVED)
+        assertThat(fixtures.revision(f)).isGreaterThan(revision)
+        review.decideMember(
+            DecideCompanyMergeMemberCommand(
+                f.reviewer.accountId,
+                f.target,
+                f.caseId,
+                staying.id,
+                fixtures.revision(f),
+                CompanyMergeMemberReviewDecision.REJECT,
+                null,
+            ),
+        )
+        assertThat(review.finalize(f.finalization(fixtures.revision(f))).status).isEqualTo(CompanyMergeCaseStatus.FINALIZED)
+    }
+
+    @Test
+    fun `검토 중 새로 가입한 관리자가 마지막 관리자이면 나갈 수 없다고 표시하고 실제 요청도 거절한다`() {
+        val f = fixtures.create()
+        val joined = fixtures.addAdmin(f)
+        val query = CompanyTeamMemberDetailQuery(joined.accountId, f.target, joined.id)
+        assertThat(team.get(query).capabilities.canLeave).isTrue()
+
+        mutations.selfDemote(f.demotion())
+
+        assertThat(team.get(query).capabilities.canLeave).isFalse()
+        assertCm006 { mutations.leave(CompanyMembershipLeaveCommand(joined.accountId, joined.id, 1L)) }
     }
 
     @Test
