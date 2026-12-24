@@ -654,8 +654,8 @@ class AccountWithdrawalPersistenceAdapterTest {
     }
 
     @ParameterizedTest
-    @ValueSource(booleans = [true, false])
-    fun `한 명뿐이면 회사와 계정을 함께 비활성화하고 닫힌 회사의 대표자명과 주소, 전화번호만 지운다`(verified: Boolean) {
+    @ValueSource(strings = ["VERIFIED", "LEGACY", "UNVERIFIED"])
+    fun `한 명뿐이면 회사와 계정을 함께 비활성화하고 닫힌 회사의 대표자명과 주소, 전화번호만 지운다`(verificationStatus: String) {
         val owner = account()
         val companyId = company()
         val otherCompanyId = company()
@@ -668,19 +668,25 @@ class AccountWithdrawalPersistenceAdapterTest {
             otherCompanyId,
         )
         join(owner, companyId, CompanyPermissionPreset.ADMIN)
-        if (!verified) jdbc.update("UPDATE companies SET verification_status='UNVERIFIED' WHERE id=?", companyId)
-        jdbc.update(
-            """
-            INSERT INTO business_identities(business_number,status,verified_company_id,unverified_company_id,created_at,updated_at)
-            SELECT business_number,?,CASE WHEN ? THEN id END,CASE WHEN NOT ? THEN id END,now(),now() FROM companies WHERE id=?
-            """.trimIndent(),
-            if (verified) "VERIFIED" else "UNVERIFIED",
-            verified,
-            verified,
-            companyId,
-        )
+        if (verificationStatus == "VERIFIED") {
+            verifyWithDocument(companyId, owner.accountId)
+        } else {
+            val legacy = verificationStatus == "LEGACY"
+            jdbc.update("UPDATE companies SET verification_status=? WHERE id=?", verificationStatus, companyId)
+            jdbc.update(
+                """
+                INSERT INTO business_identities(business_number,status,verified_company_id,unverified_company_id,created_at,updated_at)
+                SELECT business_number,?,CASE WHEN ? THEN id END,CASE WHEN NOT ? THEN id END,now(),now() FROM companies WHERE id=?
+                """.trimIndent(),
+                if (legacy) "VERIFIED" else "UNVERIFIED",
+                legacy,
+                legacy,
+                companyId,
+            )
+        }
         invite(companyId, owner.accountId, "next-$companyId@example.invalid")
         val before = jdbc.queryForMap("SELECT * FROM companies WHERE id=?", companyId)
+        assertThat(before["verification_status"]).isEqualTo(verificationStatus)
         val otherBefore = jdbc.queryForMap("SELECT * FROM companies WHERE id=?", otherCompanyId)
 
         withdrawal.withdraw(owner)
@@ -692,7 +698,7 @@ class AccountWithdrawalPersistenceAdapterTest {
         // 미인증 회사만 대표자명을 비울 수 있다.
         val erased =
             mapOf("phone" to null, "zip_code" to null, "base_address" to null, "detail_address" to null) +
-                ("representative_name" to if (verified) "삭제된 정보" else null)
+                ("representative_name" to if (verificationStatus == "UNVERIFIED") null else "삭제된 정보")
         val closedAt = setOf("deleted_at", "updated_at")
         assertThat(company - closedAt).isEqualTo(before + erased - closedAt)
         assertThat(jdbc.queryForMap("SELECT * FROM companies WHERE id=?", otherCompanyId)).isEqualTo(otherBefore)
