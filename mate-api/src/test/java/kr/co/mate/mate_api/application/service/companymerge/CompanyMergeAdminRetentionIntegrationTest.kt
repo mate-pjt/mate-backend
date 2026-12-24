@@ -235,10 +235,11 @@ class CompanyMergeAdminRetentionIntegrationTest {
         assertThat(fixtures.snapshot()).isEqualTo(before)
     }
 
-    @Test
-    fun `최초 인증자는 다른 관리자가 있어도 구성원 검토를 끝내기 전에는 나갈 수 없다`() {
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `최초 인증자는 다른 관리자가 있든 없든 구성원 검토를 끝내기 전에는 나갈 수 없다`(hasOtherAdmin: Boolean) {
         val f = fixtures.create()
-        fixtures.addAdmin(f)
+        if (hasOtherAdmin) fixtures.addAdmin(f)
         val query = CompanyTeamMemberDetailQuery(f.reviewer.accountId, f.target, f.reviewer.id)
         val before = fixtures.snapshot()
 
