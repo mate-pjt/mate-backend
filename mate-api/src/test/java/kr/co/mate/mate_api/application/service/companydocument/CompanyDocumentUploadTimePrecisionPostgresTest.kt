@@ -43,6 +43,7 @@ class CompanyDocumentUploadTimePrecisionPostgresTest {
     private lateinit var persistence: CompanyDocumentUploadPersistenceAdapter
     private lateinit var storage: RecordingStorage
     private var accountId = 0L
+    private val ticketIssuer get() = CompanyDocumentUploadTicketIssuer(persistence, storage)
 
     @BeforeAll
     fun openDatabase() {
@@ -183,17 +184,17 @@ class CompanyDocumentUploadTimePrecisionPostgresTest {
         val key = UUID.randomUUID()
         if (!replacement) {
             return { now ->
-                CreateCompanyDocumentService(persistence, storage, clock(now))
+                CreateCompanyDocumentService(persistence, storage, ticketIssuer, clock(now))
                     .create(CreateCompanyDocumentCommand(accountId, key, UPLOAD))
             }
         }
         val current =
-            CreateCompanyDocumentService(persistence, storage, clock(BASE.minusHours(1)))
+            CreateCompanyDocumentService(persistence, storage, ticketIssuer, clock(BASE.minusHours(1)))
                 .create(CreateCompanyDocumentCommand(accountId, UUID.randomUUID(), UPLOAD))
         storage.durations.clear()
         val command = CreateCompanyDocumentVersionCommand(accountId, current.documentId, current.versionId, key, UPLOAD)
         return { now ->
-            CreateCompanyDocumentVersionService(persistence, persistence, storage, clock(now)).create(command)
+            CreateCompanyDocumentVersionService(persistence, storage, ticketIssuer, clock(now)).create(command)
         }
     }
 
