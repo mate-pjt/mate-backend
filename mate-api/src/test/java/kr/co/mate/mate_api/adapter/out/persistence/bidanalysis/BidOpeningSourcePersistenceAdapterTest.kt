@@ -44,7 +44,7 @@ class BidOpeningSourcePersistenceAdapterTest {
         insertReservePrice(resultId, number = 2, price = "200.50", isDrawn = true, drawCount = 7)
         insertReservePrice(resultId, number = 1, price = "100")
         insertReservePrice(resultId, number = 3, price = "300", isDeleted = true)
-        insertParticipant(resultId, order = 1, rank = "1", name = "가", amount = "95.5", remark = "정상")
+        insertParticipant(resultId, order = 1, rank = "1", name = "가", amount = "95.5", remark = "정상", businessNo = "999-00-00001")
         insertParticipant(resultId, order = 2, rank = null, name = "나", amount = null, remark = "서류미제출")
         insertParticipant(resultId, order = 3, rank = "2", name = "지운 업체", amount = "99", remark = "정상", isDeleted = true)
 
@@ -62,6 +62,7 @@ class BidOpeningSourcePersistenceAdapterTest {
         assertThat(source.participants.map { Triple(it.openingRank, it.companyName, it.resultRemark) })
             .containsExactly(Triple(1, "가", "정상"), Triple(null, "나", "서류미제출"))
         assertThat(source.participants.map { it.bidAmount }).containsExactly(BigDecimal("95.50"), null)
+        assertThat(source.participants.map { it.businessNumber }).containsExactly("9990000001", null)
     }
 
     @ParameterizedTest(name = "{0} {1} → {2}")
@@ -206,13 +207,14 @@ class BidOpeningSourcePersistenceAdapterTest {
         amount: String?,
         remark: String,
         isDeleted: Boolean = false,
+        businessNo: String? = null,
     ) {
         jdbc.update(
             """
             INSERT INTO bid_notice_result_participants
-                (bid_result_id, source_row_order, opening_rank, participant_name, bid_amount, result_remark,
+                (bid_result_id, source_row_order, opening_rank, participant_name, bid_amount, result_remark, participant_business_no,
                  last_source_payload_id, last_target_id, source_operation, deleted_at)
-            VALUES (?, ?, ?, ?, ?::numeric, ?, 1, 1, 'GET_OPENG_RESULT_LIST_INFO_OPENG_COMPT', CASE WHEN ? THEN now() END)
+            VALUES (?, ?, ?, ?, ?::numeric, ?, ?, 1, 1, 'GET_OPENG_RESULT_LIST_INFO_OPENG_COMPT', CASE WHEN ? THEN now() END)
             """,
             resultId,
             order,
@@ -220,6 +222,7 @@ class BidOpeningSourcePersistenceAdapterTest {
             name,
             amount,
             remark,
+            businessNo,
             isDeleted,
         )
     }
