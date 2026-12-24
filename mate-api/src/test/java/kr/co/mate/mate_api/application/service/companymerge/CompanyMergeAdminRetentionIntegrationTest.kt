@@ -138,6 +138,61 @@ class CompanyMergeAdminRetentionIntegrationTest {
         assertThat(fixtures.snapshot()).isEqualTo(beforeReplay)
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `구성원 검토 중 기존 구성원이 나가면 검토 대상에서 빠지고 남은 검토를 끝낼 수 있다`(decided: Boolean) {
+        val f = fixtures.create()
+        if (decided) fixtures.decide(f, CompanyPermissionPreset.ADMIN, setOf())
+        val leaver = f.sources.first()
+        val staying = f.sources.last()
+        val revision = fixtures.revision(f)
+        assertThat(team.get(CompanyTeamMemberDetailQuery(leaver.accountId, f.target, leaver.id)).capabilities.canLeave).isTrue()
+        assertThat(team.get(CompanyTeamMemberDetailQuery(leaver.accountId, f.target, staying.id)).capabilities.canLeave).isFalse()
+
+        val left = mutations.leave(CompanyMembershipLeaveCommand(leaver.accountId, leaver.id, 1L))
+
+        assertThat(left.status).isEqualTo(CompanyMembershipStatus.LEFT)
+        assertThat(fixtures.revision(f)).isGreaterThan(revision)
+        if (!decided) {
+            review.decideMember(
+                DecideCompanyMergeMemberCommand(
+                    f.reviewer.accountId,
+                    f.target,
+                    f.caseId,
+                    staying.id,
+                    fixtures.revision(f),
+                    CompanyMergeMemberReviewDecision.REJECT,
+                    null,
+                ),
+            )
+        }
+        assertThat(review.finalize(f.finalization(fixtures.revision(f))).status).isEqualTo(CompanyMergeCaseStatus.FINALIZED)
+        assertThat(memberships.findById(leaver.id)?.status).isEqualTo(CompanyMembershipStatus.LEFT)
+        assertThat(memberships.findById(staying.id)?.status).isEqualTo(CompanyMembershipStatus.REMOVED)
+    }
+
+    @Test
+    fun `구성원 검토 중에도 기존 구성원의 다른 회사 변경은 계속 막는다`() {
+        val f = fixtures.create()
+        val member = f.sources.first()
+        val before = fixtures.snapshot()
+
+        val error =
+            assertThrows<MateException> {
+                mutations.selfDemote(
+                    CompanyMembershipSelfDemotionCommand(
+                        member.accountId,
+                        member.id,
+                        1L,
+                        CompanyPermissionPresetRegistry.viewerPermissions.map { it.name },
+                    ),
+                )
+            }
+
+        assertThat(error.errorCode).isEqualTo(CompanyMergeErrorCode.COMPANY_CHANGE_LOCKED)
+        assertThat(fixtures.snapshot()).isEqualTo(before)
+    }
+
     @Test
     fun `snapshot 밖 정상 가입 관리자가 있으면 검토 중에도 자기 축소를 허용한다`() {
         val f = fixtures.create()
