@@ -158,6 +158,16 @@ class AccountWithdrawalPersistenceAdapter(
         closedAt: OffsetDateTime,
     ): Boolean {
         if (!scheduleDocumentPurge(companyId, closedAt)) return false
+        dsl
+            .update(COMPANIES)
+            // 미인증 회사가 아니면 대표자명이 꼭 있어야 하므로 내용만 바꾼다.
+            .set(COMPANIES.REPRESENTATIVE_NAME, DSL.`when`(COMPANIES.VERIFICATION_STATUS.ne("UNVERIFIED"), ERASED_TEXT))
+            .setNull(COMPANIES.PHONE)
+            .setNull(COMPANIES.ZIP_CODE)
+            .setNull(COMPANIES.BASE_ADDRESS)
+            .setNull(COMPANIES.DETAIL_ADDRESS)
+            .where(COMPANIES.ID.eq(companyId))
+            .execute()
         val invitations = COMPANY_MEMBERSHIP_INVITATIONS
         dsl
             .update(invitations)

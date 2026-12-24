@@ -2,6 +2,8 @@ package kr.co.mate.mate_api.adapter.out.persistence.account
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.application.port.input.account.WithdrawAccountUseCase
+import kr.co.mate.mate_api.application.port.input.adminnotification.AdminNotificationDispatchUseCase
+import kr.co.mate.mate_api.application.port.input.adminnotification.ConfirmAdminNotificationCommand
 import kr.co.mate.mate_api.application.port.input.auth.AccountPrincipal
 import kr.co.mate.mate_api.application.port.input.bid.personalfilter.ImportCompanyPersonalBidNoticeFilterCommand
 import kr.co.mate.mate_api.application.port.input.bid.personalfilter.PersonalBidNoticeFilterUseCase
@@ -18,6 +20,10 @@ import kr.co.mate.mate_api.application.port.out.companyregistration.ClearAccount
 import kr.co.mate.mate_api.application.port.out.companyregistration.CreateAccountBusinessConnectionPersistenceCommand
 import kr.co.mate.mate_api.application.service.companydocument.ProcessCompanyDocumentPurgeService
 import kr.co.mate.mate_api.application.service.companyregistration.CompanyOnboardingRequestDigester
+import kr.co.mate.mate_api.domain.adminnotification.AdminNotificationActor
+import kr.co.mate.mate_api.domain.adminnotification.AdminNotificationContent
+import kr.co.mate.mate_api.domain.adminnotification.AdminNotificationTarget
+import kr.co.mate.mate_api.domain.adminnotification.AdminNotificationTargetType
 import kr.co.mate.mate_api.domain.bid.personalfilter.PersonalBidNoticeFilter
 import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
 import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentUpload
@@ -25,6 +31,7 @@ import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermissionPrese
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionPresetRegistry
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentPolicy
 import kr.co.mate.mate_api.global.config.properties.CompanyDocumentCleanupProperties
+import kr.co.mate.mate_api.global.exception.AdminNotificationErrorCode
 import kr.co.mate.mate_api.global.exception.AuthenticationErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyMembershipErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyMergeErrorCode
@@ -84,6 +91,8 @@ class AccountWithdrawalPersistenceAdapterTest {
     @Autowired private lateinit var transactionManager: PlatformTransactionManager
 
     @Autowired private lateinit var purges: CompanyDocumentPurgePersistencePort
+
+    @Autowired private lateinit var notifications: AdminNotificationDispatchUseCase
 
     @Test
     fun `직접 올린 사진은 탈퇴가 확정될 때만 파일 삭제를 예약한다`() {
@@ -646,9 +655,18 @@ class AccountWithdrawalPersistenceAdapterTest {
 
     @ParameterizedTest
     @ValueSource(booleans = [true, false])
-    fun `한 명뿐이면 회사 기본 정보를 보존하며 회사와 계정을 동시에 비활성화한다`(verified: Boolean) {
+    fun `한 명뿐이면 회사와 계정을 함께 비활성화하고 닫힌 회사의 대표자명과 주소, 전화번호만 지운다`(verified: Boolean) {
         val owner = account()
         val companyId = company()
+        val otherCompanyId = company()
+        jdbc.update(
+            """
+            UPDATE companies SET phone='02-0000-0000',zip_code='00000',base_address='합성 주소',detail_address='합성 상세 주소',
+                logo_url='https://example.invalid/logo.png',employee_scale='합성 규모',established_year=2020 WHERE id IN (?,?)
+            """.trimIndent(),
+            companyId,
+            otherCompanyId,
+        )
         join(owner, companyId, CompanyPermissionPreset.ADMIN)
         if (!verified) jdbc.update("UPDATE companies SET verification_status='UNVERIFIED' WHERE id=?", companyId)
         jdbc.update(
@@ -662,6 +680,8 @@ class AccountWithdrawalPersistenceAdapterTest {
             companyId,
         )
         invite(companyId, owner.accountId, "next-$companyId@example.invalid")
+        val before = jdbc.queryForMap("SELECT * FROM companies WHERE id=?", companyId)
+        val otherBefore = jdbc.queryForMap("SELECT * FROM companies WHERE id=?", otherCompanyId)
 
         withdrawal.withdraw(owner)
 
@@ -669,7 +689,13 @@ class AccountWithdrawalPersistenceAdapterTest {
         assertThat(status("SELECT status FROM accounts WHERE id=?", owner.accountId)).isEqualTo("WITHDRAWN")
         val company = jdbc.queryForMap("SELECT * FROM companies WHERE id=?", companyId)
         assertThat(company["deleted_at"]).isNotNull()
-        assertThat(company["representative_name"]).isEqualTo("합성 대표")
+        // 미인증 회사만 대표자명을 비울 수 있다.
+        val erased =
+            mapOf("phone" to null, "zip_code" to null, "base_address" to null, "detail_address" to null) +
+                ("representative_name" to if (verified) "삭제된 정보" else null)
+        val closedAt = setOf("deleted_at", "updated_at")
+        assertThat(company - closedAt).isEqualTo(before + erased - closedAt)
+        assertThat(jdbc.queryForMap("SELECT * FROM companies WHERE id=?", otherCompanyId)).isEqualTo(otherBefore)
         val identity = jdbc.queryForMap("SELECT * FROM business_identities WHERE business_number=?", company["business_number"])
         assertThat(identity["verified_company_id"]).isNull()
         assertThat(identity["unverified_company_id"]).isNull()
@@ -802,6 +828,41 @@ class AccountWithdrawalPersistenceAdapterTest {
             listOf("탈퇴한 사용자"),
         )
         assertThat(copiedProfiles(other.accountId)).hasSize(4).isEqualTo(kept)
+    }
+
+    @Test
+    fun `탈퇴와 겹친 관리자 알림 발송은 탈퇴가 끝난 뒤 대상을 다시 확인해 이름을 남기지 않는다`() {
+        val member = account()
+        val command =
+            ConfirmAdminNotificationCommand(
+                UUID.randomUUID(),
+                AdminNotificationTarget(AdminNotificationTargetType.ACCOUNT, accountId = member.accountId),
+                AdminNotificationContent("합성 제목", "합성 본문", "/notices"),
+                null,
+                AdminNotificationActor("synthetic", null),
+            )
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val future =
+                TransactionTemplate(transactionManager).execute {
+                    withdrawal.withdraw(member)
+                    val request = executor.submit<Result<Any>> { runCatching { notifications.confirm(command) } }
+                    awaitBlockedRequest(request)
+                    request
+                }
+            val confirmed = requireNotNull(future).get(10, TimeUnit.SECONDS)
+
+            assertThat(
+                jdbc.queryForList(
+                    "SELECT target_summary FROM admin_notification_dispatches WHERE account_id=?",
+                    String::class.java,
+                    member.accountId,
+                ),
+            ).isEmpty()
+            assertThat((confirmed.exceptionOrNull() as? MateException)?.errorCode).isEqualTo(AdminNotificationErrorCode.TARGET_NOT_FOUND)
+        } finally {
+            executor.shutdownNow()
+        }
     }
 
     @Test
