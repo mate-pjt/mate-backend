@@ -227,6 +227,7 @@ class CompanyMembershipInvitationPersistenceAdapterTest {
         assertThat(acceptedRecord.status).isEqualTo(CompanyMembershipInvitationStatus.ACCEPTED)
         assertThat(acceptedRecord.appliedMembershipId).isEqualTo(membership.id)
         assertThat(acceptedRecord.appliedPositionId).isEqualTo(positionId)
+        assertThat(acceptedRecord.deliveryStatus).isEqualTo(CompanyMembershipInvitationMailStatus.SUPERSEDED)
     }
 
     @Test
