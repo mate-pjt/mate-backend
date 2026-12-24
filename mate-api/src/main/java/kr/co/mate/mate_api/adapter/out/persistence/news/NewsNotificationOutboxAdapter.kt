@@ -6,6 +6,7 @@ import kr.co.mate.mate_api.application.port.out.news.NewsNotificationOutcome
 import kr.co.mate.mate_api.application.port.out.news.NewsNotificationSnapshot
 import org.jooq.DSLContext
 import org.springframework.stereotype.Repository
+import java.time.Duration
 import java.time.OffsetDateTime
 import java.util.UUID
 
@@ -50,8 +51,9 @@ class NewsNotificationOutboxAdapter(
                 """
                 WITH due AS (
                     SELECT article_id FROM mate_news_notification_outbox
-                    WHERE (state = 'WAITING' AND next_attempt_at <= ?::timestamptz)
-                        OR (state = 'CLAIMED' AND lease_until <= ?::timestamptz)
+                    WHERE created_at > ?::timestamptz
+                        AND ((state = 'WAITING' AND next_attempt_at <= ?::timestamptz)
+                            OR (state = 'CLAIMED' AND lease_until <= ?::timestamptz))
                     ORDER BY coalesce(next_attempt_at, lease_until), article_id
                     LIMIT 1 FOR UPDATE SKIP LOCKED
                 )
@@ -62,6 +64,7 @@ class NewsNotificationOutboxAdapter(
                 WHERE job.article_id = due.article_id
                 RETURNING job.*
                 """.trimIndent(),
+                now.minus(ANNOUNCEABLE_FOR),
                 now,
                 now,
                 token,
@@ -113,5 +116,10 @@ class NewsNotificationOutboxAdapter(
             claim.snapshot.articleId,
             claim.token,
         ) == 1
+    }
+
+    private companion object {
+        /** 처리가 오래 멈췄다가 다시 시작해도 지난 소식이 한꺼번에 나가지 않게 하는 기한이다. */
+        val ANNOUNCEABLE_FOR: Duration = Duration.ofDays(1)
     }
 }
