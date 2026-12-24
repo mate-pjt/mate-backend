@@ -17,6 +17,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_DOCUMENT_VER
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.DSLContext
+import org.jooq.Record
 import org.jooq.impl.DSL
 import org.springframework.dao.DataAccessException
 import org.springframework.stereotype.Repository
@@ -36,18 +37,21 @@ class CompanyDocumentProcessingPersistenceAdapter(
             persistenceError("회사 문서 처리 상태를 조회할 수 없습니다.")
         }
 
-    /** 회사 연결 전 ACTIVE 서류는 계정·종류마다 하나다(uq_company_documents_active_owner_type). */
-    override fun findInProgressDocumentId(ownerAccountId: Long): UUID? =
+    /**
+     * 회사 연결 전 ACTIVE 서류는 계정·종류마다 하나다(uq_company_documents_active_owner_type).
+     * 찾기와 상태 읽기를 한 SQL로 묶어, 그 사이 회사 등록이 끝난 서류를 진행 중으로 돌려주지 않는다.
+     */
+    override fun findInProgressProcessing(ownerAccountId: Long): CompanyDocumentProcessingSnapshot? =
         try {
             dsl
-                .select(COMPANY_DOCUMENTS.ID)
-                .from(COMPANY_DOCUMENTS)
-                .where(COMPANY_DOCUMENTS.OWNER_ACCOUNT_ID.eq(ownerAccountId))
-                .and(COMPANY_DOCUMENTS.DOCUMENT_TYPE.eq(CompanyDocumentType.BUSINESS_REGISTRATION.name))
-                .and(COMPANY_DOCUMENTS.COMPANY_ID.isNull)
-                .and(COMPANY_DOCUMENTS.STATUS.eq(ACTIVE_DOCUMENT_STATUS))
-                .and(COMPANY_DOCUMENTS.DELETED_AT.isNull)
-                .fetchOne(COMPANY_DOCUMENTS.ID)
+                .fetchOne(
+                    IN_PROGRESS_PROCESSING_SQL,
+                    ownerAccountId,
+                    ownerAccountId,
+                    CompanyPermission.COMPANY_VERIFICATION_DOCUMENT_MANAGE.name,
+                    ownerAccountId,
+                    CompanyDocumentType.BUSINESS_REGISTRATION.name,
+                )?.toSnapshot()
         } catch (_: DataAccessException) {
             persistenceError("진행 중인 회사 문서를 조회할 수 없습니다.")
         }
@@ -168,9 +172,9 @@ class CompanyDocumentProcessingPersistenceAdapter(
         tx: DSLContext,
         accountId: Long,
         documentId: UUID,
-    ): CompanyDocumentProcessingSnapshot? {
-        val record =
-            tx.fetchOne(
+    ): CompanyDocumentProcessingSnapshot? =
+        tx
+            .fetchOne(
                 CURRENT_PROCESSING_SQL,
                 accountId,
                 accountId,
@@ -178,9 +182,11 @@ class CompanyDocumentProcessingPersistenceAdapter(
                 documentId,
                 accountId,
                 accountId,
-            )
-                ?: return null
+            )?.toSnapshot()
 
+    /** 두 조회가 함께 쓰는 결과 행을 처리 정보로 바꾼다. 원본 열람 권한이 없으면 판독값과 제안을 비운다. */
+    private fun Record.toSnapshot(): CompanyDocumentProcessingSnapshot {
+        val record = this
         val status = record.get("status", String::class.java).toVersionStatus()
         val canViewOriginal = record.get("can_view_original", Boolean::class.java) == true
         val companyName = record.get("company_name", String::class.java)
@@ -333,7 +339,7 @@ class CompanyDocumentProcessingPersistenceAdapter(
 
     private companion object {
         const val ACTIVE_DOCUMENT_STATUS = "ACTIVE"
-        val CURRENT_PROCESSING_SQL =
+        val PROCESSING_SELECT =
             """
             SELECT d.id AS document_id, d.document_type, v.id AS version_id, v.version_number, v.status,
                    v.failure_code, v.ocr_retry_expires_at, v.verification_retry_expires_at, v.updated_at,
@@ -362,6 +368,10 @@ class CompanyDocumentProcessingPersistenceAdapter(
               ON v.id = COALESCE(d.replacement_candidate_version_id, d.current_version_id)
             LEFT JOIN business_registration_ocr_results o ON o.version_id = v.id
             LEFT JOIN business_registration_verification_results r ON r.version_id = v.id
+            """.trimIndent()
+        val CURRENT_PROCESSING_SQL =
+            """
+            $PROCESSING_SELECT
             WHERE d.id = ? AND d.status = 'ACTIVE' AND d.deleted_at IS NULL
               AND ((d.company_id IS NULL AND d.owner_account_id = ?)
                 OR (d.company_id IS NOT NULL AND EXISTS (
@@ -369,6 +379,12 @@ class CompanyDocumentProcessingPersistenceAdapter(
                   WHERE membership.company_id = d.company_id AND membership.account_id = ?
                     AND membership.status = 'ACTIVE'))
               )
+            """.trimIndent()
+        val IN_PROGRESS_PROCESSING_SQL =
+            """
+            $PROCESSING_SELECT
+            WHERE d.owner_account_id = ? AND d.document_type = ?
+              AND d.company_id IS NULL AND d.status = 'ACTIVE' AND d.deleted_at IS NULL
             """.trimIndent()
         val OCR_COMPLETED_STATUSES =
             setOf(

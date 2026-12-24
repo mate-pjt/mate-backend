@@ -391,8 +391,9 @@ class BusinessRegistrationVerificationPersistenceAdapterTest {
         completeAccepted(registeredProposal())
         assertThat(versionStatus()).isEqualTo("COMPANY_CONFIRMATION_REQUIRED")
 
-        assertThat(processingPort.findInProgressDocumentId(fixture.accountId)).isEqualTo(fixture.documentId)
-        assertThat(processingPort.findInProgressDocumentId(fixture.accountId + 1)).isNull()
+        assertThat(processingPort.findInProgressProcessing(fixture.accountId)?.documentId).isEqualTo(fixture.documentId)
+        assertThat(processingPort.findInProgressProcessing(fixture.accountId)?.proposalId).isEqualTo(RESULT_ID)
+        assertThat(processingPort.findInProgressProcessing(fixture.accountId + 1)).isNull()
         val versionId = UUID.randomUUID()
         val now = OffsetDateTime.now()
         val replacement =
@@ -416,11 +417,11 @@ class BusinessRegistrationVerificationPersistenceAdapterTest {
                 ),
             )
         assertThat(replacement).isInstanceOf(CompanyDocumentReplacementOutcome.Accepted::class.java)
-        assertThat(processingPort.findInProgressDocumentId(fixture.accountId)).isEqualTo(fixture.documentId)
+        assertThat(processingPort.findInProgressProcessing(fixture.accountId)?.documentId).isEqualTo(fixture.documentId)
 
         assertThat(deletionPort.delete(DeleteCompanyDocumentPersistenceCommand(fixture.accountId, fixture.documentId)))
             .isInstanceOf(CompanyDocumentDeletionOutcome.Deleted::class.java)
-        assertThat(processingPort.findInProgressDocumentId(fixture.accountId)).isNull()
+        assertThat(processingPort.findInProgressProcessing(fixture.accountId)).isNull()
     }
 
     @Test

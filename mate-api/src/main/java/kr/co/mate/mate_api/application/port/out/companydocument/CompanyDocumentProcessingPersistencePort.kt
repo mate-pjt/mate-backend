@@ -16,11 +16,11 @@ interface CompanyDocumentProcessingPersistencePort {
     fun findCurrentProcessing(command: FindCompanyDocumentProcessingCommand): CompanyDocumentProcessingSnapshot?
 
     /**
-     * 계정이 등록을 시작했지만 아직 회사에 연결하지 않은 서류를 찾는다. 삭제한 서류는 제외한다.
+     * 계정이 등록을 시작했지만 아직 회사에 연결하지 않은 서류의 처리 정보를 찾는다. 삭제한 서류는 제외한다.
      * @param ownerAccountId 서류를 올린 계정. 다른 계정의 서류는 찾지 않는다.
-     * @return 진행 중인 서류의 ID. 계정마다 하나만 있을 수 있고 없으면 null이다.
+     * @return [findCurrentProcessing]과 같은 판본의 처리 정보. 계정마다 하나만 있을 수 있고 없으면 null이다.
      */
-    fun findInProgressDocumentId(ownerAccountId: Long): UUID?
+    fun findInProgressProcessing(ownerAccountId: Long): CompanyDocumentProcessingSnapshot?
 
     /** 권한 있는 OCR_FAILED 선택 version에 새 generation을 멱등하게 만들고 OCR_PENDING으로 되돌린다. */
     fun requestManualRetry(command: RequestCompanyDocumentOcrRetryPersistenceCommand): CompanyDocumentOcrRetryOutcome

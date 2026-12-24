@@ -39,10 +39,8 @@ class CompanyDocumentProcessingService(
 
     override fun getInProgress(accountId: Long): CompanyDocumentProcessingResult? =
         persistencePort
-            .findInProgressDocumentId(accountId)
-            // 두 조회 사이에 다른 기기에서 삭제하면 진행 중인 서류가 없는 것으로 본다.
-            ?.let { persistencePort.findCurrentProcessing(FindCompanyDocumentProcessingCommand(accountId, it)) }
-            ?.toResult(OffsetDateTime.now(clock))
+            .findInProgressProcessing(accountId)
+            ?.toResult(OffsetDateTime.now(clock), requireExtractedFields = false)
 
     override fun retry(command: RetryCompanyDocumentOcrCommand): RetryCompanyDocumentOcrResult {
         val requestedAt = OffsetDateTime.now(clock)
@@ -75,8 +73,14 @@ class CompanyDocumentProcessingService(
         }
     }
 
-    /** 원본 열람 범위와 선택된 판본의 처리 단계에 맞춰 판독값, 회사 확인 정보와 현재 시각 기준 재시도 가능 여부를 결정한다. */
-    private fun CompanyDocumentProcessingSnapshot.toResult(now: OffsetDateTime): CompanyDocumentProcessingResult {
+    /**
+     * 원본 열람 범위와 선택된 판본의 처리 단계에 맞춰 판독값, 회사 확인 정보와 현재 시각 기준 재시도 가능 여부를 결정한다.
+     * @param requireExtractedFields true면 판독을 마쳤는데 판독값이 없는 과거 기록을 판본 충돌로 거절하고, false면 판독값을 null로 둔다.
+     */
+    private fun CompanyDocumentProcessingSnapshot.toResult(
+        now: OffsetDateTime,
+        requireExtractedFields: Boolean = true,
+    ): CompanyDocumentProcessingResult {
         val fields =
             if (canViewOriginal && status in OCR_COMPLETED_STATUSES) {
                 extractedFields?.let {
@@ -87,7 +91,7 @@ class CompanyDocumentProcessingService(
                         it.openingDate,
                         it.businessAddress,
                     )
-                } ?: throw MateException(CompanyDocumentErrorCode.VERSION_CONFLICT)
+                } ?: if (requireExtractedFields) throw MateException(CompanyDocumentErrorCode.VERSION_CONFLICT) else null
             } else {
                 null
             }

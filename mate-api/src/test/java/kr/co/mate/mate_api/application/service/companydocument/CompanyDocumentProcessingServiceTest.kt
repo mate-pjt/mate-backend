@@ -39,25 +39,20 @@ class CompanyDocumentProcessingServiceTest {
     }
 
     @Test
-    fun `진행 중인 서류를 찾으면 문서 조회와 같은 처리 상태를 돌려주고 없거나 그 사이 삭제됐으면 null이다`() {
-        assertThat(service.getInProgress(ACCOUNT_ID)).isNull()
-        assertThat(persistence.findCommand).isNull()
-
-        persistence.inProgressDocumentId = DOCUMENT_ID
+    fun `진행 중인 서류를 찾으면 문서 조회와 같은 처리 상태를 돌려주고 없으면 null이다`() {
         assertThat(service.getInProgress(ACCOUNT_ID)).isNull()
 
-        persistence.snapshot = snapshot(CompanyDocumentVersionStatus.OCR_FAILED, NOW.plusHours(1), "ENGINE_UNAVAILABLE")
+        persistence.inProgress = snapshot(CompanyDocumentVersionStatus.OCR_FAILED, NOW.plusHours(1), "ENGINE_UNAVAILABLE")
         val result = requireNotNull(service.getInProgress(ACCOUNT_ID))
+
         assertThat(result.documentId).isEqualTo(DOCUMENT_ID)
         assertThat(result.canRetry).isTrue()
-        assertThat(persistence.findCommand).isEqualTo(FindCompanyDocumentProcessingCommand(ACCOUNT_ID, DOCUMENT_ID))
         assertThat(service.getInProgress(ACCOUNT_ID + 1)).isNull()
     }
 
     @Test
     fun `판독값이 빠진 과거 성공 기록도 진행 중인 서류로 찾아 교체하거나 삭제할 수 있게 한다`() {
-        persistence.inProgressDocumentId = DOCUMENT_ID
-        persistence.snapshot = snapshot(CompanyDocumentVersionStatus.OCR_SUCCEEDED)
+        persistence.inProgress = snapshot(CompanyDocumentVersionStatus.OCR_SUCCEEDED)
 
         val result = requireNotNull(service.getInProgress(ACCOUNT_ID))
 
@@ -315,9 +310,10 @@ class CompanyDocumentProcessingServiceTest {
         var retryOutcome: CompanyDocumentOcrRetryOutcome = CompanyDocumentOcrRetryOutcome.InvalidState
         var findCommand: FindCompanyDocumentProcessingCommand? = null
         var retryCommand: RequestCompanyDocumentOcrRetryPersistenceCommand? = null
-        var inProgressDocumentId: UUID? = null
+        var inProgress: CompanyDocumentProcessingSnapshot? = null
 
-        override fun findInProgressDocumentId(ownerAccountId: Long): UUID? = inProgressDocumentId.takeIf { ownerAccountId == ACCOUNT_ID }
+        override fun findInProgressProcessing(ownerAccountId: Long): CompanyDocumentProcessingSnapshot? =
+            inProgress.takeIf { ownerAccountId == ACCOUNT_ID }
 
         override fun findCurrentProcessing(command: FindCompanyDocumentProcessingCommand): CompanyDocumentProcessingSnapshot? {
             findCommand = command
