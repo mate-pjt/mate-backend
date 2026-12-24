@@ -38,7 +38,7 @@ internal class BidOpeningAnalysis(
     private val draw =
         ReservePriceDraw(
             reservePrices.map { it.price },
-            AnnouncedDraw(plannedPrice, drawnPrices = reservePrices.filter { it.isDrawn }.map { it.price }),
+            AnnouncedDraw(plannedPrice, drawnNumbers = reservePrices.filter { it.isDrawn }.map { it.number }.toSet()),
         )
     private val calculation = BidOpeningCalculation(rule, draw, competitors.mapNotNull { it.bidAmount })
     private val minimumAmount = calculation.minimumAmountOf(plannedPrice)
@@ -195,7 +195,7 @@ internal class BidOpeningAnalysis(
      * @return 그 네 개의 예정가격과 1순위
      */
     fun drawOutcome(numbers: Set<Int>): BidPlannedPriceResult {
-        val price = draw.plannedPriceOf(reservePrices.filter { it.number in numbers }.map { it.price })
+        val price = draw.plannedPriceOf(numbers)
         return resultOf(calculation.outcomes.first { it.candidate.price == price })
     }
 

@@ -115,7 +115,7 @@ class BidOpeningDetailQueryServiceTest {
     }
 
     @Test
-    fun `뽑힌 네 예비가격의 평균이 공개된 예정가격과 0_01원 달라도 1순위는 요약과 같다`() {
+    fun `뽑힌 네 번호의 평균이 공개된 예정가격과 0_01원 달라도 1순위는 요약과 같다`() {
         // 평균은 1억 100만 원이라 탈락선이 9,090만 원이지만, 공개된 예정가격으로는 0.01원 높아 나 업체가 탈락한다.
         val source =
             SOURCE.copy(
@@ -128,8 +128,8 @@ class BidOpeningDetailQueryServiceTest {
             )
 
         val fromNumbers = service(source).getDrawOutcome(BidDrawOutcomeQuery(QUERY, listOf(12, 13, 14, 15)))
-        val rows = ladder("101", source).items
-        val fromLadder = rows.filterIsInstance<BidOpeningLadderRowResult.PlannedPrice>().single().plannedPrice
+        val rows = ladder("101", source).items.filterIsInstance<BidOpeningLadderRowResult.PlannedPrice>()
+        val fromLadder = rows.single { it.plannedPrice.isActual }.plannedPrice
 
         val summary = BidOpeningAnalysisQueryService(BidOpeningSample.reader(source)).getSummary(QUERY)
         assertThat(requireNotNull(summary.competition).firstPlace?.companyName).isEqualTo("다")
@@ -139,6 +139,11 @@ class BidOpeningDetailQueryServiceTest {
             assertThat(it.minimumAmount).isEqualByComparingTo("90900000.01")
             assertThat(it.firstPlaceCompanyName).isEqualTo("다")
         }
+        // 평균이 같아도 실제로 뽑히지 않은 번호는 계산한 가격 그대로라 나 업체가 살아남는다.
+        val sameAverage = service(source).getDrawOutcome(BidDrawOutcomeQuery(QUERY, listOf(1, 2, 3, 15)))
+        assertThat(sameAverage.isActual).isFalse()
+        assertThat(sameAverage.price).isEqualByComparingTo("101000000")
+        assertThat(sameAverage.firstPlaceCompanyName).isEqualTo("나")
     }
 
     @Test
