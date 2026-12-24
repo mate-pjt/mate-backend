@@ -50,7 +50,7 @@ interface NewsNotificationOutboxPort {
     )
 
     /**
-     * 실행 가능하거나 기존 권한이 만료된 한 건을 가져온다.
+     * 실행 가능하거나 기존 권한이 만료된 한 건을 가져온다. 발행한 지 하루가 지난 소식은 알릴 때를 놓친 것으로 보고 가져오지 않는다.
      * @param now 현재 서버 시각
      * @param leaseUntil 다른 실행이 작업을 다시 맡을 수 있는 시각
      * @param token 이번 실행의 고유한 결과 기록 권한
