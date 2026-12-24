@@ -351,6 +351,36 @@ class BidNoticeAlertEventDispatchPersistenceAdapterTest {
             .containsEntry("action_path_snapshot", "/bid-notices/$noticeId")
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = ["CORRECTED", "CANCELLED"])
+    fun `새 차수의 정정과 취소는 옛 차수 등록자에게도 계정마다 한 번 전달한다`(type: String) {
+        val first = insertNotice("ROUND", order = "000")
+        val second = insertNotice("ROUND", order = "001")
+        val target = insertNotice("ROUND", order = "002")
+        val later = insertNotice("ROUND", order = "003")
+        val otherNumber = insertNotice("OTHER-ROUND", order = "000")
+        insertPublication(target)
+        val both = insertAccount("both-rounds@example.com")
+        val firstOnly = insertAccount("first-round@example.com")
+        val released = insertAccount("released-round@example.com")
+        val laterOnly = insertAccount("later-round@example.com")
+        val other = insertAccount("other-number@example.com")
+        insertAlert(both, first, DETECTED_AT.minusMinutes(3))
+        insertAlert(both, second, DETECTED_AT.minusMinutes(2))
+        insertAlert(firstOnly, first, DETECTED_AT.minusMinutes(3))
+        insertAlert(released, first, DETECTED_AT.minusMinutes(3), DETECTED_AT.minusMinutes(1))
+        insertAlert(laterOnly, later, DETECTED_AT.minusMinutes(3))
+        insertAlert(other, otherNumber, DETECTED_AT.minusMinutes(3))
+        insertEvent(type, target, target, "round:$type:$target")
+
+        transaction.executeWithoutResult { service.dispatchPublishedNotices(setOf(target)) }
+
+        assertThat(notificationAccountIds()).containsExactlyInAnyOrder(both, firstOnly)
+        assertThat(notification(firstOnly))
+            .containsEntry("type", "BID_NOTICE_$type")
+            .containsEntry("resource_id", target)
+    }
+
     @Test
     fun `연속 정정은 각각 전달하고 같은 변경 시각 재처리는 최초 사건과 알림을 보존한다`() {
         val noticeId = insertNotice("CORRECTION-FLOW", publishedAt = DETECTED_AT.minusDays(1))
