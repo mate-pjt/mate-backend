@@ -12,9 +12,9 @@ import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.Nar
 import kr.co.mate.mate_api.application.service.bid.licenselimit.parser.NaraBidNoticeLicenseLimitParseFailure
 import kr.co.mate.mate_api.application.service.bid.licenselimit.parser.NaraBidNoticeLicenseLimitParsedItem
 import kr.co.mate.mate_api.application.service.bid.licenselimit.parser.ParsedIndustryCandidate
+import kr.co.mate.mate_api.application.service.nara.countNaraResponseItems
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
-import tools.jackson.databind.JsonNode
 import java.time.OffsetDateTime
 import java.time.ZoneId
 
@@ -33,7 +33,7 @@ fun BidNoticeLicenseLimitSourcePayloadIngestCommand.toInsertCommand(
         requestParams = requestParams,
         payloadJson = payloadJson,
         fetchedAt = fetchedAt.atZoneSameInstant(zoneId).toOffsetDateTime(),
-        itemCount = payloadJson.calculateLicenseLimitItemCount(),
+        itemCount = payloadJson.countNaraResponseItems(),
         savedAt = savedAt,
         requestScope = requestScope,
         collectionRunId = collectionRunId,
@@ -47,7 +47,7 @@ fun BidNoticeLicenseLimitSourcePayloadIngestCommand.toJobInsertCommand(savedAt: 
         collectionRunId = collectionRunId,
         collectionOperation = collectionOperation,
         pageNo = positivePageNoOrNull(),
-        itemCount = payloadJson.calculateLicenseLimitItemCount(),
+        itemCount = payloadJson.countNaraResponseItems(),
         savedAt = savedAt,
     )
 
@@ -117,16 +117,5 @@ private fun ParsedIndustryCandidate.toIndustryCandidateCommand(): BidNoticeLicen
         name = name,
         code = code,
     )
-
-private fun JsonNode.calculateLicenseLimitItemCount(): Int {
-    val items = path("response").path("body").path("items")
-    val item = items.path("item")
-    return when {
-        item.isArray -> item.size()
-        item.isObject -> 1
-        items.isArray -> items.size()
-        else -> 0
-    }
-}
 
 private val POSITIVE_PAGE_NO_PATTERN = Regex("[1-9][0-9]{0,8}")

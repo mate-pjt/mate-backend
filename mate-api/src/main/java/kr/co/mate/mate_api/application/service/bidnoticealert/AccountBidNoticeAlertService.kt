@@ -54,7 +54,7 @@ class AccountBidNoticeAlertService(
     @Transactional
     override fun activate(command: ChangeAccountBidNoticeAlertCommand): AccountBidNoticeAlertStatusResult {
         validateIds(command.accountId, command.bidNoticeId)
-        requireActiveAccount(command.accountId, lock = true)
+        lockActiveAccount(command.accountId)
         // 계정 소유권을 확인한 뒤 공개 공고만 새 알림 이력을 시작할 수 있게 한다.
         publicationGuard.requirePublished(command.bidNoticeId)
         val registeredAt = OffsetDateTime.now(clock)
@@ -75,7 +75,7 @@ class AccountBidNoticeAlertService(
     @Transactional
     override fun deactivate(command: ChangeAccountBidNoticeAlertCommand): AccountBidNoticeAlertStatusResult {
         validateIds(command.accountId, command.bidNoticeId)
-        requireActiveAccount(command.accountId, lock = true)
+        lockActiveAccount(command.accountId)
         // 공개 전이거나 삭제된 공고의 과거 알림도 끌 수 있도록 공개 여부 확인을 생략한다.
         val saved =
             lifecycle.deactivate(
@@ -93,7 +93,7 @@ class AccountBidNoticeAlertService(
      */
     override fun getStatus(query: AccountBidNoticeAlertStatusQuery): AccountBidNoticeAlertStatusResult {
         validateIds(query.accountId, query.bidNoticeId)
-        requireActiveAccount(query.accountId, lock = false)
+        requireActiveAccount(query.accountId)
         val current = lifecycle.find(AccountBidNoticeAlertReadQuery(query.accountId, query.bidNoticeId))
         return current?.toResult() ?: AccountBidNoticeAlertStatusResult(query.bidNoticeId, false, null)
     }
@@ -111,7 +111,7 @@ class AccountBidNoticeAlertService(
         if (query.accountId <= 0L || query.page < 0 || query.size !in 1..100) {
             throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE)
         }
-        requireActiveAccount(query.accountId, lock = false)
+        requireActiveAccount(query.accountId)
         val page =
             managedList.findPage(
                 AccountBidNoticeAlertPageReadQuery(
@@ -144,7 +144,7 @@ class AccountBidNoticeAlertService(
     @Transactional
     override fun release(command: ReleaseAccountBidNoticeAlertsCommand): AccountBidNoticeAlertReleaseResult {
         val bidNoticeIds = releaseTargets(command)
-        requireActiveAccount(command.accountId, lock = true)
+        lockActiveAccount(command.accountId)
         val releasedAt = OffsetDateTime.now(clock)
         // 공개 전이거나 삭제된 공고의 과거 알림도 끌 수 있도록 단건 해제처럼 공개 여부 확인을 생략한다.
         val releasedCount =
@@ -176,18 +176,21 @@ class AccountBidNoticeAlertService(
     }
 
     /**
-     * 계정이 존재하고 활성 상태인지 확인한다.
+     * 같은 계정의 알림 변경이 동시에 겹치지 않도록 활성 계정을 잠근다.
+     * 알림 전달은 공고를 잠근 채 알림 행의 계정 외래 키를 확인하므로, 그 확인을 막지 않는 잠금을 써야 서로 기다리다 실패하지 않는다.
      *
-     * @param accountId 확인할 계정 ID
-     * @param lock true이면 같은 계정의 알림 변경이 동시에 겹치지 않도록 계정을 잠그고, false이면 잠금 없이 조회한다.
      * @throws MateException 계정이 없거나 비활성·삭제 상태인 경우
      */
-    private fun requireActiveAccount(
-        accountId: Long,
-        lock: Boolean,
-    ) {
-        val account = if (lock) accounts.findByIdForUpdate(accountId) else accounts.findById(accountId)
-        if (account == null) throw MateException(AccountErrorCode.ACCOUNT_NOT_FOUND)
+    private fun lockActiveAccount(accountId: Long) {
+        if (accounts.lockActiveAccount(accountId)) return
+        throw MateException(
+            if (accounts.findById(accountId) == null) AccountErrorCode.ACCOUNT_NOT_FOUND else AccountErrorCode.ACCOUNT_NOT_ACTIVE,
+        )
+    }
+
+    /** 잠금 없이 계정이 존재하고 활성 상태인지 확인한다. */
+    private fun requireActiveAccount(accountId: Long) {
+        val account = accounts.findById(accountId) ?: throw MateException(AccountErrorCode.ACCOUNT_NOT_FOUND)
         if (account.status != AccountStatus.ACTIVE || account.deletedAt != null) {
             throw MateException(AccountErrorCode.ACCOUNT_NOT_ACTIVE)
         }

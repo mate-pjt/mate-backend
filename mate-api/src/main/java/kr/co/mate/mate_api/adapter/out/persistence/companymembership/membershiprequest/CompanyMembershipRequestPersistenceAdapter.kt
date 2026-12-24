@@ -204,6 +204,7 @@ class CompanyMembershipRequestPersistenceAdapter(
                 COMPANIES.BASE_ADDRESS,
                 COMPANIES.VERIFICATION_STATUS,
                 COMPANIES.REPRESENTATIVE_NAME,
+                COMPANIES.DELETED_AT,
                 membershipPrimaryIndustryName,
                 requestedPosition.NAME,
                 appliedPosition.NAME,
@@ -250,7 +251,9 @@ class CompanyMembershipRequestPersistenceAdapter(
                 createdAt = requireNotNull(record[COMPANY_MEMBERSHIP_REQUESTS.CREATED_AT]),
                 updatedAt = requireNotNull(record[COMPANY_MEMBERSHIP_REQUESTS.UPDATED_AT]),
                 completedAt = record[COMPANY_MEMBERSHIP_REQUESTS.COMPLETED_AT],
-                maskedRepresentativeName = maskCompanyRepresentativeName(record[COMPANIES.REPRESENTATIVE_NAME]),
+                // 닫힌 회사의 대표자명은 지웠고, 비울 수 없어 넣은 안내 문구가 이름처럼 보이지 않게 한다.
+                maskedRepresentativeName =
+                    maskCompanyRepresentativeName(record[COMPANIES.REPRESENTATIVE_NAME].takeIf { record[COMPANIES.DELETED_AT] == null }),
                 primaryIndustryName = record[membershipPrimaryIndustryName],
             )
         } catch (exception: Exception) {

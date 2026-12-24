@@ -4,7 +4,9 @@ import kr.co.mate.mate_api.application.port.out.companymembership.membershipinvi
 import kr.co.mate.mate_api.application.port.out.companymembership.membershipinvitation.CompanyMembershipInvitationPort
 import kr.co.mate.mate_api.application.port.out.companymembership.membershipinvitation.SendCompanyMembershipInvitationMailCommand
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipInvitationMailStatus
+import kr.co.mate.mate_api.global.config.AsyncConfig
 import org.slf4j.LoggerFactory
+import org.springframework.scheduling.annotation.Async
 import org.springframework.stereotype.Component
 import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
@@ -58,6 +60,7 @@ class CompanyMembershipInvitationMailRequestedListener(
     private val mail: CompanyMembershipInvitationMailPort,
     private val clock: Clock,
 ) {
+    @Async(AsyncConfig.COMPANY_MEMBERSHIP_MAIL_TASK_EXECUTOR)
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     fun on(event: CompanyMembershipInvitationMailRequestedEvent) {
         try {

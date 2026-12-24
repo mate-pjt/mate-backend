@@ -23,6 +23,8 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
 import java.time.OffsetDateTime
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -39,6 +41,8 @@ class AccountBidNoticeAlertPersistenceAdapterTest {
     @Autowired private lateinit var useCase: AccountBidNoticeAlertUseCase
 
     @Autowired private lateinit var jdbc: JdbcTemplate
+
+    @Autowired private lateinit var transactionManager: PlatformTransactionManager
 
     private var accountId: Long = 0
     private var otherAccountId: Long = 0
@@ -131,6 +135,40 @@ class AccountBidNoticeAlertPersistenceAdapterTest {
             ),
         ).isTrue()
         assertThat(jdbc.queryForObject("SELECT count(*) FROM account_bid_notice_alerts", Int::class.java)).isEqualTo(1)
+    }
+
+    @Test
+    fun `알림 켜기가 전달 중인 공고를 기다려도 전달은 같은 계정의 알림을 저장하고 둘 다 끝난다`() {
+        val otherNoticeId = insertBidNotice("MAT175-2")
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val activation =
+                requireNotNull(
+                    TransactionTemplate(transactionManager).execute {
+                        jdbc.queryForObject("SELECT id FROM bid_notices WHERE id=? FOR UPDATE", Long::class.java, bidNoticeId)
+                        val waiting =
+                            executor.submit<Boolean> {
+                                useCase.activate(ChangeAccountBidNoticeAlertCommand(accountId, bidNoticeId)).active
+                            }
+                        awaitBlockedByCurrentTransaction()
+                        // 전달이 저장하는 행처럼 계정을 외래 키로 가리키는 행을 넣는다.
+                        jdbc.update(
+                            "INSERT INTO account_bid_notice_alerts(account_id,bid_notice_id,registered_at,created_at,updated_at) VALUES (?,?,?,?,?)",
+                            accountId,
+                            otherNoticeId,
+                            NOW,
+                            NOW,
+                            NOW,
+                        )
+                        waiting
+                    },
+                )
+
+            assertThat(activation.get(10, TimeUnit.SECONDS)).isTrue()
+        } finally {
+            executor.shutdownNow()
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM account_bid_notice_alerts", Int::class.java)).isEqualTo(2)
     }
 
     @Test
@@ -481,6 +519,20 @@ class AccountBidNoticeAlertPersistenceAdapterTest {
         sql: String,
         vararg args: Any,
     ): OffsetDateTime? = jdbc.queryForObject(sql, OffsetDateTime::class.java, *args)
+
+    /** 다른 연결이 지금 transaction의 잠금을 기다리기 시작할 때까지 확인한다. */
+    private fun awaitBlockedByCurrentTransaction() {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (
+            jdbc.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))",
+                Boolean::class.java,
+            ) != true
+        ) {
+            check(System.nanoTime() < deadline) { "잠금을 기다리는 연결이 없습니다." }
+            Thread.sleep(20)
+        }
+    }
 
     private fun <T> runConcurrently(vararg operations: () -> T): List<T> {
         val ready = CountDownLatch(operations.size)

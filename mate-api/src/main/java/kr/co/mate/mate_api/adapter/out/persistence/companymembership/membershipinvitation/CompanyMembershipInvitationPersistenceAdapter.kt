@@ -96,7 +96,7 @@ class CompanyMembershipInvitationPersistenceAdapter(
                 .where(condition)
                 .orderBy(COMPANY_MEMBERSHIP_INVITATIONS.CREATED_AT.desc(), COMPANY_MEMBERSHIP_INVITATIONS.ID.desc())
                 .limit(query.size)
-                .offset(query.page * query.size)
+                .offset(query.page.toLong() * query.size)
                 .fetch()
         val ids = rows.map { requireNotNull(it[COMPANY_MEMBERSHIP_INVITATIONS.ID]) }
         val permissions = loadPermissions(ids)
@@ -196,7 +196,8 @@ class CompanyMembershipInvitationPersistenceAdapter(
             .where(COMPANY_MEMBERSHIP_INVITATIONS.ID.eq(command.invitationId))
             .and(COMPANY_MEMBERSHIP_INVITATIONS.VERSION.eq(command.expectedVersion))
             .and(COMPANY_MEMBERSHIP_INVITATIONS.STATUS.eq(CompanyMembershipInvitationStatus.PENDING.name))
-            .execute() == 1
+            .execute()
+            .closingPendingDeliveries(command.invitationId)
 
     override fun expireIfDue(
         invitationId: Long,
@@ -214,7 +215,8 @@ class CompanyMembershipInvitationPersistenceAdapter(
             .and(COMPANY_MEMBERSHIP_INVITATIONS.VERSION.eq(expectedVersion))
             .and(COMPANY_MEMBERSHIP_INVITATIONS.STATUS.eq(CompanyMembershipInvitationStatus.PENDING.name))
             .and(COMPANY_MEMBERSHIP_INVITATIONS.EXPIRES_AT.le(now))
-            .execute() == 1
+            .execute()
+            .closingPendingDeliveries(invitationId)
 
     override fun decline(command: CompanyMembershipInvitationDeclineCommand): Boolean =
         dsl
@@ -229,7 +231,8 @@ class CompanyMembershipInvitationPersistenceAdapter(
             .where(COMPANY_MEMBERSHIP_INVITATIONS.ID.eq(command.invitationId))
             .and(COMPANY_MEMBERSHIP_INVITATIONS.VERSION.eq(command.expectedVersion))
             .and(COMPANY_MEMBERSHIP_INVITATIONS.STATUS.eq(CompanyMembershipInvitationStatus.PENDING.name))
-            .execute() == 1
+            .execute()
+            .closingPendingDeliveries(command.invitationId)
 
     override fun accept(command: CompanyMembershipInvitationAcceptCommand): Boolean =
         dsl
@@ -246,7 +249,8 @@ class CompanyMembershipInvitationPersistenceAdapter(
             .where(COMPANY_MEMBERSHIP_INVITATIONS.ID.eq(command.invitationId))
             .and(COMPANY_MEMBERSHIP_INVITATIONS.VERSION.eq(command.expectedVersion))
             .and(COMPANY_MEMBERSHIP_INVITATIONS.STATUS.eq(CompanyMembershipInvitationStatus.PENDING.name))
-            .execute() == 1
+            .execute()
+            .closingPendingDeliveries(command.invitationId)
 
     override fun cancelOtherPending(
         accountId: Long,
@@ -264,16 +268,20 @@ class CompanyMembershipInvitationPersistenceAdapter(
                     ),
             )
         excludedInvitationId?.let { condition = condition.and(COMPANY_MEMBERSHIP_INVITATIONS.ID.ne(it)) }
-        return dsl
-            .update(COMPANY_MEMBERSHIP_INVITATIONS)
-            .set(COMPANY_MEMBERSHIP_INVITATIONS.STATUS, CompanyMembershipInvitationStatus.CANCELED.name)
-            .setNull(COMPANY_MEMBERSHIP_INVITATIONS.TOKEN_DIGEST)
-            .set(COMPANY_MEMBERSHIP_INVITATIONS.CANCELED_AT, completedAt)
-            .set(COMPANY_MEMBERSHIP_INVITATIONS.COMPLETED_AT, completedAt)
-            .set(COMPANY_MEMBERSHIP_INVITATIONS.VERSION, COMPANY_MEMBERSHIP_INVITATIONS.VERSION.plus(1L))
-            .set(COMPANY_MEMBERSHIP_INVITATIONS.UPDATED_AT, completedAt)
-            .where(condition)
-            .execute()
+        val canceledIds =
+            dsl
+                .update(COMPANY_MEMBERSHIP_INVITATIONS)
+                .set(COMPANY_MEMBERSHIP_INVITATIONS.STATUS, CompanyMembershipInvitationStatus.CANCELED.name)
+                .setNull(COMPANY_MEMBERSHIP_INVITATIONS.TOKEN_DIGEST)
+                .set(COMPANY_MEMBERSHIP_INVITATIONS.CANCELED_AT, completedAt)
+                .set(COMPANY_MEMBERSHIP_INVITATIONS.COMPLETED_AT, completedAt)
+                .set(COMPANY_MEMBERSHIP_INVITATIONS.VERSION, COMPANY_MEMBERSHIP_INVITATIONS.VERSION.plus(1L))
+                .set(COMPANY_MEMBERSHIP_INVITATIONS.UPDATED_AT, completedAt)
+                .where(condition)
+                .returning(COMPANY_MEMBERSHIP_INVITATIONS.ID)
+                .fetch { requireNotNull(it.id) }
+        closePendingDeliveries(canceledIds)
+        return canceledIds.size
     }
 
     override fun cancelPendingByCompany(
@@ -301,19 +309,42 @@ class CompanyMembershipInvitationPersistenceAdapter(
         scope: Condition,
         canceledByAccountId: Long,
         completedAt: OffsetDateTime,
-    ): Int =
+    ): Int {
+        val canceledIds =
+            dsl
+                .update(COMPANY_MEMBERSHIP_INVITATIONS)
+                .set(COMPANY_MEMBERSHIP_INVITATIONS.STATUS, CompanyMembershipInvitationStatus.CANCELED.name)
+                .setNull(COMPANY_MEMBERSHIP_INVITATIONS.TOKEN_DIGEST)
+                .set(COMPANY_MEMBERSHIP_INVITATIONS.CANCELED_BY_ACCOUNT_ID, canceledByAccountId)
+                .set(COMPANY_MEMBERSHIP_INVITATIONS.CANCELED_AT, completedAt)
+                .set(COMPANY_MEMBERSHIP_INVITATIONS.COMPLETED_AT, completedAt)
+                .set(COMPANY_MEMBERSHIP_INVITATIONS.VERSION, COMPANY_MEMBERSHIP_INVITATIONS.VERSION.plus(1L))
+                .set(COMPANY_MEMBERSHIP_INVITATIONS.UPDATED_AT, completedAt)
+                .where(COMPANY_MEMBERSHIP_INVITATIONS.STATUS.eq(CompanyMembershipInvitationStatus.PENDING.name))
+                .and(scope)
+                .returning(COMPANY_MEMBERSHIP_INVITATIONS.ID)
+                .fetch { requireNotNull(it.id) }
+        closePendingDeliveries(canceledIds)
+        return canceledIds.size
+    }
+
+    /** 초대 한 건이 실제로 끝났을 때만 대기 중인 메일 기록을 닫고, 끝났는지를 돌려준다. */
+    private fun Int.closingPendingDeliveries(invitationId: Long): Boolean {
+        if (this != 1) return false
+        closePendingDeliveries(listOf(invitationId))
+        return true
+    }
+
+    /** 끝난 초대의 메일 중 아직 보내기 시작하지 않은 것을 함께 닫아 발송 대기로 남지 않게 한다. */
+    private fun closePendingDeliveries(invitationIds: List<Long>) {
+        if (invitationIds.isEmpty()) return
         dsl
-            .update(COMPANY_MEMBERSHIP_INVITATIONS)
-            .set(COMPANY_MEMBERSHIP_INVITATIONS.STATUS, CompanyMembershipInvitationStatus.CANCELED.name)
-            .setNull(COMPANY_MEMBERSHIP_INVITATIONS.TOKEN_DIGEST)
-            .set(COMPANY_MEMBERSHIP_INVITATIONS.CANCELED_BY_ACCOUNT_ID, canceledByAccountId)
-            .set(COMPANY_MEMBERSHIP_INVITATIONS.CANCELED_AT, completedAt)
-            .set(COMPANY_MEMBERSHIP_INVITATIONS.COMPLETED_AT, completedAt)
-            .set(COMPANY_MEMBERSHIP_INVITATIONS.VERSION, COMPANY_MEMBERSHIP_INVITATIONS.VERSION.plus(1L))
-            .set(COMPANY_MEMBERSHIP_INVITATIONS.UPDATED_AT, completedAt)
-            .where(COMPANY_MEMBERSHIP_INVITATIONS.STATUS.eq(CompanyMembershipInvitationStatus.PENDING.name))
-            .and(scope)
+            .update(COMPANY_MEMBERSHIP_INVITATION_MAIL_DELIVERIES)
+            .set(COMPANY_MEMBERSHIP_INVITATION_MAIL_DELIVERIES.STATUS, CompanyMembershipInvitationMailStatus.SUPERSEDED.name)
+            .where(COMPANY_MEMBERSHIP_INVITATION_MAIL_DELIVERIES.INVITATION_ID.`in`(invitationIds))
+            .and(COMPANY_MEMBERSHIP_INVITATION_MAIL_DELIVERIES.STATUS.eq(CompanyMembershipInvitationMailStatus.PENDING.name))
             .execute()
+    }
 
     override fun replacePermissions(
         invitationId: Long,

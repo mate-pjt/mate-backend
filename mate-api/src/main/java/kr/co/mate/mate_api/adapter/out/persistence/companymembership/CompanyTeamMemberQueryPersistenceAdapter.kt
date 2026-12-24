@@ -92,7 +92,7 @@ class CompanyTeamMemberQueryPersistenceAdapter(
                 .where(condition)
                 .orderBy(COMPANY_MEMBERSHIPS.JOINED_AT.asc(), COMPANY_MEMBERSHIPS.ID.asc())
                 .limit(query.size)
-                .offset(query.page * query.size)
+                .offset(query.page.toLong() * query.size)
                 .fetch(::toReadModel)
         return CompanyTeamMemberPageReadModel(content, total)
     }

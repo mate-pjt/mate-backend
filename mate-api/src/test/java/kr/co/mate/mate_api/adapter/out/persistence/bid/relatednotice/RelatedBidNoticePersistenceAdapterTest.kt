@@ -111,6 +111,28 @@ class RelatedBidNoticePersistenceAdapterTest {
     }
 
     @Test
+    @DisplayName("관련 공고는 공개된 정정이나 취소된 새 차수가 있는 옛 차수를 빼고 공개 전 정정의 옛 차수는 남긴다")
+    fun industryCandidates_excludeSupersededRounds() {
+        val sourceId = insertNotice("ROUND-SOURCE", BidType.SERVICE)
+        val correctedOldId = insertNotice("ROUND-CORRECTED", BidType.SERVICE)
+        val correctedNewId = insertNotice("ROUND-CORRECTED", BidType.SERVICE, status = BidNoticeStatus.MODIFIED, order = "001")
+        val cancelledOldId = insertNotice("ROUND-CANCELLED", BidType.SERVICE)
+        insertNotice("ROUND-CANCELLED", BidType.SERVICE, status = BidNoticeStatus.CANCELLED, userPublished = false, order = "001")
+        val waitingOldId = insertNotice("ROUND-WAITING", BidType.SERVICE)
+        insertNotice("ROUND-WAITING", BidType.SERVICE, status = BidNoticeStatus.MODIFIED, userPublished = false, order = "001")
+        listOf(sourceId, correctedOldId, correctedNewId, cancelledOldId, waitingOldId).forEach { noticeId ->
+            publishIndustries(noticeId, listOf(PublishedIndustry("SHARED", "공통 업종", "LEGACY_COMPATIBLE", false, true)))
+        }
+
+        val result =
+            candidateQueryPort.findSlice(
+                candidateQuery(sourceId, BidType.SERVICE, RelatedBidNoticeMatchCriterion.Industry(setOf("SHARED"))),
+            )
+
+        assertThat(result.items.map { it.bidNoticeId }).containsExactlyInAnyOrder(correctedNewId, waitingOldId)
+    }
+
+    @Test
     @DisplayName("품목 후보는 실제 matching row의 canonical 분류로 dedupe하고 게시일·ID 순서로 size+1 Slice를 만든다")
     fun itemCandidates_dedupeCanonicalClassificationAndReturnStableSlice() {
         val sourceId = insertNotice("MAT127-ITEM-SOURCE", BidType.GOODS)
@@ -241,6 +263,7 @@ class RelatedBidNoticePersistenceAdapterTest {
         vatAmount: Long? = null,
         deletedAt: OffsetDateTime? = null,
         userPublished: Boolean = deletedAt == null,
+        order: String = "000",
     ): Long {
         val bidNoticeId =
             id(
@@ -248,10 +271,11 @@ class RelatedBidNoticePersistenceAdapterTest {
                 INSERT INTO bid_notices (
                     bid_ntce_no, bid_ntce_ord, notice_name, bid_type, status,
                     bid_end_date, notice_published_at, estimated_price, vat_amount, deleted_at
-                ) VALUES (?, '000', ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 RETURNING id
                 """.trimIndent(),
                 key,
+                order,
                 "$key 공고",
                 bidType.name,
                 status.name,

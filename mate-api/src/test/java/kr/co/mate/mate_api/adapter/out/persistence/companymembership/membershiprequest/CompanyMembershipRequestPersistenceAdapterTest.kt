@@ -101,6 +101,18 @@ class CompanyMembershipRequestPersistenceAdapterTest {
     }
 
     @Test
+    fun `닫힌 회사에 낸 신청에서는 지운 대표자 이름을 빈 값으로 보여 준다`() {
+        val companyId = insertCompany("3000000010")
+        val request = port.insert(command(insertAccount("closed@example.com"), companyId))
+        jdbc.update("UPDATE companies SET deleted_at = now(), representative_name = '삭제된 정보' WHERE id = ?", companyId)
+
+        val mine = requireNotNull(port.findById(request.id))
+
+        assertThat(mine.companyName).isEqualTo("신청 회사")
+        assertThat(mine.maskedRepresentativeName).isNull()
+    }
+
+    @Test
     fun `insert and cancel preserve request values and advance version once`() {
         val accountId = insertAccount("request@example.com")
         val companyId = insertCompany("3000000001")
@@ -289,6 +301,7 @@ class CompanyMembershipRequestPersistenceAdapterTest {
 
         val firstPage = reviewQueries.findPendingPage(CompanyMembershipRequestReviewPageReadQuery(companyId, 0, 1))
         val secondPage = reviewQueries.findPendingPage(CompanyMembershipRequestReviewPageReadQuery(companyId, 1, 1))
+        val farPage = reviewQueries.findPendingPage(CompanyMembershipRequestReviewPageReadQuery(companyId, Int.MAX_VALUE, 100))
 
         assertThat(firstPage.totalElements).isEqualTo(2L)
         assertThat(
@@ -303,6 +316,8 @@ class CompanyMembershipRequestPersistenceAdapterTest {
                 ?.value,
         ).isEqualTo("first-google@example.com")
         assertThat(secondPage.totalElements).isEqualTo(2L)
+        assertThat(farPage.content).isEmpty()
+        assertThat(farPage.totalElements).isEqualTo(2L)
         assertThat(
             secondPage.content
                 .single()

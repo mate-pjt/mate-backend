@@ -3,7 +3,6 @@ package kr.co.mate.mate_api.adapter.input.scheduler.testserver
 import kr.co.mate.mate_api.adapter.input.scheduler.businessverification.BusinessRegistrationVerificationScheduler
 import kr.co.mate.mate_api.adapter.input.scheduler.companydocument.CompanyDocumentOcrScheduler
 import kr.co.mate.mate_api.adapter.input.scheduler.companyprofile.CompanyProfileEnrichmentStepScheduler
-import kr.co.mate.mate_api.adapter.input.scheduler.companyregistration.AccountBusinessConnectionEnrichmentScheduler
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
@@ -20,8 +19,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * 테스트 서버(dev)에서 회사 등록에 필요한 비동기 작업만 주기적으로 실행한다.
  *
  * 테스트 서버는 메일 발송·입찰공고 수집 같은 예약 작업이 외부로 나가지 않도록 전체 스케줄러(`mate.runtime.scheduling-enabled`)를 끈다.
- * 그러면 서류 판독, 국세청 확인, 번호 연결 보강, 회사 정보 수집도 함께 멈춰 회사 등록을 끝까지 시험할 수 없다.
- * 이 실행기는 전체 스케줄러를 켜지 않고 이 네 작업의 기존 처리기만 자체 스레드로 1초 간격으로 부른다.
+ * 그러면 서류 판독, 국세청 확인, 회사 정보 수집도 함께 멈춰 회사 등록을 끝까지 시험할 수 없다.
+ * 이 실행기는 전체 스케줄러를 켜지 않고 이 세 작업의 기존 처리기만 자체 스레드로 1초 간격으로 부른다.
  * 각 작업의 개별 스위치(`...scheduler-enabled`)가 꺼져 처리기 bean이 없으면 그 작업은 건너뛴다.
  * 운영(prod)은 기존 스케줄러가 같은 작업을 돌리므로 이 실행기를 만들지 않는다.
  */
@@ -36,14 +35,12 @@ class TestServerCompanyRegistrationWorkerRunner internal constructor(
     constructor(
         ocr: ObjectProvider<CompanyDocumentOcrScheduler>,
         verification: ObjectProvider<BusinessRegistrationVerificationScheduler>,
-        connectionEnrichment: ObjectProvider<AccountBusinessConnectionEnrichmentScheduler>,
         profileEnrichment: ObjectProvider<CompanyProfileEnrichmentStepScheduler>,
     ) : this(
         workers =
             listOfNotNull(
                 ocr.ifAvailable?.let { Runnable(it::process) },
                 verification.ifAvailable?.let { Runnable(it::process) },
-                connectionEnrichment.ifAvailable?.let { Runnable(it::process) },
                 profileEnrichment.ifAvailable?.let { Runnable(it::process) },
             ),
         fixedDelay = Duration.ofSeconds(1),

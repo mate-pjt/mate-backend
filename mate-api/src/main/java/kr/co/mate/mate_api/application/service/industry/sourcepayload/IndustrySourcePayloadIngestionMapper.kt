@@ -9,7 +9,7 @@ import kr.co.mate.mate_api.application.port.input.industry.sourcepayload.Industr
 import kr.co.mate.mate_api.application.port.out.industry.sourcepayload.command.IndustrySourcePayloadInsertCommand
 import kr.co.mate.mate_api.application.port.out.industry.sourcepayload.result.IndustrySourcePayloadResult
 import kr.co.mate.mate_api.application.service.industry.sourcepayload.parser.NaraIndustryMasterParsedItem
-import tools.jackson.databind.JsonNode
+import kr.co.mate.mate_api.application.service.nara.countNaraResponseItems
 import java.time.OffsetDateTime
 import java.time.ZoneId
 
@@ -34,7 +34,7 @@ fun IndustrySourcePayloadIngestCommand.toInsertCommand(
         requestParams = requestParams,
         payloadJson = payloadJson,
         fetchedAt = fetchedAt.toApplicationOffsetDateTime(zoneId),
-        itemCount = payloadJson.calculateIndustryItemCount(),
+        itemCount = payloadJson.countNaraResponseItems(),
         processingJobId = jobId,
         savedAt = savedAt,
         syncRunId = syncRunId,
@@ -126,26 +126,6 @@ fun IndustrySourcePayloadResult.toIngestResult(
         syncRunId = syncRunId,
         pageNo = pageNo,
     )
-
-/**
- * 나라장터 업종 API 원문에서 item 개수만 계산한다.
- *
- * 실제 item 의미 해석은 parser가 담당하고, 이 함수는 snapshot metadata용 count만 계산한다.
- */
-internal fun JsonNode.calculateIndustryItemCount(): Int {
-    val items =
-        path("response")
-            .path("body")
-            .path("items")
-    val item = items.path("item")
-
-    return when {
-        item.isArray -> item.size()
-        item.isObject -> 1
-        items.isArray -> items.size()
-        else -> 0
-    }
-}
 
 /**
  * OffsetDateTime의 실제 순간을 유지한 채 애플리케이션 표준 시간대 기준 OffsetDateTime으로 변환한다.
