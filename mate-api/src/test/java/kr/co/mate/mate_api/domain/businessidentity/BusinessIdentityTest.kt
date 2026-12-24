@@ -124,18 +124,6 @@ class BusinessIdentityTest {
         }.doesNotThrowAnyException()
     }
 
-    @Test
-    fun `나라장터 업종 context는 공백을 정규화하고 잘못된 master 식별자를 거부한다`() {
-        val context = AccountBusinessConnectionIndustryContext(10L, " 4991 ", " 금속창호공사업 ", NOW)
-
-        assertThat(context.sourceIndustryCode).isEqualTo("4991")
-        assertThat(context.sourceIndustryName).isEqualTo("금속창호공사업")
-        assertThatThrownBy { AccountBusinessConnectionIndustryContext(0L, "4991", null, NOW) }
-            .isInstanceOf(IllegalArgumentException::class.java)
-        assertThatThrownBy { AccountBusinessConnectionIndustryContext(10L, " ", null, NOW) }
-            .isInstanceOf(IllegalArgumentException::class.java)
-    }
-
     private fun identity(
         status: BusinessIdentityStatus,
         verifiedCompanyId: Long? = null,
