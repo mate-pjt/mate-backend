@@ -36,6 +36,7 @@ class CreateCompanyDocumentVersionServiceTest {
         assertThat(result.versionNumber).isEqualTo(2)
         assertThat(result.status).isEqualTo(CompanyDocumentVersionStatus.UPLOAD_READY)
         assertThat(result.upload.url).isEqualTo(PRESIGNED_URL)
+        assertThat(storage.lastCommand.contentLength).isEqualTo(1024L)
         assertThat(result.toString()).doesNotContain(PRESIGNED_URL, "private-bucket", "private-key", SHA256)
         assertThat(storage.lastCommand.toString()).doesNotContain("private-bucket", "private-key", SHA256)
         assertThat(COMMAND.toString()).doesNotContain("document.pdf", SHA256)
@@ -74,8 +75,8 @@ class CreateCompanyDocumentVersionServiceTest {
         storage: FakeStorage = FakeStorage(),
     ) = CreateCompanyDocumentVersionService(
         CompanyDocumentReplacementPersistencePort { outcome },
-        NoopUploadPersistence(),
         storage,
+        CompanyDocumentUploadTicketIssuer(NoopUploadPersistence(), storage),
         Clock.fixed(NOW.toInstant(), NOW.offset),
     )
 
