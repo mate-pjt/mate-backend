@@ -31,6 +31,20 @@ interface CompanyMembershipTransactionPort : CompanyMutationLockPort {
      */
     fun countActiveAdmins(companyId: Long): Int
 
+    /**
+     * 한 소속이 떠난 뒤에도 회사에 남는 관리자 수를 [countActiveAdmins]와 같은 기준으로 센다.
+     *
+     * 떠나는 소속은 검토 대상이라 원래 세지 않는 경우도 있어, 전체 수에서 하나를 빼지 않고 그 소속을 빼고 센다.
+     *
+     * @param companyId 관리자 유지 여부를 확인할 회사의 양수 ID
+     * @param membershipId 떠나려는 소속
+     * @return 그 소속을 뺀 활성 관리자 수. 0이면 떠날 수 없다.
+     */
+    fun countActiveAdminsExcept(
+        companyId: Long,
+        membershipId: Long,
+    ): Int
+
     fun insert(command: CompanyMembershipInsertCommand): CompanyMembershipRecord
 
     fun replacePermissions(command: CompanyMembershipPermissionReplaceCommand): Boolean
