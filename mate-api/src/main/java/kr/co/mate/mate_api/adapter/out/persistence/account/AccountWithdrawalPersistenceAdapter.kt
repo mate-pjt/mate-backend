@@ -174,7 +174,7 @@ class AccountWithdrawalPersistenceAdapter(
             .set(invitations.INVITED_EMAIL, ERASED_EMAIL)
             .set(invitations.INVITEE_DISPLAY_NAME, ERASED_TEXT)
             .setNull(invitations.MESSAGE)
-            .set(invitations.UPDATED_AT, closedAt)
+            .set(invitations.UPDATED_AT, DSL.greatest(invitations.UPDATED_AT, DSL.value(closedAt)))
             .where(invitations.COMPANY_ID.eq(companyId))
             .execute()
         val requests = COMPANY_MEMBERSHIP_REQUESTS
@@ -183,7 +183,7 @@ class AccountWithdrawalPersistenceAdapter(
             .setNull(requests.MESSAGE)
             // 거절한 신청은 사유가 꼭 있어야 하므로 내용만 바꾼다.
             .set(requests.REJECTION_REASON, DSL.`when`(requests.REJECTION_REASON.isNotNull, ERASED_TEXT))
-            .set(requests.UPDATED_AT, closedAt)
+            .set(requests.UPDATED_AT, DSL.greatest(requests.UPDATED_AT, DSL.value(closedAt)))
             .where(requests.COMPANY_ID.eq(companyId))
             .execute()
         return true
@@ -209,16 +209,18 @@ class AccountWithdrawalPersistenceAdapter(
             if ((error.mostSpecificCause as? SQLException)?.sqlState == "55P03") return false
             throw error
         }
-        val purgeAt = DSL.field("{0} + INTERVAL '30 days'", OffsetDateTime::class.java, DSL.value(closedAt))
+        // 회사 잠금을 기다리는 동안 들어온 행은 종료 시각보다 늦을 수 있어, 행마다 더 늦은 시각을 쓴다.
+        val deletedAt = DSL.greatest(documents.UPDATED_AT, DSL.value(closedAt))
+        val purgeAt = DSL.field("{0} + INTERVAL '30 days'", OffsetDateTime::class.java, deletedAt)
         dsl
             .update(documents)
             .set(documents.STATUS, "DELETED")
-            .set(documents.DELETED_AT, closedAt)
+            .set(documents.DELETED_AT, deletedAt)
             .set(documents.PURGE_AFTER, purgeAt)
             .set(documents.PURGE_STATE, "PENDING")
             .set(documents.PURGE_ATTEMPT_COUNT, 0)
             .set(documents.PURGE_NEXT_ATTEMPT_AT, purgeAt)
-            .set(documents.UPDATED_AT, closedAt)
+            .set(documents.UPDATED_AT, deletedAt)
             .where(active)
             .execute()
         return true

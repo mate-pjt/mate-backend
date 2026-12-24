@@ -387,6 +387,33 @@ class CompanyRegistrationDisputeDecisionPersistenceAdapterTest {
         assertThat(retried.replayed).isFalse()
     }
 
+    @Test
+    fun `CANCEL을 기다리는 동안 들어온 소속 신청과 서류가 있어도 지우고 닫는다`() {
+        val fixture = insertFixture(11, "APPEAL_SUBMITTED", invitationCompany = InvitationCompany.VERIFIED)
+        val evidence = attachDocumentEvidence(fixture)
+        val later = NOW.plusSeconds(5)
+        jdbc.update("UPDATE company_documents SET created_at=?,updated_at=? WHERE id=?", later, later, evidence.documentId)
+        jdbc.update(
+            """
+            INSERT INTO company_membership_requests(account_id,company_id,requested_representative,message,status,created_at,updated_at)
+            VALUES (?,?,TRUE,'늦게 온 신청','PENDING',?,?)
+            """.trimIndent(),
+            insertAccount("decision-late-requester@example.com", "신청자"),
+            fixture.verifiedCompanyId,
+            later,
+            later,
+        )
+
+        decisions.decide(command(fixture, CompanyRegistrationDisputeDecision.CANCEL_VERIFICATION_AND_RESTORE_SOURCE))
+
+        assertThat(jdbc.queryForMap("SELECT message FROM company_membership_requests WHERE company_id=?", fixture.verifiedCompanyId))
+            .containsEntry("message", null)
+        assertThat(timestamp("SELECT updated_at FROM company_membership_requests WHERE company_id=?", fixture.verifiedCompanyId))
+            .isEqualTo(later)
+        assertThat(timestamp("SELECT deleted_at FROM company_documents WHERE id=?", evidence.documentId)).isEqualTo(later)
+        assertThat(timestamp("SELECT purge_after FROM company_documents WHERE id=?", evidence.documentId)).isEqualTo(later.plusDays(30))
+    }
+
     private fun personalRecords(
         companyId: Long,
         documentId: UUID,
