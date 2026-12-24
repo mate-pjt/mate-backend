@@ -95,7 +95,7 @@ class CompanySearchPersistenceAdapterTest {
         assertThat(result.totalElements).isEqualTo(1)
         assertThat(port.findPage(CompanySearchPageQuery("2000000001", CompanySearchType.BUSINESS_NUMBER, 1, 1)).content)
             .isEmpty()
-        assertThat(port.findPage(CompanySearchPageQuery("2000000001", CompanySearchType.BUSINESS_NUMBER, Int.MAX_VALUE, 100)).content)
+        assertThat(port.findPage(CompanySearchPageQuery("2000000001", CompanySearchType.BUSINESS_NUMBER, Int.MAX_VALUE, 50)).content)
             .isEmpty()
     }
 
