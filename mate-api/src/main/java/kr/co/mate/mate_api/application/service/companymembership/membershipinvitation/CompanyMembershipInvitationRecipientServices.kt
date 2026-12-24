@@ -207,9 +207,9 @@ class CompanyMembershipInvitationAcceptanceService(
         if (expectedVersion != null && invitation.version != expectedVersion) stale()
 
         // 링크를 가진 사람이 초대받은 이메일의 계정으로 로그인했는지 확인한다. 링크만으로는 수락할 수 없다.
-        if (identities.findMembershipEmail(accountId)?.value != invitation.invitedEmail) {
-            throw MateException(CompanyMembershipInvitationErrorCode.GOOGLE_EMAIL_MISMATCH)
-        }
+        if (identities.findMembershipEmail(accountId)?.value != invitation.invitedEmail) accountMismatch()
+        // 보낼 때 대상 계정이 정해진 초대는 그 계정만 처리한다. 같은 이메일로 따로 만든 계정에 회사 권한을 주지 않는다.
+        if (invitation.invitedAccountId != null && invitation.invitedAccountId != accountId) accountMismatch()
         return LockedInvitationHandoff(invitation, handoff)
     }
 
@@ -280,6 +280,8 @@ private fun requireActiveRecipientAccount(record: AccountRecord?) =
 private fun invalidLink(): Nothing = throw MateException(CompanyMembershipInvitationErrorCode.INVALID_OR_PROCESSED_LINK)
 
 private fun invalidHandoff(): Nothing = throw MateException(CompanyMembershipInvitationErrorCode.HANDOFF_REQUIRED)
+
+private fun accountMismatch(): Nothing = throw MateException(CompanyMembershipInvitationErrorCode.GOOGLE_EMAIL_MISMATCH)
 
 private fun stale(): Nothing = throw MateException(CompanyMembershipInvitationErrorCode.STALE_INVITATION_VERSION)
 
