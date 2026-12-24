@@ -130,6 +130,31 @@ class BidNoticeUserPublicationEvidencePersistenceAdapterTest {
     }
 
     @Test
+    fun `기간 묶음 원문으로 끝난 구매품목도 연결된 모든 묶음 원문이 처리됐으면 결과로 만든다`() {
+        val runId = insertRun("PURCHASE-WINDOW")
+        insertTerminalOperation(runId, "PURCHASE_ITEM", "PARTIALLY_FAILED", at(18))
+        val processedPayloadId = insertPurchaseWindowPayload(runId, "GOODS", "PURCHASE-WINDOW-1", "PROCESSED", at(9), pageNo = 1)
+        val partialPayloadId = insertPurchaseWindowPayload(runId, "GOODS", "PURCHASE-WINDOW-2", "PARTIALLY_PROCESSED", at(10), pageNo = 2)
+        val failedPayloadId = insertPurchaseWindowPayload(runId, "GOODS", "PURCHASE-WINDOW-3", "FAILED", at(11), pageNo = 3)
+        val receivedPayloadId = insertPurchaseWindowPayload(runId, "GOODS", "PURCHASE-WINDOW-4", "RECEIVED", at(11), pageNo = 4)
+
+        val appliedNoticeId = insertNotice("PURCHASE-WIN-OK", "GOODS")
+        insertPurchaseWindowTarget(runId, appliedNoticeId, "WIN-OK", "APPLIED", at(12), processedPayloadId, partialPayloadId)
+        insertPurchaseSection(runId, appliedNoticeId, "HAS_ROWS", at(12))
+        val retainedNoticeId = insertNotice("PURCHASE-WIN-KEEP", "GOODS")
+        insertPurchaseWindowTarget(runId, retainedNoticeId, "WIN-KEEP", "FAILED_RETAINED", at(13), failedPayloadId)
+        val unfinishedNoticeId = insertNotice("PURCHASE-WIN-WAIT", "GOODS")
+        insertPurchaseWindowTarget(runId, unfinishedNoticeId, "WIN-WAIT", "APPLIED", at(14), processedPayloadId, receivedPayloadId)
+        insertPurchaseSection(runId, unfinishedNoticeId, "HAS_ROWS", at(14))
+
+        assertFacts(
+            evidenceReadPort.findFacts(runId, NaraCollectionRunOperation.PURCHASE_ITEM),
+            fact(appliedNoticeId, PURCHASE_ITEM, HAS_ROWS, PURCHASE_ITEM_TARGET, runId, at(12)),
+            fact(retainedNoticeId, PURCHASE_ITEM, FAILED, PURCHASE_ITEM_TARGET, runId, at(13)),
+        )
+    }
+
+    @Test
     fun `구매품목 pending 미조정 skipped superseded 및 terminal Job 부족은 사실이 아니다`() {
         val runId = insertRun("PURCHASE-NEGATIVE")
         insertTerminalOperation(runId, "PURCHASE_ITEM", "FAILED", at(18))
@@ -287,6 +312,24 @@ class BidNoticeUserPublicationEvidencePersistenceAdapterTest {
         assertFacts(
             evidenceReadPort.findFacts(unknownRunId.runId, NaraCollectionRunOperation.BASE_AMOUNT),
             fact(unknownRunId.noticeId, BASE_AMOUNT, UNKNOWN, SOURCE_PAYLOAD_JOB, unknownRunId.runId, at(12)),
+        )
+    }
+
+    @Test
+    fun `공고 snapshot이 없는 기초금액 전용 실행은 묶음 원문이 값을 저장한 공고만 결과로 만든다`() {
+        val runId = insertRun("WINDOW-ONLY")
+        insertTerminalOperation(runId, "BASE_AMOUNT", "COMPLETED", at(12))
+        val payloadId = insertWindowPayload(runId, null, "CONSTRUCTION", "WINDOW-ONLY", "PROCESSED", at(10), 1)
+        val savedNoticeId = insertNotice("WINDOW-ONLY-SAVED")
+        insertBaseAmountValue(savedNoticeId, payloadId)
+        insertNotice("WINDOW-ONLY-NO-VALUE")
+        val deletedNoticeId = insertNotice("WINDOW-ONLY-DELETED")
+        insertBaseAmountValue(deletedNoticeId, payloadId)
+        jdbcTemplate.update("UPDATE bid_notices SET deleted_at = ? WHERE id = ?", at(11), deletedNoticeId)
+
+        assertFacts(
+            evidenceReadPort.findFacts(runId, NaraCollectionRunOperation.BASE_AMOUNT),
+            fact(savedNoticeId, BASE_AMOUNT, HAS_ROWS, SOURCE_PAYLOAD_JOB, runId, at(12)),
         )
     }
 
@@ -619,6 +662,77 @@ class BidNoticeUserPublicationEvidencePersistenceAdapterTest {
             targetId,
         )
         return targetId
+    }
+
+    private fun insertPurchaseWindowPayload(
+        runId: Long,
+        businessType: String,
+        key: String,
+        jobStatus: String,
+        processedAt: OffsetDateTime,
+        pageNo: Int,
+    ): Long {
+        val jobId =
+            insertJob(
+                runId,
+                "PURCHASE_ITEM",
+                businessType,
+                key,
+                jobStatus,
+                processedAt,
+                if (jobStatus == "PARTIALLY_PROCESSED") Triple(1, 1, 0) else Triple(0, 0, 0),
+                queryType = "REGISTERED_AT",
+                pageNo = pageNo,
+            )
+        return required(
+            jdbcTemplate.queryForObject(
+                """
+                INSERT INTO bid_notice_purchase_item_source_payloads(
+                    processing_job_id, request_key, source, source_operation, collection_mode,
+                    request_params, payload_json, fetched_at, collection_run_id, collection_operation,
+                    business_type, query_type, page_no, item_count
+                ) VALUES (?, ?, 'NARA', 'GET_PRCHS_PROD_INFO', 'INCREMENTAL', '{}'::jsonb, '{}'::jsonb,
+                          ?, ?, 'PURCHASE_ITEM', ?, 'REGISTERED_AT', ?, 0)
+                RETURNING id
+                """.trimIndent(),
+                Long::class.java,
+                jobId,
+                "$key-PAYLOAD",
+                processedAt.minusMinutes(1),
+                runId,
+                businessType,
+                pageNo,
+            ),
+        )
+    }
+
+    private fun insertPurchaseWindowTarget(
+        runId: Long,
+        noticeId: Long,
+        key: String,
+        applyResult: String,
+        attemptedAt: OffsetDateTime,
+        vararg payloadIds: Long,
+    ) {
+        val targetId = insertPurchaseTarget(runId, noticeId, "GOODS", key, expectedCount = null)
+        payloadIds.forEach { payloadId ->
+            jdbcTemplate.update(
+                "INSERT INTO bid_notice_purchase_item_target_payloads(target_id, source_payload_id) VALUES (?, ?)",
+                targetId,
+                payloadId,
+            )
+        }
+        jdbcTemplate.update(
+            """
+            UPDATE bid_notice_purchase_item_collection_targets
+            SET outcome = 'SOURCE_RECEIVED', resolved_at = ?, apply_result = ?, updated_at = ?
+            WHERE id = ?
+            """.trimIndent(),
+            attemptedAt.minusMinutes(1),
+            applyResult,
+            attemptedAt,
+            targetId,
+        )
     }
 
     private fun insertPurchaseSection(
