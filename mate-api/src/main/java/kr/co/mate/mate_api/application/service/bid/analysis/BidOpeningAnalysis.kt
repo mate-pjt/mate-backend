@@ -30,7 +30,7 @@ import java.math.RoundingMode
  * @param competitors 투찰금액이 있고 가격으로 겨룬 업체. 한 곳 이상이어야 한다.
  */
 internal class BidOpeningAnalysis(
-    private val rule: BidOpeningRule,
+    val rule: BidOpeningRule,
     private val reservePrices: List<ReservePrice>,
     private val plannedPrice: BigDecimal,
     private val competitors: List<Participant>,
@@ -42,6 +42,9 @@ internal class BidOpeningAnalysis(
         )
     private val calculation = BidOpeningCalculation(rule, draw, competitors.mapNotNull { it.bidAmount })
     private val minimumAmount = calculation.minimumAmountOf(plannedPrice)
+
+    /** 실제 예정가격이 기초금액의 몇 %인지 */
+    val plannedPriceRate: BigDecimal = calculation.priceRateOf(plannedPrice)
 
     /** 개찰 순위 순서로 세운 참여 정보와 계산 결과. 순위가 없는 업체는 탈락선에 가까운 순서로 뒤에 온다. */
     private val standings: List<Pair<Participant, BidOpeningCompanyResult>> = rankCompanies()
@@ -80,7 +83,7 @@ internal class BidOpeningAnalysis(
         return BidCompetitionResult(
             baseAmount = rule.baseAmount,
             plannedPrice = plannedPrice,
-            plannedPriceRate = calculation.priceRateOf(plannedPrice),
+            plannedPriceRate = plannedPriceRate,
             lowerLimitRate = rule.lowerLimitRate,
             aValue = rule.aValue,
             minimumAmount = minimumAmount,
@@ -133,6 +136,16 @@ internal class BidOpeningAnalysis(
             BidOpeningCompanySort.RANK -> companiesByRank
             BidOpeningCompanySort.PROBABILITY -> companiesByRank.sortedWith(byFirstPlaceProbability.reversed())
         }
+
+    /**
+     * 참여 정보와 계산 결과를 낮은 투찰금액부터 놓는다.
+     *
+     * @return 금액이 같으면 하한선 미달은 탈락선에서 먼 업체, 나머지는 개찰 순위가 앞선 업체가 먼저다.
+     */
+    fun standingsByAmount(): List<Pair<Participant, BidOpeningCompanyResult>> {
+        val (belowMinimum, others) = standings.partition { (_, company) -> company.position == BidAmountPosition.BELOW_MINIMUM }
+        return belowMinimum.asReversed() + others.sortedBy { (_, company) -> company.bidAmount }
+    }
 
     /**
      * 사업자번호로 업체 한 곳의 결과를 찾는다.
