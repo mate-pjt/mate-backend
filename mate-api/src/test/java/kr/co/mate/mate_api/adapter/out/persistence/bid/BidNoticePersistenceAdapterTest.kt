@@ -243,19 +243,17 @@ class BidNoticePersistenceAdapterTest {
     fun upsertAll_newerUngradedContract_clearsGrade() {
         val original = detailCommand(5, "제한경쟁(5등급)")
         bidNoticePersistencePort.upsertAll(listOf(original))
-        val result =
-            bidNoticePersistencePort.upsertAll(
-                listOf(
-                    original.copy(
-                        sourceVersionAt = original.sourceVersionAt.plusHours(1),
-                        contractMethodGrade = null,
-                        contractMethodRaw = " 제한경쟁 ",
-                    ),
-                ),
+        val newer =
+            original.copy(
+                sourceVersionAt = original.sourceVersionAt.plusHours(1),
+                contractMethodGrade = null,
+                contractMethodRaw = " 제한경쟁 ",
+                contractMethodDetailSourcePayloadId = insertDetailPayload(),
             )
+        val result = bidNoticePersistencePort.upsertAll(listOf(newer))
 
         assertThat(result.updatedCount).isEqualTo(1)
-        assertStoredContract(original, ContractMethod.LIMITED, null, " 제한경쟁 ")
+        assertStoredContract(newer, ContractMethod.LIMITED, null, " 제한경쟁 ")
     }
 
     @ParameterizedTest
@@ -1638,6 +1636,10 @@ class BidNoticePersistenceAdapterTest {
         assertThat(row["contract_method"]).isEqualTo(method.name)
         assertThat(row["contract_method_grade"]).isEqualTo(grade)
         assertThat(row["contract_method_raw"]).isEqualTo(raw)
+        // 등급과 원문이 어느 버전의 어느 원문에서 나왔는지도 함께 바뀌어야 한다.
+        assertThat(row["contract_method_detail_method"]).isEqualTo(method.name)
+        assertThat(row["contract_method_detail_source_version_at"].toInstant()).isEqualTo(input.sourceVersionAt.toInstant())
+        assertThat(row["contract_method_detail_source_payload_id"]).isEqualTo(input.contractMethodDetailSourcePayloadId)
     }
 
     private fun findDetail(input: BidNoticeUpsertCommand): BidNoticeDetailReadModel =
