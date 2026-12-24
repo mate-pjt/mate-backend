@@ -24,6 +24,7 @@ import kr.co.mate.mate_api.global.exception.CompanyMergeErrorCode
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.context.ApplicationEventPublisher
+import org.springframework.dao.PessimisticLockingFailureException
 import org.springframework.stereotype.Service
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
@@ -52,23 +53,28 @@ class WithdrawAccountService(
         val accountId = principal.accountId
         repeat(3) {
             val finished =
-                transaction.execute { status ->
-                    // 로그인 완료와 같은 인증 시도 → 계정 → 세션 순서로 잠근다.
-                    withdrawal.deleteLoginAttempts(accountId)
-                    if (!accounts.lockActiveAccount(accountId)) {
-                        throw MateException(AuthenticationErrorCode.AUTHENTICATION_ACCOUNT_NOT_ACTIVE)
+                try {
+                    transaction.execute { status ->
+                        // 로그인 완료와 같은 인증 시도 → 계정 → 세션 순서로 잠근다.
+                        withdrawal.deleteLoginAttempts(accountId)
+                        if (!accounts.lockActiveAccount(accountId)) {
+                            throw MateException(AuthenticationErrorCode.AUTHENTICATION_ACCOUNT_NOT_ACTIVE)
+                        }
+                        // 계정을 기다리는 동안 완료된 콜백은 계정을 놓은 뒤 처음부터 정리해야 잠금 순서가 뒤집히지 않는다.
+                        if (withdrawal.hasLoginAttempts(accountId)) {
+                            status.setRollbackOnly()
+                            return@execute false
+                        }
+                        withdrawLocked(principal)
+                        true
                     }
-                    // 계정을 기다리는 동안 완료된 콜백은 계정을 놓은 뒤 처음부터 정리해야 잠금 순서가 뒤집히지 않는다.
-                    if (withdrawal.hasLoginAttempts(accountId)) {
-                        status.setRollbackOnly()
-                        return@execute false
-                    }
-                    withdrawLocked(principal)
-                    true
+                } catch (_: PessimisticLockingFailureException) {
+                    // 서류 자동 확인 등과 서로 기다려 DB가 탈퇴를 중단한 경우다. 모두 되돌아갔으므로 처음부터 다시 한다.
+                    false
                 }
             if (finished == true) return
         }
-        // 로그인과 계속 겹쳐 모두 되돌린 경우에는 소속 여부와 관계없이 다시 시도할 수 있다.
+        // 로그인이나 다른 작업과 계속 겹쳐 모두 되돌린 경우에는 소속 여부와 관계없이 다시 시도할 수 있다.
         throw MateException(GlobalErrorCode.RESOURCE_CONFLICT)
     }
 

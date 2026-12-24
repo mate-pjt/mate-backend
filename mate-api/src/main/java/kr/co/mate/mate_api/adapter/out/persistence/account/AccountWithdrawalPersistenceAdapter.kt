@@ -17,6 +17,8 @@ import kr.co.mate.mate_api.domain.matchedbidemail.MatchedBidEmailJobStatus
 import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNT_BID_NOTICE_ALERTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNT_BID_NOTICE_FILTERS
+import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNT_BUSINESS_CONNECTIONS
+import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNT_BUSINESS_CONNECTION_COMPANY_PROFILES
 import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNT_LOGIN_SESSIONS
 import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNT_MATCHED_BID_EMAIL_JOBS
 import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNT_MATCHED_BID_EMAIL_SETTINGS
@@ -24,6 +26,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNT_NOTIFICATION
 import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNT_NOTIFICATION_EMAIL_SETTINGS
 import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNT_NOTIFICATION_SETTINGS
 import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNT_SOCIAL_IDENTITIES
+import kr.co.mate.mate_api.generated.jooq.tables.references.ADMIN_NOTIFICATION_DISPATCHES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BUSINESS_IDENTITIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_DOCUMENTS
@@ -33,6 +36,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MEMBERSHIP_I
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MEMBERSHIP_INVITATION_MAIL_DELIVERIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MEMBERSHIP_REQUESTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MERGE_CASES
+import kr.co.mate.mate_api.generated.jooq.tables.references.MATCHED_BID_EMAIL_ATTEMPTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.NOTIFICATION_EMAIL_VERIFICATION_CHALLENGES
 import kr.co.mate.mate_api.generated.jooq.tables.references.OAUTH_AUTHORIZATION_TRANSACTIONS
 import kr.co.mate.mate_api.generated.jooq.tables.references.SOCIAL_SIGNUP_TRANSACTIONS
@@ -230,6 +234,7 @@ class AccountWithdrawalPersistenceAdapter(
         cancelInvitations(accountId, now)
         closeChangeRequests(accountId, now)
         clearNotifications(accountId, now)
+        eraseCopiedProfiles(accountId)
         removeCredentials(accountId, now)
         // 회사·동의 이력의 외래 키는 유지하되 필수 이메일에는 연락 불가능한 새 값을 넣는다.
         return dsl
@@ -353,6 +358,32 @@ class AccountWithdrawalPersistenceAdapter(
             .execute()
     }
 
+    /** 이력에 따로 복사해 둔 이메일과 이름, 사업자번호로 조회해 둔 회사 정보를 지운다. */
+    private fun eraseCopiedProfiles(accountId: Long) {
+        val jobs = ACCOUNT_MATCHED_BID_EMAIL_JOBS
+        val attempts = MATCHED_BID_EMAIL_ATTEMPTS
+        // 발송 결과는 작업과 시도 번호, 토큰으로 찾아 저장하므로 보내는 중인 시도의 주소를 바꿔도 된다.
+        dsl
+            .update(attempts)
+            .set(attempts.RECIPIENT_EMAIL, ERASED_EMAIL)
+            .where(attempts.JOB_ID.`in`(dsl.select(jobs.ID).from(jobs).where(jobs.ACCOUNT_ID.eq(accountId))))
+            .execute()
+        // 계정 ID는 한 사용자에게 보낸 발송에만 있다. 발송 상태는 그대로여서 재처리 비교용 revision을 올리지 않는다.
+        val dispatches = ADMIN_NOTIFICATION_DISPATCHES
+        dsl
+            .update(dispatches)
+            .set(dispatches.TARGET_SUMMARY, WITHDRAWN_ACCOUNT)
+            .where(dispatches.ACCOUNT_ID.eq(accountId))
+            .execute()
+        val connections = ACCOUNT_BUSINESS_CONNECTIONS
+        val profiles = ACCOUNT_BUSINESS_CONNECTION_COMPANY_PROFILES
+        dsl
+            .deleteFrom(profiles)
+            .where(
+                profiles.CONNECTION_ID.`in`(dsl.select(connections.ID).from(connections).where(connections.ACCOUNT_ID.eq(accountId))),
+            ).execute()
+    }
+
     private fun removeCredentials(
         accountId: Long,
         now: OffsetDateTime,
@@ -386,5 +417,6 @@ class AccountWithdrawalPersistenceAdapter(
         /** 비울 수 없는 칸에 넣는 값이다. 닫힌 회사에는 대기 초대가 없어 같은 이메일을 여러 행에 써도 된다. */
         const val ERASED_EMAIL = "erased@example.invalid"
         const val ERASED_TEXT = "삭제된 정보"
+        const val WITHDRAWN_ACCOUNT = "탈퇴한 사용자"
     }
 }

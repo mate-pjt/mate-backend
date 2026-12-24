@@ -14,6 +14,7 @@ import kr.co.mate.mate_api.application.port.out.companydocument.InitialCompanyDo
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipPort
 import kr.co.mate.mate_api.application.port.out.companymembership.command.CompanyMembershipInsertCommand
 import kr.co.mate.mate_api.application.port.out.companyregistration.AccountBusinessConnectionPersistencePort
+import kr.co.mate.mate_api.application.port.out.companyregistration.ClearAccountBusinessConnectionPersistenceCommand
 import kr.co.mate.mate_api.application.port.out.companyregistration.CreateAccountBusinessConnectionPersistenceCommand
 import kr.co.mate.mate_api.application.service.companydocument.ProcessCompanyDocumentPurgeService
 import kr.co.mate.mate_api.application.service.companyregistration.CompanyOnboardingRequestDigester
@@ -179,19 +180,7 @@ class AccountWithdrawalPersistenceAdapterTest {
     @Test
     fun `미소속 회원의 활성 번호 연결과 임시 서류를 탈퇴와 함께 정리한다`() {
         val owner = account()
-        val number = BusinessNumber.of("1234567891")
-        connections.create(
-            CreateAccountBusinessConnectionPersistenceCommand(
-                connectionId = UUID.randomUUID(),
-                enrichmentRunId = UUID.randomUUID(),
-                enrichmentStepIds = CompanyProfileEnrichmentPolicy.STEP_ORDER.associateWith { UUID.randomUUID() },
-                accountId = owner.accountId,
-                businessNumber = number,
-                idempotencyKey = UUID.randomUUID(),
-                requestDigest = CompanyOnboardingRequestDigester().digestNumberOnly(number),
-                connectedAt = OffsetDateTime.now(),
-            ),
-        )
+        connect(owner.accountId, "1234567891")
         val documentId = upload(owner.accountId)
 
         withdrawal.withdraw(owner)
@@ -369,6 +358,84 @@ class AccountWithdrawalPersistenceAdapterTest {
         assertThat(jdbc.queryForList("SELECT 1 FROM company_merge_member_decisions WHERE case_id=?", caseId)).isEmpty()
         assertThat(jdbc.queryForObject("SELECT revision FROM company_merge_cases WHERE id=?", Long::class.java, caseId)).isEqualTo(2L)
     }
+
+    /** 가입할 때 사업자번호만 입력한 연결을 만든다. */
+    private fun connect(
+        accountId: Long,
+        businessNumber: String,
+    ) {
+        val number = BusinessNumber.of(businessNumber)
+        connections.create(
+            CreateAccountBusinessConnectionPersistenceCommand(
+                connectionId = UUID.randomUUID(),
+                enrichmentRunId = UUID.randomUUID(),
+                enrichmentStepIds = CompanyProfileEnrichmentPolicy.STEP_ORDER.associateWith { UUID.randomUUID() },
+                accountId = accountId,
+                businessNumber = number,
+                idempotencyKey = UUID.randomUUID(),
+                requestDigest = CompanyOnboardingRequestDigester().digestNumberOnly(number),
+                connectedAt = OffsetDateTime.now(),
+            ),
+        )
+    }
+
+    /** 보내는 중인 맞춤 공고 메일과 개별 관리자 알림, 사업자번호로 조회한 회사 정보를 계정마다 남긴다. */
+    private fun insertCopiedProfiles(vararg accountIds: Long) {
+        jdbc.update(
+            """
+            WITH campaign AS (
+                INSERT INTO matched_bid_email_campaigns
+                    (delivery_date,window_start,window_end,prepared_at,account_id_upper_bound)
+                VALUES ('2001-02-02','2001-02-01 08:30+09','2001-02-02 08:30+09',now(),?) RETURNING id
+            ), jobs AS (
+                INSERT INTO account_matched_bid_email_jobs
+                    (campaign_id,account_id,status,filter_snapshot,recommendation_queried_at,claim_token,attempt_count,created_at,updated_at)
+                SELECT campaign.id,account_id,'SENDING','{"schemaVersion":1}',now(),gen_random_uuid(),2,now(),now()
+                FROM campaign,unnest(?) account_id RETURNING id,account_id,claim_token
+            )
+            INSERT INTO matched_bid_email_attempts
+                (job_id,attempt_no,token,recipient_email,payload_snapshot,status,started_at,finished_at)
+            SELECT jobs.id,attempt_no,CASE attempt_no WHEN 2 THEN claim_token ELSE gen_random_uuid() END,email,
+                   '{"schemaVersion":1,"cards":[{}]}',CASE attempt_no WHEN 2 THEN 'SENDING' ELSE 'TEMPORARY_NOT_ACCEPTED' END,
+                   now(),CASE attempt_no WHEN 1 THEN now() END
+            FROM jobs JOIN accounts ON accounts.id=jobs.account_id,generate_series(1,2) attempt_no
+            """.trimIndent(),
+            accountIds.max(),
+            accountIds,
+        )
+        jdbc.update(
+            """
+            INSERT INTO admin_notification_dispatches
+                (request_key,request_hash,target_type,account_id,target_summary,title,body,created_principal,
+                 confirmed_at,completed_at,recipient_count,delivered_count,status)
+            SELECT gen_random_uuid(),repeat('a',64),'ACCOUNT',id,name,'합성 제목','합성 본문','synthetic',now(),now(),1,1,'COMPLETED'
+            FROM accounts WHERE id=ANY(?)
+            """.trimIndent(),
+            accountIds,
+        )
+        jdbc.update(
+            """
+            INSERT INTO account_business_connection_company_profiles
+                (connection_id,lookup_status,company_name,representative_name,base_address,observed_at,created_at,updated_at)
+            SELECT id,'REGISTERED','합성 회사','합성 대표','합성 주소',now(),now(),now()
+            FROM account_business_connections WHERE account_id=ANY(?)
+            """.trimIndent(),
+            accountIds,
+        )
+    }
+
+    private fun copiedProfiles(accountId: Long): List<List<Any?>> =
+        listOf(
+            """
+            SELECT attempt.status,attempt.recipient_email FROM matched_bid_email_attempts attempt
+            JOIN account_matched_bid_email_jobs job ON job.id=attempt.job_id WHERE job.account_id=? ORDER BY attempt.attempt_no
+            """.trimIndent(),
+            "SELECT target_summary FROM admin_notification_dispatches WHERE account_id=?",
+            """
+            SELECT profile.representative_name FROM account_business_connection_company_profiles profile
+            JOIN account_business_connections connection ON connection.id=profile.connection_id WHERE connection.account_id=?
+            """.trimIndent(),
+        ).flatMap { sql -> jdbc.queryForList(sql, accountId).map { it.values.toList() } }
 
     private fun upload(accountId: Long): UUID {
         val documentId = UUID.randomUUID()
@@ -713,6 +780,53 @@ class AccountWithdrawalPersistenceAdapterTest {
         withdrawal.withdraw(owner)
 
         assertThat(status("SELECT status FROM company_documents WHERE id=?", document)).isEqualTo("DELETED")
+    }
+
+    @Test
+    fun `탈퇴하면 발송 이력의 이메일과 이름, 조회한 회사 정보를 지우고 다른 계정의 것은 남긴다`() {
+        val owner = account()
+        val other = account()
+        connect(owner.accountId, "1111111119")
+        connections.clearCurrent(ClearAccountBusinessConnectionPersistenceCommand(owner.accountId, OffsetDateTime.now()))
+        connect(owner.accountId, "1234567891")
+        connect(other.accountId, "1111111119")
+        insertCopiedProfiles(owner.accountId, other.accountId)
+        val kept = copiedProfiles(other.accountId)
+        assertThat(copiedProfiles(owner.accountId)).describedAs("메일 시도 2건, 알림 1건, 해제한 연결까지 2건").hasSize(5)
+
+        withdrawal.withdraw(owner)
+
+        assertThat(copiedProfiles(owner.accountId)).containsExactly(
+            listOf("TEMPORARY_NOT_ACCEPTED", "erased@example.invalid"),
+            listOf("SENDING", "erased@example.invalid"),
+            listOf("탈퇴한 사용자"),
+        )
+        assertThat(copiedProfiles(other.accountId)).hasSize(4).isEqualTo(kept)
+    }
+
+    @Test
+    fun `서류 자동 확인과 잠금이 엇갈려 DB가 탈퇴를 중단하면 다시 시도해 마친다`() {
+        val owner = account()
+        val companyId = company()
+        join(owner, companyId, CompanyPermissionPreset.ADMIN)
+        verifyWithDocument(companyId, owner.accountId)
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val future =
+                TransactionTemplate(transactionManager).execute {
+                    // 자동 확인 쪽은 교착을 늦게 살펴보게 해 DB가 항상 탈퇴를 중단하게 한다.
+                    jdbc.execute("SET LOCAL deadlock_timeout = '10s'")
+                    jdbc.queryForMap("SELECT id FROM companies WHERE id=? FOR UPDATE", companyId)
+                    val request = executor.submit { withdrawal.withdraw(owner) }
+                    awaitBlockedRequest(request)
+                    jdbc.queryForMap("SELECT status FROM business_identities WHERE verified_company_id=? FOR UPDATE", companyId)
+                    request
+                }
+            requireNotNull(future).get(10, TimeUnit.SECONDS)
+            assertThat(status("SELECT status FROM accounts WHERE id=?", owner.accountId)).isEqualTo("WITHDRAWN")
+        } finally {
+            executor.shutdownNow()
+        }
     }
 
     /** 회사에 귀속된 서류로 인증하고 사업자번호를 그 회사에 연결한다. */
