@@ -11,51 +11,85 @@ data class PlannedPriceCandidate(
     val combinationCount: Int,
 )
 
+/** 나라장터가 공개한 추첨 결과다. */
+data class AnnouncedDraw(
+    /** 공개된 예정가격(원) */
+    val plannedPrice: BigDecimal,
+    /** 뽑혔다고 공개된 번호. 네 개가 모두 공개되지 않은 개찰도 있다. */
+    val drawnNumbers: Set<Int>,
+)
+
 /**
  * 예비가격 15개 중 4개를 뽑아 예정가격을 정하는 나라장터 추첨이다.
  *
- * @param reservePrices 한 개찰의 예비가격 15개. 소수 둘째 자리까지 쓴다.
+ * 나라장터가 더 긴 소수를 줄여 공개한 예비가격은 평균이 공개된 예정가격과 0.01원 어긋날 수 있다. 이때 실제로 뽑힌 네 번호의
+ * 가격은 공개된 예정가격으로 바꿔 놓아, 후보로 계산한 탈락선과 1순위가 실제 개찰과 달라지지 않게 한다. 다른 번호를 뽑은 조합은
+ * 평균이 같아도 그대로 둔다.
+ *
+ * @param reservePrices 1번부터 15번까지 번호 순서로 놓은 예비가격. 소수 둘째 자리까지 쓴다.
+ * @param announced 나라장터가 공개한 추첨 결과. 모르면 null이다.
  * @throws IllegalArgumentException 예비가격이 15개가 아닌 경우
  */
 class ReservePriceDraw(
-    reservePrices: List<BigDecimal>,
+    private val reservePrices: List<BigDecimal>,
+    private val announced: AnnouncedDraw? = null,
 ) {
     /** 낮은 가격부터 정렬한 예정가격 후보. 가격이 같은 조합은 하나로 묶으며, 조합 수의 합은 항상 1,365다. */
     val candidates: List<PlannedPriceCandidate>
 
+    /** 실제로 뽑힌 후보. 추첨 결과를 모르거나 공개된 예정가격과 같은 후보가 없으면 null이다. */
+    val actualCandidate: PlannedPriceCandidate?
+
     init {
         require(reservePrices.size == RESERVE_PRICE_COUNT) { "예비가격은 ${RESERVE_PRICE_COUNT}개여야 합니다." }
         candidates =
-            averagesOfFour(reservePrices)
-                .groupingBy { it }
+            combinationsOfFour()
+                .groupingBy(::plannedPriceOf)
                 .eachCount()
                 .map { (price, count) -> PlannedPriceCandidate(price, count) }
                 .sortedBy { it.price }
+        actualCandidate = announced?.let { result -> candidates.find { it.price.compareTo(result.plannedPrice) == 0 } }
+    }
+
+    /**
+     * 번호 네 개가 뽑혔을 때의 예정가격을 구한다.
+     *
+     * @param numbers 1부터 15까지의 서로 다른 번호 네 개
+     * @return 네 예비가격의 평균을 나라장터처럼 0.01원 단위로 올린 금액. 실제로 뽑힌 네 번호라면 공개된 예정가격이다.
+     * @throws IllegalArgumentException 네 개가 아니거나 없는 번호가 있는 경우
+     */
+    fun plannedPriceOf(numbers: Set<Int>): BigDecimal {
+        require(numbers.size == DRAWN_COUNT && numbers.all { it in 1..RESERVE_PRICE_COUNT }) { "예비가격 번호 ${DRAWN_COUNT}개가 필요합니다." }
+        val average =
+            numbers.sumOf { reservePrices[it - 1] }.divide(DRAWN_COUNT.toBigDecimal(), PRICE_SCALE, RoundingMode.CEILING)
+        val announcedPrice = announced?.takeIf { it.drawnNumbers == numbers }?.plannedPrice?.setScale(PRICE_SCALE)
+        return announcedPrice?.takeIf { (it - average).abs() <= PRICE_UNIT } ?: average
     }
 
     companion object {
         /** 예비가격 수 */
         const val RESERVE_PRICE_COUNT = 15
 
+        /** 예정가격을 정하려고 뽑는 예비가격 수 */
+        const val DRAWN_COUNT = 4
+
         /** 15개 중 4개를 뽑는 조합 수 */
         const val COMBINATION_COUNT = 1365
 
-        private val DRAWN_COUNT = BigDecimal(4)
         private const val PRICE_SCALE = 2
+        private val PRICE_UNIT = BigDecimal("0.01")
 
-        private fun averagesOfFour(prices: List<BigDecimal>): List<BigDecimal> {
-            val last = prices.lastIndex
-            return buildList(COMBINATION_COUNT) {
-                for (a in 0..last) {
-                    for (b in a + 1..last) {
-                        for (c in b + 1..last) {
-                            for (d in c + 1..last) {
-                                add((prices[a] + prices[b] + prices[c] + prices[d]).divide(DRAWN_COUNT, PRICE_SCALE, RoundingMode.CEILING))
+        private fun combinationsOfFour(): List<Set<Int>> =
+            buildList(COMBINATION_COUNT) {
+                for (a in 1..RESERVE_PRICE_COUNT) {
+                    for (b in a + 1..RESERVE_PRICE_COUNT) {
+                        for (c in b + 1..RESERVE_PRICE_COUNT) {
+                            for (d in c + 1..RESERVE_PRICE_COUNT) {
+                                add(setOf(a, b, c, d))
                             }
                         }
                     }
                 }
             }
-        }
     }
 }
