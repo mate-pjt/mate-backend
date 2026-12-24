@@ -42,11 +42,25 @@ class BidPriceConditionQueryServiceTest {
 
         val differentAmounts = goodsConditions(listOf("1", "2"), "1" to MILLION, "2" to BigDecimal.TEN)
         assertThat(differentAmounts.baseAmount).isNull()
-        assertThat(differentAmounts.reservePriceRangeEndRate).isNull()
+        assertThat(differentAmounts.reservePriceRangeEndRate).isEqualByComparingTo("2.5")
         assertThat(differentAmounts.lowerLimitRate).isEqualByComparingTo("89.745")
         // 2번 분류의 금액이 아직 공개되지 않았는데 1번 금액을 공고 전체의 금액으로 보여 주면 안 된다.
-        assertThat(goodsConditions(listOf("1", "2"), "1" to MILLION).baseAmount).isNull()
+        val oneUnpublished = goodsConditions(listOf("1", "2"), "1" to MILLION)
+        assertThat(oneUnpublished.baseAmount).isNull()
+        assertThat(oneUnpublished.reservePriceRangeEndRate).isNull()
         assertThat(goodsConditions(emptyList()).baseAmount).isNull()
+    }
+
+    @Test
+    fun `분류마다 예비가격 범위가 다르면 범위만 비운다`() {
+        val narrow = BASE_AMOUNT.copy(reservePriceRangeBeginRate = BigDecimal("-2"), reservePriceRangeEndRate = BigDecimal("2"))
+        val source = CONSTRUCTION.copy(businessType = BidType.GOODS, baseAmounts = mapOf("1" to BASE_AMOUNT, "2" to narrow))
+
+        val conditions = service(source, listOf("1", "2")).getConditions(7)
+
+        assertThat(conditions.baseAmount).isEqualTo(BASE_AMOUNT.amount)
+        assertThat(conditions.reservePriceRangeBeginRate).isNull()
+        assertThat(conditions.reservePriceRangeEndRate).isNull()
     }
 
     @Test

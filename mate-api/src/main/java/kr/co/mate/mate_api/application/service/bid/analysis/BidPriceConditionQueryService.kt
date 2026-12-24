@@ -27,24 +27,27 @@ class BidPriceConditionQueryService(
         val source =
             sourcePort.find(bidNoticeId)
                 ?: throw MateException(GlobalErrorCode.RESOURCE_NOT_FOUND, "입찰공고를 찾을 수 없습니다. id=$bidNoticeId")
-        val baseAmount = selection.commonOf(source.baseAmounts)
+        val baseAmounts = selection.baseAmountsOf(source.baseAmounts)
+        val reservePriceRange = baseAmounts.common { it.reservePriceRangeBeginRate to it.reservePriceRangeEndRate }
         return BidPriceConditionResult(
             businessType = source.businessType,
-            baseAmount = baseAmount?.amount,
+            baseAmount = baseAmounts.common { it.amount },
             estimatedPrice = source.estimatedPrice,
             lowerLimitRate = source.lowerLimitRate?.takeIf { it.signum() > 0 },
             aValue = source.aValue,
-            pureConstructionCost = baseAmount?.pureConstructionCost?.takeIf { source.businessType == BidType.CONSTRUCTION },
-            reservePriceRangeBeginRate = baseAmount?.reservePriceRangeBeginRate,
-            reservePriceRangeEndRate = baseAmount?.reservePriceRangeEndRate,
+            pureConstructionCost = baseAmounts.common { it.pureConstructionCost }?.takeIf { source.businessType == BidType.CONSTRUCTION },
+            reservePriceRangeBeginRate = reservePriceRange?.first,
+            reservePriceRangeEndRate = reservePriceRange?.second,
         )
     }
 
-    /** 어느 분류에 투찰해도 같은 기초금액만 고른다. 금액이 다르거나 아직 공개되지 않은 분류가 있으면 사용자가 직접 넣게 비워 둔다. */
-    private fun BidNoticeClassificationSelection.commonOf(baseAmounts: Map<String?, BaseAmount>): BaseAmount? =
+    /** 투찰할 수 있는 분류마다의 기초금액이다. 아직 공개되지 않은 분류는 null이다. */
+    private fun BidNoticeClassificationSelection.baseAmountsOf(published: Map<String?, BaseAmount>): List<BaseAmount?> =
         when (this) {
-            is BidNoticeClassificationSelection.AllClassifications ->
-                classifications.map { baseAmounts[it.bidClsfcNo] }.distinct().singleOrNull()
-            else -> baseAmounts[null]
+            is BidNoticeClassificationSelection.AllClassifications -> classifications.map { published[it.bidClsfcNo] }
+            else -> listOf(published[null])
         }
+
+    /** 어느 분류에 투찰해도 같은 값만 고른다. 값이 다르거나 아직 공개되지 않은 분류가 있으면 사용자가 직접 넣게 비워 둔다. */
+    private fun <T : Any> List<BaseAmount?>.common(valueOf: (BaseAmount) -> T?): T? = map { it?.let(valueOf) }.distinct().singleOrNull()
 }

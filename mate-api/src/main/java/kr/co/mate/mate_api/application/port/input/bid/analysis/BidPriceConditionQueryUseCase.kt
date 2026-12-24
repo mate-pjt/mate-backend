@@ -18,7 +18,7 @@ fun interface BidPriceConditionQueryUseCase {
 /** 투찰금액 = (기초금액 × 사정률 − A값) × 낙찰하한율 + A값에 넣을 공고의 값이다. 금액은 원 단위다. */
 data class BidPriceConditionResult(
     val businessType: BidType,
-    /** 물품·용역은 입찰분류마다 따로 투찰한다. 모든 분류의 금액이 공개됐고 서로 같을 때만 있다. */
+    /** 물품·용역은 입찰분류마다 따로 투찰한다. 기초금액과 예비가격 범위는 모든 분류에 공개됐고 서로 같을 때만 있다. */
     val baseAmount: BigDecimal?,
     val estimatedPrice: Long?,
     /** 낙찰하한율(%). 0으로 저장된 공고는 하한율을 모르는 것이므로 null이다. */
