@@ -96,7 +96,7 @@ class CompanyMembershipInvitationPersistenceAdapter(
                 .where(condition)
                 .orderBy(COMPANY_MEMBERSHIP_INVITATIONS.CREATED_AT.desc(), COMPANY_MEMBERSHIP_INVITATIONS.ID.desc())
                 .limit(query.size)
-                .offset(query.page * query.size)
+                .offset(query.page.toLong() * query.size)
                 .fetch()
         val ids = rows.map { requireNotNull(it[COMPANY_MEMBERSHIP_INVITATIONS.ID]) }
         val permissions = loadPermissions(ids)

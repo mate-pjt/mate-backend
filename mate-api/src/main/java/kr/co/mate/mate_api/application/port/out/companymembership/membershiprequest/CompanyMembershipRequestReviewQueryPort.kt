@@ -16,7 +16,7 @@ data class CompanyMembershipRequestReviewPageReadQuery(
     val page: Int,
     val size: Int,
 ) {
-    val offset: Int = Math.multiplyExact(page, size)
+    val offset: Long = page.toLong() * size
 }
 
 data class CompanyMembershipRequestReviewPageReadModel(

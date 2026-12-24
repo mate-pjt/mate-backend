@@ -61,7 +61,7 @@ class AccountNotificationPersistenceAdapter(
                 .where(condition)
                 .orderBy(ACCOUNT_NOTIFICATIONS.CREATED_AT.desc(), ACCOUNT_NOTIFICATIONS.ID.desc())
                 .limit(query.size)
-                .offset(query.page * query.size)
+                .offset(query.page.toLong() * query.size)
                 .fetch(::toRecord)
         return AccountNotificationPageReadModel(content, total, unreadCount)
     }
