@@ -163,7 +163,7 @@ class BidNoticeBaseAmountCollectionRecoveryPersistenceAdapter(
     ): BidNoticeBaseAmountTechnicalStateResumeLockResult? {
         val notice =
             dsl
-                .select(BID_NOTICES.BID_END_DATE)
+                .select(BID_NOTICES.BID_END_DATE, BID_NOTICES.OPEN_DATE)
                 .from(BID_NOTICES)
                 .where(BID_NOTICES.ID.eq(bidNoticeId))
                 .and(BID_NOTICES.DELETED_AT.isNull)
@@ -179,7 +179,7 @@ class BidNoticeBaseAmountCollectionRecoveryPersistenceAdapter(
         return BidNoticeBaseAmountTechnicalStateResumeLockResult(
             bidNoticeId = bidNoticeId,
             targetType = targetType,
-            bidEndAt = notice[BID_NOTICES.BID_END_DATE],
+            recheckBaseDate = notice[BID_NOTICES.BID_END_DATE] ?: notice[BID_NOTICES.OPEN_DATE],
             technicalStatus =
                 state?.technicalStatus?.let {
                     enumValueOrError(it, "기초금액 기술 상태", BidNoticeBaseAmountTechnicalStatus::valueOf)

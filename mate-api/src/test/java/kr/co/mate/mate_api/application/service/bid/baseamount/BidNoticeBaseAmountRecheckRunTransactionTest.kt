@@ -59,7 +59,7 @@ class BidNoticeBaseAmountRecheckRunTransactionTest {
                                 bidNoticeId = Long.MAX_VALUE,
                                 bidNtceNo = "R26BK-NOT-FOUND",
                                 bidNtceOrd = "00",
-                                bidEndDate = NOW.plusDays(1),
+                                recheckBaseDate = NOW.plusDays(1),
                                 nextCheckAt = NOW.minusMinutes(10),
                                 targetType = BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT,
                                 businessType = BidType.CONSTRUCTION,

@@ -42,7 +42,7 @@ class BidNoticeBaseAmountNormalizationServiceOtherOrdTest {
             id = TARGET_ID,
             key = BidNoticeBaseAmountNoticeKey("R26BK00000001", "000"),
             businessType = BidType.SERVICE,
-            bidEndDate = OffsetDateTime.parse("2026-12-10T10:00:00+09:00"),
+            recheckBaseDate = OffsetDateTime.parse("2026-12-10T10:00:00+09:00"),
         )
     private val state =
         BidNoticeBaseAmountCollectionState(

@@ -51,17 +51,16 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
         return BidNoticeBaseAmountCollectionTargetReadResult(revalidated, countMissingBidEndDate(query.currentAt))
     }
 
+    /**
+     * 처음 확인하는 공고를 최근 것부터 고르고, 그다음 재확인할 공고를 오래 기다린 것부터 고른다.
+     *
+     * 공고는 기초금액을 한 번 확인해야 사용자에게 공개된다. 재확인과 한 줄로 세우면 재확인이 밀린 시간만큼 새 공고도 늦게 공개된다.
+     */
     private fun queryTargets(query: BidNoticeBaseAmountCollectionTargetReadQuery): List<BidNoticeBaseAmountCollectionTargetReadModel> {
         val expandedQuery = query.copy(limit = Math.multiplyExact(query.limit, 2))
         return (findBaseAmountTargets(expandedQuery) + findApplicabilityTargets(expandedQuery) + findAValueTargets(expandedQuery))
-            .sortedWith(
-                compareBy<BidNoticeBaseAmountCollectionTargetReadModel>(
-                    { it.readyAt.toInstant() },
-                    { it.bidNoticeId },
-                    { it.targetType.name },
-                    { it.nextCheckAt.toInstant() },
-                ),
-            ).distinctBy { it.bidNoticeId to it.targetType }
+            .sortedWith(TARGET_ORDER)
+            .distinctBy { it.bidNoticeId to it.targetType }
             .take(query.limit)
     }
 
@@ -227,6 +226,8 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
     ): List<BidNoticeBaseAmountCollectionTargetReadModel> {
         val targetType = BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT
         val technicalRetryAt = BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.TECHNICAL_RETRY_AT
+        val readyAt = effectiveReadyAtField(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.NEXT_CHECK_AT, technicalRetryAt)
+        val firstCheck = BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.LAST_CHECKED_AT.isNull
         return dsl
             .select(
                 BID_NOTICES.ID,
@@ -234,7 +235,9 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
                 BID_NOTICES.BID_NTCE_NO,
                 BID_NOTICES.BID_NTCE_ORD,
                 BID_NOTICES.BID_END_DATE,
+                BID_NOTICES.OPEN_DATE,
                 BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.NEXT_CHECK_AT,
+                BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.LAST_CHECKED_AT,
                 technicalRetryAt,
             ).from(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES)
             .join(BID_NOTICES)
@@ -246,21 +249,24 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
                     .eq(BidNoticeBaseAmountPublicationStatus.UNCHECKED.name),
             ).and(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.NEXT_CHECK_AT.le(query.currentAt))
             .and(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.RECHECK_ENDED_AT.isNull)
-            .and(expiredCondition(query.currentAt).not())
+            .and(recheckBaseDateExpiredCondition(query.currentAt).not())
             .and(technicalReadyCondition(query.currentAt))
             .and(notInActiveAutomaticRun(targetType))
             .and(notInNonTerminalSingleJob(targetType))
-            .and(activeNoticeWithEndDate())
+            .and(activeNoticeWithRecheckBaseDate())
             .orderBy(
-                effectiveReadyAtField(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.NEXT_CHECK_AT, technicalRetryAt),
+                DSL.field(firstCheck).desc(),
+                DSL.`when`(firstCheck, readyAt).desc(),
+                readyAt,
                 BID_NOTICES.ID,
             ).limit(query.limit)
             .fetch { record ->
-                record.toReadModel(
-                    BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.NEXT_CHECK_AT,
-                    technicalRetryAt,
-                    targetType,
-                )
+                record
+                    .toReadModel(
+                        BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.NEXT_CHECK_AT,
+                        technicalRetryAt,
+                        targetType,
+                    ).copy(firstCheck = record[BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.LAST_CHECKED_AT] == null)
             }
     }
 
@@ -276,6 +282,7 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
                 BID_NOTICES.BID_NTCE_NO,
                 BID_NOTICES.BID_NTCE_ORD,
                 BID_NOTICES.BID_END_DATE,
+                BID_NOTICES.OPEN_DATE,
                 BID_NOTICE_A_VALUES.NEXT_CHECK_AT,
                 technicalRetryAt,
             ).from(BID_NOTICE_A_VALUES)
@@ -287,11 +294,11 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
             .and(BID_NOTICES.BID_TYPE.eq(BidType.CONSTRUCTION.name))
             .and(BID_NOTICE_A_VALUES.NEXT_CHECK_AT.le(query.currentAt))
             .and(BID_NOTICE_A_VALUES.RECHECK_ENDED_AT.isNull)
-            .and(expiredCondition(query.currentAt).not())
+            .and(recheckBaseDateExpiredCondition(query.currentAt).not())
             .and(technicalReadyCondition(query.currentAt))
             .and(notInActiveAutomaticRun(targetType))
             .and(notInNonTerminalSingleJob(targetType))
-            .and(activeNoticeWithEndDate())
+            .and(activeNoticeWithRecheckBaseDate())
             .orderBy(
                 effectiveReadyAtField(BID_NOTICE_A_VALUES.NEXT_CHECK_AT, technicalRetryAt),
                 BID_NOTICES.ID,
@@ -317,6 +324,7 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
                 BID_NOTICES.BID_NTCE_NO,
                 BID_NOTICES.BID_NTCE_ORD,
                 BID_NOTICES.BID_END_DATE,
+                BID_NOTICES.OPEN_DATE,
                 BID_NOTICE_A_VALUES.NEXT_CHECK_AT,
                 technicalRetryAt,
             ).from(BID_NOTICE_A_VALUES)
@@ -328,11 +336,11 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
             .and(BID_NOTICES.BID_TYPE.eq(BidType.CONSTRUCTION.name))
             .and(BID_NOTICE_A_VALUES.NEXT_CHECK_AT.le(query.currentAt))
             .and(BID_NOTICE_A_VALUES.RECHECK_ENDED_AT.isNull)
-            .and(expiredCondition(query.currentAt).not())
+            .and(recheckBaseDateExpiredCondition(query.currentAt).not())
             .and(technicalReadyCondition(query.currentAt))
             .and(notInActiveAutomaticRun(targetType))
             .and(notInNonTerminalSingleJob(targetType))
-            .and(activeNoticeWithEndDate())
+            .and(activeNoticeWithRecheckBaseDate())
             .orderBy(
                 effectiveReadyAtField(BID_NOTICE_A_VALUES.NEXT_CHECK_AT, technicalRetryAt),
                 BID_NOTICES.ID,
@@ -390,19 +398,9 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
     }
 
     /**
-     * 재확인 대상 선택에서 마감일이 기간을 넘긴 공고를 빼는 조건이다.
+     * 재확인 기간이 지난 공고 조건이다. 기준일은 마감일이고, 직찰·우편 공고처럼 마감일이 없으면 개찰일이다.
      *
-     * 대상 선택은 마감일이 있는 공고만 고르므로([activeNoticeWithEndDate]) 마감일만 본다.
-     * 대상 선택 쿼리 모양을 그대로 두려고 만료 정리용 [recheckBaseDateExpiredCondition]과 나눠 둔다.
-     */
-    private fun expiredCondition(currentAt: OffsetDateTime): Condition =
-        dateInSeoul(BID_NOTICES.BID_END_DATE).lt(expiredBeforeDate(currentAt))
-
-    /**
-     * 재확인을 끝낼 공고를 고르는 조건이다. 기준일은 마감일이고, 마감일이 없으면 개찰일이다.
-     *
-     * 직찰·우편 공고는 원문에 마감일이 비어 있어 대상 선택에는 들어가지 않지만, 개찰일 기준으로 끝내지 않으면
-     * 재확인이 영원히 열린 채 남는다. 두 날짜가 모두 없으면 NULL 비교라 끝내지 않는다.
+     * 두 날짜가 모두 없으면 NULL 비교라 끝내지 않는다.
      */
     private fun recheckBaseDateExpiredCondition(currentAt: OffsetDateTime): Condition =
         dateInSeoul(DSL.coalesce(BID_NOTICES.BID_END_DATE, BID_NOTICES.OPEN_DATE)).lt(expiredBeforeDate(currentAt))
@@ -414,10 +412,10 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
             .toLocalDate()
             .minusDays(RECHECK_GRACE_DAYS)
 
-    private fun activeNoticeWithEndDate(): Condition =
+    private fun activeNoticeWithRecheckBaseDate(): Condition =
         BID_NOTICES.DELETED_AT
             .isNull
-            .and(BID_NOTICES.BID_END_DATE.isNotNull)
+            .and(BID_NOTICES.BID_END_DATE.isNotNull.or(BID_NOTICES.OPEN_DATE.isNotNull))
 
     private fun dateInSeoul(dateTime: Field<OffsetDateTime?>): Field<LocalDate> =
         DSL.field(
@@ -437,7 +435,7 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
             bidNoticeId = required(get(BID_NOTICES.ID), "기초금액 재확인 대상 공고 ID가 없습니다."),
             bidNtceNo = required(get(BID_NOTICES.BID_NTCE_NO), "기초금액 재확인 대상 공고번호가 없습니다."),
             bidNtceOrd = required(get(BID_NOTICES.BID_NTCE_ORD), "기초금액 재확인 대상 공고차수가 없습니다."),
-            bidEndDate = required(get(BID_NOTICES.BID_END_DATE), "기초금액 재확인 대상 마감일이 없습니다."),
+            recheckBaseDate = required(get(BID_NOTICES.BID_END_DATE) ?: get(BID_NOTICES.OPEN_DATE), "기초금액 재확인 대상의 마감일과 개찰일이 모두 없습니다."),
             nextCheckAt = nextCheckAt,
             readyAt =
                 if (technicalRetryAt != null && technicalRetryAt.isAfter(nextCheckAt)) {
@@ -554,5 +552,14 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
         private const val RECHECK_GRACE_DAYS = 30L
         private const val EXHAUSTED_REASON = "DEADLINE_GRACE_PERIOD_EXPIRED"
         private val NON_TERMINAL_JOB_STATUSES = listOf("RECEIVED", "PROCESSING", "RETRY_WAIT")
+
+        /** [findBaseAmountTargets]의 정렬과 같아야 한다. 다르면 앞에 와야 할 공고가 조회 한도에서 잘린다. */
+        private val TARGET_ORDER =
+            compareByDescending<BidNoticeBaseAmountCollectionTargetReadModel> { it.firstCheck }
+                .thenByDescending { if (it.firstCheck) it.readyAt.toInstant() else null }
+                .thenBy { it.readyAt.toInstant() }
+                .thenBy { it.bidNoticeId }
+                .thenBy { it.targetType.name }
+                .thenBy { it.nextCheckAt.toInstant() }
     }
 }
