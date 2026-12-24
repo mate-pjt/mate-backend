@@ -7,11 +7,12 @@ import org.springframework.context.annotation.Configuration
 import org.springframework.core.task.AsyncTaskExecutor
 import org.springframework.scheduling.annotation.EnableAsync
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor
+import java.util.concurrent.ThreadPoolExecutor
 
 /**
  * Mate 내부 비동기 작업 실행기를 구성한다.
  *
- * 나라장터 원문 JSON과 Airflow 호출은 전용 bounded 실행기로 작업 수를 제한한다.
+ * 나라장터 원문 JSON, Airflow 호출, 회사 소속 메일은 전용 bounded 실행기로 작업 수를 제한한다.
  * Spring MVC 비동기 응답은 Boot가 구성한 virtual-thread `applicationTaskExecutor`를 사용한다.
  */
 @Configuration(proxyBeanMethods = false)
@@ -41,6 +42,20 @@ class AsyncConfig {
             initialize()
         }
 
+    /** 메일 서버를 기다리는 동안 요청이 DB 연결을 쥐고 있지 않게 하고, 대기열이 차면 메일을 버리지 않고 요청 스레드에서 보낸다. */
+    @Bean(COMPANY_MEMBERSHIP_MAIL_TASK_EXECUTOR)
+    fun companyMembershipMailTaskExecutor(): AsyncTaskExecutor =
+        ThreadPoolTaskExecutor().apply {
+            corePoolSize = 2
+            maxPoolSize = 2
+            queueCapacity = 100
+            setThreadNamePrefix("company-membership-mail-")
+            setRejectedExecutionHandler(ThreadPoolExecutor.CallerRunsPolicy())
+            setWaitForTasksToCompleteOnShutdown(true)
+            setAwaitTerminationSeconds(EXECUTOR_SHUTDOWN_WAIT_SECONDS)
+            initialize()
+        }
+
     /** Boot의 MVC 비동기 실행기 설정은 유지하고 첨부파일 자원 정리 interceptor만 등록한다. */
     @Bean
     fun mvcAsyncConfigurer(attachmentStreamingInterceptor: BidNoticeAttachmentStreamingCallableInterceptor): MvcAsyncConfig =
@@ -49,6 +64,7 @@ class AsyncConfig {
     companion object {
         const val SOURCE_PAYLOAD_TASK_EXECUTOR = "sourcePayloadTaskExecutor"
         const val AIRFLOW_TRIGGER_TASK_EXECUTOR = "airflowTriggerTaskExecutor"
+        const val COMPANY_MEMBERSHIP_MAIL_TASK_EXECUTOR = "companyMembershipMailTaskExecutor"
         private const val EXECUTOR_SHUTDOWN_WAIT_SECONDS = 30
     }
 }

@@ -2,8 +2,10 @@ package kr.co.mate.mate_api.application.service.companymembership.membershiprequ
 
 import kr.co.mate.mate_api.application.port.out.companymembership.membershiprequest.CompanyMembershipApprovalMailPort
 import kr.co.mate.mate_api.domain.common.vo.Email
+import kr.co.mate.mate_api.global.config.AsyncConfig
 import kr.co.mate.mate_api.global.logging.AppLog
 import org.slf4j.LoggerFactory
+import org.springframework.scheduling.annotation.Async
 import org.springframework.stereotype.Component
 import org.springframework.transaction.event.TransactionPhase
 import org.springframework.transaction.event.TransactionalEventListener
@@ -29,6 +31,7 @@ class CompanyMembershipApprovalMailRequestedListener(
      * 서버가 접수한 뒤에도 응답이 끊길 수 있어 재발송하지 않는다. 실패 시에도 승인과 앱 알림은 유지한다.
      * @param event 승인한 신청 한 건의 발송 정보
      */
+    @Async(AsyncConfig.COMPANY_MEMBERSHIP_MAIL_TASK_EXECUTOR)
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     fun on(event: CompanyMembershipApprovalMailRequestedEvent) {
         try {
