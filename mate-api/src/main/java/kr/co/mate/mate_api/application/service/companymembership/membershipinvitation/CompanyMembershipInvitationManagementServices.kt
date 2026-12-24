@@ -130,6 +130,10 @@ class CompanyMembershipInvitationManagementService(
 
         // 이미 가입한 대상이면 계정을 먼저 잠가 다른 회사의 소속 확정과 초대 생성이 동시에 끝나지 않게 한다.
         val invitedAccount = invitedAccountHint?.let { requireActiveAccount(accounts.findByIdForUpdate(it.id)) }
+        // 로그인 이메일은 계정을 잠근 채 바뀐다. 잠그기 전에 바뀌었으면 이전 이메일과 이 계정을 묶어 저장하지 않는다.
+        if (invitedAccount != null && identities.findAccountIdsByMembershipEmail(preliminary.email) != listOf(invitedAccount.id)) {
+            invitedAccountAmbiguous()
+        }
         lockCompany(command.companyId)
         val actor = requireCurrentInviter(command.actorAccountId, command.companyId)
         val now = OffsetDateTime.now(clock)
@@ -363,7 +367,7 @@ class CompanyMembershipInvitationManagementService(
 
     private fun resolveInvitedAccount(email: Email): AccountRecord? {
         val matched = identities.findAccountIdsByMembershipEmail(email)
-        if (matched.size > 1) throw MateException(CompanyMembershipInvitationErrorCode.INVITED_ACCOUNT_AMBIGUOUS)
+        if (matched.size > 1) invitedAccountAmbiguous()
         return matched.singleOrNull()?.let { requireActiveAccount(accounts.findById(it)) }
     }
 
@@ -476,6 +480,8 @@ private fun requireActiveAccount(record: AccountRecord?): AccountRecord {
 private fun pendingExists(): Nothing = throw MateException(CompanyMembershipInvitationErrorCode.PENDING_INVITATION_EXISTS)
 
 private fun sameCompanyRequestExists(): Nothing = throw MateException(CompanyMembershipInvitationErrorCode.SAME_COMPANY_REQUEST_EXISTS)
+
+private fun invitedAccountAmbiguous(): Nothing = throw MateException(CompanyMembershipInvitationErrorCode.INVITED_ACCOUNT_AMBIGUOUS)
 
 private fun notFound(): Nothing = throw MateException(CompanyMembershipInvitationErrorCode.INVITATION_NOT_FOUND)
 

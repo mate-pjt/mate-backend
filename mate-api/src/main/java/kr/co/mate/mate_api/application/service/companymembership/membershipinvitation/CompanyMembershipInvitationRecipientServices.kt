@@ -209,7 +209,7 @@ class CompanyMembershipInvitationAcceptanceService(
         // 링크를 가진 사람이 초대받은 이메일의 계정으로 로그인했는지 확인한다. 링크만으로는 수락할 수 없다.
         if (identities.findMembershipEmail(accountId)?.value != invitation.invitedEmail) accountMismatch()
         // 보낼 때 대상 계정이 정해진 초대는 그 계정만 처리한다. 같은 이메일로 따로 만든 계정에 회사 권한을 주지 않는다.
-        if (invitation.invitedAccountId != null && invitation.invitedAccountId != accountId) accountMismatch()
+        if (!invitation.isReceivableBy(accountId)) accountMismatch()
         return LockedInvitationHandoff(invitation, handoff)
     }
 

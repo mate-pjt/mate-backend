@@ -219,7 +219,14 @@ data class CompanyMembershipInvitationRecord(
     val createdAt: OffsetDateTime,
     val updatedAt: OffsetDateTime,
     val completedAt: OffsetDateTime?,
-)
+) {
+    /**
+     * 초대 이메일을 쓰는 계정이 이 초대를 받을 수 있는지 판단한다. 같은 이메일로 따로 만든 계정이 있을 수 있어 계정까지 본다.
+     * @param accountId 로그인 이메일이 초대 이메일과 같은 계정
+     * @return 보낼 때 대상 계정이 정해지지 않았거나 그 대상이 이 계정이면 true
+     */
+    fun isReceivableBy(accountId: Long): Boolean = invitedAccountId == null || invitedAccountId == accountId
+}
 
 data class CompanyMembershipInvitationPageReadQuery(
     val companyId: Long,
