@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.adapter.out.persistence.companyregistrationdispute
 
 import kr.co.mate.mate_api.adapter.out.persistence.companymerge.mergeOwnedWriteTime
 import kr.co.mate.mate_api.adapter.out.persistence.companymerge.writeTime
+import kr.co.mate.mate_api.application.port.out.account.AccountWithdrawalPort
 import kr.co.mate.mate_api.application.port.out.companymembership.membershipinvitation.CompanyMembershipInvitationPort
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipInvitationStatus
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipStatus
@@ -12,16 +13,19 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MEMBERSHIPS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MEMBERSHIP_INVITATIONS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MERGE_CASES
+import kr.co.mate.mate_api.global.exception.GlobalErrorCode
+import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.DSLContext
 import org.springframework.stereotype.Component
 import java.time.OffsetDateTime
 import java.util.UUID
 
-/** 잘못 인증된 회사의 활동 종료와 source identity 복구만 원자적으로 기록한다. */
+/** 잘못 인증된 회사의 활동 종료와 개인정보 삭제, source identity 복구를 원자적으로 기록한다. */
 @Component
 internal class CompanyRegistrationDisputeCancellationWriter(
     private val dsl: DSLContext,
     private val invitations: CompanyMembershipInvitationPort,
+    private val withdrawals: AccountWithdrawalPort,
 ) {
     /**
      * 이미 잠긴 두 회사와 사건의 인증 취소·원본 복구를 같은 transaction에 저장한다.
@@ -29,6 +33,7 @@ internal class CompanyRegistrationDisputeCancellationWriter(
      * @param case 호출자가 잠근 이의제기 사건
      * @param expectedRevision 운영 판정이 확인한 현재 사건 revision
      * @param requestedAt 판정 이력의 유효 시각
+     * @throws MateException 닫을 회사의 서류를 다른 작업이 쓰는 중이면 C007로 전체 transaction을 되돌린다
      * @throws IllegalStateException identity 복구나 회사·사건 종료가 실패하면 전체 transaction을 되돌린다
      */
     fun cancel(
@@ -61,6 +66,7 @@ internal class CompanyRegistrationDisputeCancellationWriter(
                 .and(COMPANIES.DELETED_AT.isNull)
                 .execute()
         check(companyUpdated == 1) { "취소 대상 인증 회사를 종료할 수 없습니다." }
+        if (!withdrawals.eraseClosedCompanyRecords(verifiedCompanyId, now)) throw MateException(GlobalErrorCode.RESOURCE_CONFLICT)
         val identityUpdated =
             dsl
                 .update(BUSINESS_IDENTITIES)
