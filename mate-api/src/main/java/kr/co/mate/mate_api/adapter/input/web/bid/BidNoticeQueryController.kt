@@ -40,7 +40,7 @@ class BidNoticeQueryController(
         description =
             "view를 생략하면 기존 공고 단위 목록을 반환한다. " +
                 "ALL, CLOSING_SOON 또는 RESULT를 지정하면 물품·용역의 분류를 표시 행으로 펼쳐 필터와 pagination을 적용한다. " +
-                "ALL은 시작 전이거나 진행 중인 공고를 반환하고, keyword로 검색하면 마감 전에 취소된 공고도 함께 반환한다. " +
+                "ALL은 시작 전이거나 진행 중인 공고를 반환하고, keyword로 검색하면 아직 마감되지 않은 취소 공고도 함께 반환한다. " +
                 "RESULT는 분류별 최신 재입찰 회차가 발표된 행만 실제 개찰일 내림차순으로 반환한다.",
     )
     @GetMapping(produces = [MediaType.APPLICATION_JSON_VALUE])

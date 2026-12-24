@@ -54,7 +54,7 @@ class BidNoticeProgressConditionFactory {
             .and(resultAvailableCondition().not())
             .and(beforeClosing(requestedAt))
 
-    /** [upcomingOrOpen]에 마감 전에 취소된 공고를 더한다. 찾던 공고가 왜 없는지 알 수 있도록 검색할 때만 쓴다. */
+    /** [upcomingOrOpen]에 아직 마감되지 않은 취소 공고를 더한다. 찾던 공고가 왜 없는지 알 수 있도록 검색할 때만 쓴다. */
     internal fun upcomingOpenOrCancelled(requestedAt: OffsetDateTime): Condition =
         BID_NOTICES.STATUS
             .eq(BidNoticeStatus.CANCELLED.name)

@@ -32,7 +32,7 @@ data class BidNoticeListRequest(
     @field:Size(max = 100)
     @field:Schema(
         description =
-            "공고명, 공고기관, 수요기관, 공고번호 부분 검색어. view=ALL에서 검색하면 마감 전에 취소된 공고도 " +
+            "공고명, 공고기관, 수요기관, 공고번호 부분 검색어. view=ALL에서 검색하면 아직 마감되지 않은 취소 공고도 " +
                 "함께 나오며 status와 progressState가 CANCELLED입니다.",
         example = "환경개선공사",
     )

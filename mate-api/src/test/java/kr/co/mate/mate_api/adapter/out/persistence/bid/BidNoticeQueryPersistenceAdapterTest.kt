@@ -488,7 +488,7 @@ class BidNoticeQueryPersistenceAdapterTest {
     }
 
     @Test
-    @DisplayName("전체 목록은 검색할 때만 마감 전에 취소된 공고를 취소 상태로 함께 보여 준다")
+    @DisplayName("전체 목록은 검색할 때만 아직 마감되지 않은 취소 공고를 취소 상태로 함께 보여 준다")
     fun findPublicRowPage_searchIncludesCancelledBeforeClosing() {
         fun insert(
             id: Long,
