@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.notification
 
+import kr.co.mate.mate_api.adapter.out.persistence.bid.bidNoticeRoundNumber
 import kr.co.mate.mate_api.application.port.out.bid.noticeevent.BidNoticeAlertEventDispatchPort
 import kr.co.mate.mate_api.application.port.out.bid.noticeevent.command.BidNoticeAlertEventDispatchCommand
 import kr.co.mate.mate_api.application.port.out.bid.noticeevent.result.BidNoticeAlertEventDispatchResult
@@ -106,7 +107,7 @@ class BidNoticeAlertEventDispatchPersistenceAdapter(
         }
     }
 
-    /** 공고별로 같은 공고번호의 앞선 차수 ID를 찾는다. 원문 차수는 자릿수가 같은 숫자라 문자열 순서로 비교한다. */
+    /** 공고별로 같은 공고번호의 삭제되지 않은 앞선 차수 ID를 찾는다. */
     private fun findEarlierRoundIds(noticeIds: Set<Long>): Map<Long, Set<Long>> {
         if (noticeIds.isEmpty()) return emptyMap()
         val earlier = BID_NOTICES.`as`("earlier_round")
@@ -115,7 +116,8 @@ class BidNoticeAlertEventDispatchPersistenceAdapter(
             .from(BID_NOTICES)
             .join(earlier)
             .on(earlier.BID_NTCE_NO.eq(BID_NOTICES.BID_NTCE_NO))
-            .and(earlier.BID_NTCE_ORD.lt(BID_NOTICES.BID_NTCE_ORD))
+            .and(bidNoticeRoundNumber(earlier.BID_NTCE_ORD).lt(bidNoticeRoundNumber(BID_NOTICES.BID_NTCE_ORD)))
+            .and(earlier.DELETED_AT.isNull)
             .where(BID_NOTICES.ID.`in`(noticeIds))
             .fetch()
             .groupBy({ requireNotNull(it[BID_NOTICES.ID]) }, { requireNotNull(it[earlier.ID]) })

@@ -473,12 +473,17 @@ class BidNoticeQueryPersistenceAdapterTest {
         )
         insertNotice(id = 7L, bidNtceNo = "DELETED-NEXT", bidNtceOrd = "000", bidEndDate = closing)
         insertNotice(id = 8L, bidNtceNo = "DELETED-NEXT", bidNtceOrd = "001", bidEndDate = closing, deleted = true)
+        // 차수의 자릿수가 다르면 숫자로 비교하고, 숫자가 아닌 차수는 앞뒤를 정하지 않고 모두 남긴다.
+        insertNotice(id = 9L, bidNtceNo = "WIDTH", bidNtceOrd = "99", bidEndDate = closing)
+        insertNotice(id = 10L, bidNtceNo = "WIDTH", bidNtceOrd = "100", bidEndDate = closing)
+        insertNotice(id = 11L, bidNtceNo = "TEXT", bidNtceOrd = "000", bidEndDate = closing)
+        insertNotice(id = 12L, bidNtceNo = "TEXT", bidNtceOrd = "A1", bidEndDate = closing)
 
         BidNoticeListView.entries.filter { it != BidNoticeListView.RESULT }.forEach { view ->
             val page = publicBidNoticeListRowQueryPort.findPage(publicRowPageQuery(view = view))
             // 새 차수가 아직 공개 전이면 옛 차수를 남겨 공고가 목록에서 통째로 사라지지 않게 한다.
-            assertThat(page.items.map { it.notice.id }).describedAs(view.name).containsExactlyInAnyOrder(2L, 5L, 7L)
-            assertThat(page.totalElements).isEqualTo(3)
+            assertThat(page.items.map { it.notice.id }).describedAs(view.name).containsExactlyInAnyOrder(2L, 5L, 7L, 10L, 11L, 12L)
+            assertThat(page.totalElements).isEqualTo(6)
         }
     }
 
