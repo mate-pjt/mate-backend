@@ -125,6 +125,7 @@ class BidOpeningSourcePersistenceAdapter(
                 BID_NOTICE_RESULT_PARTICIPANTS.PARTICIPANT_CEO_NAME,
                 BID_NOTICE_RESULT_PARTICIPANTS.BID_AMOUNT,
                 BID_NOTICE_RESULT_PARTICIPANTS.RESULT_REMARK,
+                BID_NOTICE_RESULT_PARTICIPANTS.PARTICIPANT_BUSINESS_NO,
             ).from(BID_NOTICE_RESULT_PARTICIPANTS)
             .where(BID_NOTICE_RESULT_PARTICIPANTS.BID_RESULT_ID.eq(bidResultId))
             .and(BID_NOTICE_RESULT_PARTICIPANTS.DELETED_AT.isNull)
@@ -136,6 +137,7 @@ class BidOpeningSourcePersistenceAdapter(
                     ceoName = row[BID_NOTICE_RESULT_PARTICIPANTS.PARTICIPANT_CEO_NAME],
                     bidAmount = row[BID_NOTICE_RESULT_PARTICIPANTS.BID_AMOUNT],
                     resultRemark = row[BID_NOTICE_RESULT_PARTICIPANTS.RESULT_REMARK],
+                    businessNumber = row[BID_NOTICE_RESULT_PARTICIPANTS.PARTICIPANT_BUSINESS_NO]?.replace("-", ""),
                 )
             }
 }

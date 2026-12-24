@@ -43,8 +43,9 @@ internal class BidOpeningAnalysis(
     private val calculation = BidOpeningCalculation(rule, draw, competitors.mapNotNull { it.bidAmount })
     private val minimumAmount = calculation.minimumAmountOf(plannedPrice)
 
-    /** 개찰 순위 순서로 세운 업체. 순위가 없는 업체는 탈락선에 가까운 순서로 뒤에 온다. */
-    private val companiesByRank: List<BidOpeningCompanyResult> = rankCompanies()
+    /** 개찰 순위 순서로 세운 참여 정보와 계산 결과. 순위가 없는 업체는 탈락선에 가까운 순서로 뒤에 온다. */
+    private val standings: List<Pair<Participant, BidOpeningCompanyResult>> = rankCompanies()
+    private val companiesByRank = standings.map { (_, company) -> company }
 
     private val byFirstPlaceProbability: Comparator<BidOpeningCompanyResult> =
         compareBy(BidAmountOutcome.BY_FIRST_PLACE_PROBABILITY) { calculation.outcomeOf(it.bidAmount) }
@@ -134,6 +135,15 @@ internal class BidOpeningAnalysis(
         }
 
     /**
+     * 사업자번호로 업체 한 곳의 결과를 찾는다.
+     *
+     * @param businessNumber 숫자 10자리 사업자번호
+     * @return 참여하지 않았거나 서류 미제출처럼 가격으로 겨루지 않은 업체면 null
+     */
+    fun companyOf(businessNumber: String): BidOpeningCompanyResult? =
+        standings.firstOrNull { (participant, _) -> participant.businessNumber == businessNumber }?.second
+
+    /**
      * 사정률 구간 하나의 예정가격 후보와 업체를 낮은 금액부터 섞어 놓는다.
      *
      * @param fromRate 구간의 시작 비율(%)
@@ -213,11 +223,13 @@ internal class BidOpeningAnalysis(
         )
     }
 
-    private fun rankCompanies(): List<BidOpeningCompanyResult> {
-        val companies = competitors.map { it.toCompany() }
-        val (belowMinimum, others) = companies.partition { it.position == BidAmountPosition.BELOW_MINIMUM }
-        return others.sortedWith(compareBy(nullsLast()) { it.openingRank }) +
-            belowMinimum.sortedByDescending { it.bidAmount }.mapIndexed { index, company -> company.copy(belowMinimumOrder = index + 1) }
+    private fun rankCompanies(): List<Pair<Participant, BidOpeningCompanyResult>> {
+        val (belowMinimum, others) =
+            competitors.map { it to it.toCompany() }.partition { (_, company) -> company.position == BidAmountPosition.BELOW_MINIMUM }
+        return others.sortedWith(compareBy(nullsLast()) { (_, company) -> company.openingRank }) +
+            belowMinimum
+                .sortedByDescending { (_, company) -> company.bidAmount }
+                .mapIndexed { index, (participant, company) -> participant to company.copy(belowMinimumOrder = index + 1) }
     }
 
     private fun Participant.toCompany(): BidOpeningCompanyResult {

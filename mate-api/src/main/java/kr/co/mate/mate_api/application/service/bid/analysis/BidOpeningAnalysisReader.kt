@@ -38,6 +38,23 @@ class BidOpeningAnalysisReader(
         }
     }
 
+    /**
+     * 계산할 수 있는 회차의 분석만 돌려준다.
+     *
+     * @param query 공고와 그 공고의 개찰 결과 회차
+     * @return 회차 하나의 분석
+     * @throws MateException [read]와 같은 오류이고, 계산할 수 없는 회차도 조회 대상 없음
+     */
+    internal fun readAvailable(query: BidOpeningQuery): BidOpeningAnalysis =
+        when (val reading = read(query)) {
+            is BidOpeningReading.Available -> reading.analysis
+            is BidOpeningReading.Unavailable ->
+                throw MateException(
+                    GlobalErrorCode.RESOURCE_NOT_FOUND,
+                    "계산할 수 없는 개찰 결과입니다. id=${query.bidResultId}, status=${reading.status}",
+                )
+        }
+
     private fun load(query: BidOpeningQuery): BidOpeningSourceReadModel {
         if (query.bidNoticeId <= 0 || query.bidResultId <= 0) {
             throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE, "공고 ID와 개찰 결과 ID는 양수여야 합니다.")

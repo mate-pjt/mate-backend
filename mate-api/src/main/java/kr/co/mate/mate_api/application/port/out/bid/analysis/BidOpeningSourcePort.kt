@@ -50,5 +50,7 @@ data class BidOpeningSourceReadModel(
         val bidAmount: BigDecimal?,
         /** 나라장터가 붙인 판정. 예: 정상, 낙찰하한선 미달, 서류미제출 */
         val resultRemark: String?,
+        /** 하이픈을 뺀 사업자번호. 로그인한 계정의 회사를 찾는 데만 쓰고 응답에는 넣지 않는다. */
+        val businessNumber: String? = null,
     )
 }
