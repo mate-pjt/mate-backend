@@ -26,7 +26,7 @@ data class CompanySearchPageQuery(
     val page: Int,
     val size: Int,
 ) {
-    val offset: Int = Math.multiplyExact(page, size)
+    val offset: Long = page.toLong() * size
 }
 
 enum class CompanySearchType {

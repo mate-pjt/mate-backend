@@ -12,6 +12,7 @@ import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipStatu
 import kr.co.mate.mate_api.domain.companymembership.membershipchange.CompanyMembershipChangeInvalidationReason
 import kr.co.mate.mate_api.domain.companymembership.membershipchange.CompanyMembershipChangeRequestStatus
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseStatus
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseType
 import kr.co.mate.mate_api.domain.matchedbidemail.MatchedBidEmailJobStatus
 import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNT_BID_NOTICE_ALERTS
@@ -91,9 +92,10 @@ class AccountWithdrawalPersistenceAdapter(
         membershipId: Long,
         lastMember: Boolean,
     ): Boolean {
-        // 원본 소속과 최초 인증자는 통합 심사에 필요하다. 대상 회사의 다른 팀원은 일괄 차단하지 않는다.
+        // 다른 회사와 합치는 원본 소속과 최초 인증자는 심사에 필요하다. 대상 회사의 다른 팀원과 같은 회사에서 검토받는 구성원은 막지 않는다.
         val cases = COMPANY_MERGE_CASES
-        val affected = cases.SOURCE_COMPANY_ID.eq(companyId).or(cases.INITIATOR_MEMBERSHIP_ID.eq(membershipId))
+        val mergingSource = cases.SOURCE_COMPANY_ID.eq(companyId).and(cases.TYPE.eq(CompanyMergeCaseType.CROSS_COMPANY.name))
+        val affected = mergingSource.or(cases.INITIATOR_MEMBERSHIP_ID.eq(membershipId))
         val scope = if (lastMember) affected.or(cases.VERIFIED_COMPANY_ID.eq(companyId)) else affected
         return dsl.fetchExists(
             cases,

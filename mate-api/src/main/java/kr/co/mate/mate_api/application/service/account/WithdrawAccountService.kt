@@ -12,6 +12,7 @@ import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembers
 import kr.co.mate.mate_api.application.port.out.companymembership.command.CompanyMembershipEndCommand
 import kr.co.mate.mate_api.application.port.out.companymembership.membershipinvitation.CompanyMembershipInvitationPort
 import kr.co.mate.mate_api.application.port.out.companymembership.membershiprequest.CompanyMembershipRequestPort
+import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergeMemberDeparturePort
 import kr.co.mate.mate_api.application.port.out.companyregistration.AccountBusinessConnectionClearOutcome
 import kr.co.mate.mate_api.application.port.out.companyregistration.AccountBusinessConnectionPersistencePort
 import kr.co.mate.mate_api.application.port.out.companyregistration.ClearAccountBusinessConnectionPersistenceCommand
@@ -40,6 +41,7 @@ class WithdrawAccountService(
     private val connections: AccountBusinessConnectionPersistencePort,
     private val documents: CompanyDocumentDeletionPersistencePort,
     private val withdrawal: AccountWithdrawalPort,
+    private val memberDeparture: CompanyMergeMemberDeparturePort,
     private val events: ApplicationEventPublisher,
     private val clock: Clock,
     transactionManager: PlatformTransactionManager,
@@ -118,6 +120,7 @@ class WithdrawAccountService(
         if (withdrawal.isMembershipLocked(companyId, membershipId, lastMember)) {
             throw MateException(CompanyMergeErrorCode.COMPANY_CHANGE_LOCKED)
         }
+        memberDeparture.removeFromMemberReview(membershipId, now)
         val endedAt = maxOf(now, member.joinedAt, member.updatedAt)
         val command = CompanyMembershipEndCommand(member.id, member.version, CompanyMembershipStatus.LEFT, endedAt, accountId, endedAt)
         if (!memberships.end(command)) conflict()

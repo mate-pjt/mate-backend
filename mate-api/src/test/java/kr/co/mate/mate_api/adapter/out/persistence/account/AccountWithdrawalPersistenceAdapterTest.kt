@@ -310,6 +310,66 @@ class AccountWithdrawalPersistenceAdapterTest {
         assertThat(status("SELECT status FROM accounts WHERE id=?", member.accountId)).isEqualTo("WITHDRAWN")
     }
 
+    @Test
+    fun `같은 회사의 구성원 검토는 최초 인증자의 탈퇴만 막고 떠난 구성원을 검토 대상에서 뺀다`() {
+        val initiator = account()
+        val reviewed = account()
+        val companyId = company()
+        join(initiator, companyId, CompanyPermissionPreset.ADMIN)
+        join(reviewed, companyId, CompanyPermissionPreset.ADMIN)
+        val initiatorMembership = requireNotNull(memberships.findActiveByAccountId(initiator.accountId))
+        val reviewedMembership = requireNotNull(memberships.findActiveByAccountId(reviewed.accountId))
+        jdbc.update(
+            """
+            INSERT INTO business_identities(business_number,status,verified_company_id,created_at,updated_at)
+            SELECT business_number,'VERIFIED',id,now(),now() FROM companies WHERE id=?
+            """.trimIndent(),
+            companyId,
+        )
+        val caseId =
+            requireNotNull(
+                jdbc.queryForObject(
+                    """
+                    INSERT INTO company_merge_cases(
+                        business_number,type,status,verified_company_id,source_company_id,initiated_by_account_id,
+                        initiator_membership_id,revision,review_requested_by_account_id,review_requested_by_membership_id,
+                        review_requested_at,manual_settings_decision,created_at,updated_at
+                    ) SELECT business_number,'IN_PLACE_MEMBER_REVIEW','REVIEW_PENDING',id,id,?,?,1,?,?,now(),'NOT_APPLICABLE',now(),now()
+                      FROM companies WHERE id=? RETURNING id
+                    """.trimIndent(),
+                    Long::class.java,
+                    initiator.accountId,
+                    initiatorMembership.id,
+                    initiator.accountId,
+                    initiatorMembership.id,
+                    companyId,
+                ),
+            )
+        jdbc.update(
+            """
+            INSERT INTO company_merge_member_decisions(
+                case_id,verified_company_id,source_company_id,source_membership_id,source_account_id,source_position_id,
+                source_position_type,source_position_name,decision,created_at,updated_at
+            ) VALUES (?,?,?,?,?,?,'CUSTOM','기존 직급','PENDING',now(),now())
+            """.trimIndent(),
+            caseId,
+            companyId,
+            companyId,
+            reviewedMembership.id,
+            reviewed.accountId,
+            reviewedMembership.positionId,
+        )
+
+        val error = assertThrows<MateException> { withdrawal.withdraw(initiator) }
+        assertThat(error.errorCode).isEqualTo(CompanyMergeErrorCode.COMPANY_CHANGE_LOCKED)
+
+        withdrawal.withdraw(reviewed)
+
+        assertThat(status("SELECT status FROM accounts WHERE id=?", reviewed.accountId)).isEqualTo("WITHDRAWN")
+        assertThat(jdbc.queryForList("SELECT 1 FROM company_merge_member_decisions WHERE case_id=?", caseId)).isEmpty()
+        assertThat(jdbc.queryForObject("SELECT revision FROM company_merge_cases WHERE id=?", Long::class.java, caseId)).isEqualTo(2L)
+    }
+
     private fun upload(accountId: Long): UUID {
         val documentId = UUID.randomUUID()
         val versionId = UUID.randomUUID()
