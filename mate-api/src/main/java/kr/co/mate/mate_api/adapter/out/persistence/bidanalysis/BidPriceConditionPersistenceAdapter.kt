@@ -43,9 +43,10 @@ class BidPriceConditionPersistenceAdapter(
     }
 
     /** 0원은 아직 공개되지 않은 금액이므로 뺀다. */
-    private fun findBaseAmounts(bidNoticeId: Long): List<BaseAmount> =
+    private fun findBaseAmounts(bidNoticeId: Long): Map<String?, BaseAmount> =
         dsl
             .select(
+                BID_NOTICE_BASE_AMOUNTS.BID_CLASSIFICATION_NO,
                 BID_NOTICE_BASE_AMOUNTS.BASE_AMOUNT,
                 BID_NOTICE_BASE_AMOUNTS.PURE_CONSTRUCTION_COST,
                 BID_NOTICE_BASE_AMOUNTS.RESERVE_PRICE_RANGE_BEGIN_RATE,
@@ -54,13 +55,15 @@ class BidPriceConditionPersistenceAdapter(
             .where(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID.eq(bidNoticeId))
             .and(BID_NOTICE_BASE_AMOUNTS.BASE_AMOUNT.gt(BigDecimal.ZERO))
             .and(BID_NOTICE_BASE_AMOUNTS.DELETED_AT.isNull)
-            .orderBy(BID_NOTICE_BASE_AMOUNTS.BID_CLASSIFICATION_NO.asc().nullsFirst())
-            .fetch { row ->
-                BaseAmount(
-                    amount = requireNotNull(row[BID_NOTICE_BASE_AMOUNTS.BASE_AMOUNT]),
-                    pureConstructionCost = row[BID_NOTICE_BASE_AMOUNTS.PURE_CONSTRUCTION_COST]?.takeIf { it > 0 }?.let(BigDecimal::valueOf),
-                    reserveRangeBeginRate = row[BID_NOTICE_BASE_AMOUNTS.RESERVE_PRICE_RANGE_BEGIN_RATE],
-                    reserveRangeEndRate = row[BID_NOTICE_BASE_AMOUNTS.RESERVE_PRICE_RANGE_END_RATE],
-                )
+            .fetch()
+            .associate { row ->
+                val pureConstructionCost = row[BID_NOTICE_BASE_AMOUNTS.PURE_CONSTRUCTION_COST]
+                row[BID_NOTICE_BASE_AMOUNTS.BID_CLASSIFICATION_NO] to
+                    BaseAmount(
+                        amount = requireNotNull(row[BID_NOTICE_BASE_AMOUNTS.BASE_AMOUNT]),
+                        pureConstructionCost = pureConstructionCost?.takeIf { it > 0 }?.toBigDecimal(),
+                        reservePriceRangeBeginRate = row[BID_NOTICE_BASE_AMOUNTS.RESERVE_PRICE_RANGE_BEGIN_RATE],
+                        reservePriceRangeEndRate = row[BID_NOTICE_BASE_AMOUNTS.RESERVE_PRICE_RANGE_END_RATE],
+                    )
             }
 }

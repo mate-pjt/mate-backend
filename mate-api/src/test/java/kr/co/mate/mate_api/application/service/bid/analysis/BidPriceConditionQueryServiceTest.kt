@@ -4,7 +4,10 @@ import kr.co.mate.mate_api.application.port.input.bid.analysis.BidPriceCondition
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidPriceConditionReadModel
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidPriceConditionReadModel.BaseAmount
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidPriceConditionSourcePort
+import kr.co.mate.mate_api.application.port.out.bid.classification.BidNoticeClassificationCatalogQueryPort
+import kr.co.mate.mate_api.application.port.out.bid.classification.BidNoticeClassificationCatalogReadModel
 import kr.co.mate.mate_api.application.port.out.bid.publication.BidNoticeUserPublicationReadPort
+import kr.co.mate.mate_api.application.service.bid.classification.BidNoticeClassificationSelectionResolver
 import kr.co.mate.mate_api.application.service.bid.publication.BidNoticeUserPublicationGuard
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
@@ -12,14 +15,13 @@ import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
-import org.junit.jupiter.params.ParameterizedTest
-import org.junit.jupiter.params.provider.CsvSource
 import java.math.BigDecimal
+import java.time.OffsetDateTime
 
 class BidPriceConditionQueryServiceTest {
     @Test
-    fun `기초금액이 하나인 공사는 계산에 넣을 값을 모두 알려 준다`() {
-        assertThat(service(SOURCE).getConditions(7)).isEqualTo(
+    fun `공사는 계산에 넣을 값을 공고가 공개한 그대로 알려 준다`() {
+        assertThat(service(CONSTRUCTION).getConditions(7)).isEqualTo(
             BidPriceConditionResult(
                 businessType = BidType.CONSTRUCTION,
                 baseAmount = BigDecimal("656260000"),
@@ -27,65 +29,80 @@ class BidPriceConditionQueryServiceTest {
                 lowerLimitRate = BigDecimal("89.745"),
                 aValue = BigDecimal("42208397"),
                 pureConstructionCost = BigDecimal("548051654"),
-                reservePriceRange = 3,
+                reservePriceRangeBeginRate = BigDecimal("-2.5"),
+                reservePriceRangeEndRate = BigDecimal("2.5"),
             ),
         )
     }
 
     @Test
-    fun `입찰분류마다 기초금액이 다르면 하나를 고르지 않고 비워 둔다`() {
-        val source = SOURCE.copy(businessType = BidType.GOODS, baseAmounts = listOf(BASE_AMOUNT, BASE_AMOUNT.copy(amount = BigDecimal.TEN)))
+    fun `물품은 모든 분류의 기초금액이 공개됐고 서로 같을 때만 알려 준다`() {
+        assertThat(goodsConditions(listOf("1"), "1" to MILLION).baseAmount).isEqualTo(MILLION)
+        assertThat(goodsConditions(listOf("1", "2"), "1" to MILLION, "2" to MILLION).baseAmount).isEqualTo(MILLION)
 
-        val conditions = service(source).getConditions(7)
-
-        assertThat(conditions.baseAmount).isNull()
-        assertThat(conditions.reservePriceRange).isNull()
-        assertThat(conditions.lowerLimitRate).isEqualByComparingTo("89.745")
+        val differentAmounts = goodsConditions(listOf("1", "2"), "1" to MILLION, "2" to BigDecimal.TEN)
+        assertThat(differentAmounts.baseAmount).isNull()
+        assertThat(differentAmounts.reservePriceRangeEndRate).isNull()
+        assertThat(differentAmounts.lowerLimitRate).isEqualByComparingTo("89.745")
+        // 2번 분류의 금액이 아직 공개되지 않았는데 1번 금액을 공고 전체의 금액으로 보여 주면 안 된다.
+        assertThat(goodsConditions(listOf("1", "2"), "1" to MILLION).baseAmount).isNull()
+        assertThat(goodsConditions(emptyList()).baseAmount).isNull()
     }
 
     @Test
-    fun `순공사원가는 공사에만 알려 준다`() {
-        assertThat(service(SOURCE.copy(businessType = BidType.SERVICE)).getConditions(7).pureConstructionCost).isNull()
-    }
-
-    @ParameterizedTest(name = "{0} ~ {1} → {2}")
-    @CsvSource("-2, 2, 2", "-3.00, 3.00, 3", "-2.5, 2.5, ", "-2, 0, ", ", , ")
-    fun `예비가격 범위는 기초금액 위아래로 똑같은 2퍼센트와 3퍼센트만 알려 준다`(
-        beginRate: BigDecimal?,
-        endRate: BigDecimal?,
-        expected: Int?,
-    ) {
-        val source = SOURCE.copy(baseAmounts = listOf(BASE_AMOUNT.copy(reserveRangeBeginRate = beginRate, reserveRangeEndRate = endRate)))
-
-        assertThat(service(source).getConditions(7).reservePriceRange).isEqualTo(expected)
+    fun `순공사원가는 공사에만 알려 주고 하한율 0은 모르는 값으로 본다`() {
+        assertThat(goodsConditions(listOf("1"), "1" to MILLION).pureConstructionCost).isNull()
+        assertThat(service(CONSTRUCTION.copy(lowerLimitRate = BigDecimal("0.000"))).getConditions(7).lowerLimitRate).isNull()
     }
 
     @Test
     fun `잘못된 ID는 입력 오류, 공개되지 않았거나 지워진 공고는 조회 대상 없음으로 답한다`() {
-        assertThat(errorOf { service(SOURCE).getConditions(0) }).isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE)
-        assertThat(errorOf { service(SOURCE, isPublished = false).getConditions(7) }).isEqualTo(GlobalErrorCode.RESOURCE_NOT_FOUND)
+        assertThat(errorOf { service(CONSTRUCTION).getConditions(0) }).isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE)
+        assertThat(errorOf { service(CONSTRUCTION, isPublished = false).getConditions(7) }).isEqualTo(GlobalErrorCode.RESOURCE_NOT_FOUND)
         assertThat(errorOf { service(source = null).getConditions(7) }).isEqualTo(GlobalErrorCode.RESOURCE_NOT_FOUND)
     }
 
     private fun errorOf(request: () -> Any) = assertThrows<MateException> { request() }.errorCode
 
+    private fun goodsConditions(
+        classificationNos: List<String>,
+        vararg published: Pair<String, BigDecimal>,
+    ): BidPriceConditionResult {
+        val baseAmounts: Map<String?, BaseAmount> = published.associate { (no, amount) -> no to BASE_AMOUNT.copy(amount = amount) }
+        return service(CONSTRUCTION.copy(businessType = BidType.GOODS, baseAmounts = baseAmounts), classificationNos).getConditions(7)
+    }
+
     private fun service(
         source: BidPriceConditionReadModel?,
+        classificationNos: List<String> = emptyList(),
         isPublished: Boolean = true,
-    ) = BidPriceConditionQueryService(
-        sourcePort = BidPriceConditionSourcePort { source },
-        publicationGuard = BidNoticeUserPublicationGuard(BidNoticeUserPublicationReadPort { isPublished }),
-    )
+    ): BidPriceConditionQueryService {
+        val catalog =
+            BidNoticeClassificationCatalogQueryPort { bidNoticeId ->
+                BidNoticeClassificationCatalogReadModel(
+                    bidNoticeId = bidNoticeId,
+                    businessType = source?.businessType ?: BidType.CONSTRUCTION,
+                    items = classificationNos.map { BidNoticeClassificationCatalogReadModel.Item(it, OBSERVED_AT) },
+                )
+            }
+        val publicationGuard = BidNoticeUserPublicationGuard(BidNoticeUserPublicationReadPort { isPublished })
+        return BidPriceConditionQueryService(
+            sourcePort = BidPriceConditionSourcePort { source },
+            classificationSelectionResolver = BidNoticeClassificationSelectionResolver(catalog, publicationGuard),
+        )
+    }
 
     private companion object {
-        private val BASE_AMOUNT = BaseAmount(BigDecimal("656260000"), BigDecimal("548051654"), BigDecimal("-3"), BigDecimal("3"))
-        private val SOURCE =
+        private val OBSERVED_AT = OffsetDateTime.parse("2026-12-25T09:00:00+09:00")
+        private val MILLION = BigDecimal("1000000")
+        private val BASE_AMOUNT = BaseAmount(BigDecimal("656260000"), BigDecimal("548051654"), BigDecimal("-2.5"), BigDecimal("2.5"))
+        private val CONSTRUCTION =
             BidPriceConditionReadModel(
                 businessType = BidType.CONSTRUCTION,
                 estimatedPrice = 596_600_000,
                 lowerLimitRate = BigDecimal("89.745"),
                 aValue = BigDecimal("42208397"),
-                baseAmounts = listOf(BASE_AMOUNT),
+                baseAmounts = mapOf(null to BASE_AMOUNT),
             )
     }
 }

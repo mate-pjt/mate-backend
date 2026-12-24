@@ -41,7 +41,8 @@ class BidPriceConditionControllerTest {
                 lowerLimitRate = BigDecimal("89.745"),
                 aValue = null,
                 pureConstructionCost = BigDecimal("548051654"),
-                reservePriceRange = 3,
+                reservePriceRangeBeginRate = BigDecimal("-2.5"),
+                reservePriceRangeEndRate = BigDecimal("2.5"),
             ),
         )
         `when`(useCase.getConditions(8)).thenThrow(MateException(GlobalErrorCode.RESOURCE_NOT_FOUND))
@@ -55,7 +56,8 @@ class BidPriceConditionControllerTest {
             .andExpect(jsonPath("$.data.lowerLimitRate").value(89.745))
             .andExpect(jsonPath("$.data.aValue").value(nullValue()))
             .andExpect(jsonPath("$.data.pureConstructionCost").value(548_051_654))
-            .andExpect(jsonPath("$.data.reservePriceRange").value(3))
+            .andExpect(jsonPath("$.data.reservePriceRangeBeginRate").value(-2.5))
+            .andExpect(jsonPath("$.data.reservePriceRangeEndRate").value(2.5))
         mockMvc.perform(get("/api/v1/bid-notices/8/bid-price-conditions")).andExpect(status().isNotFound)
     }
 }

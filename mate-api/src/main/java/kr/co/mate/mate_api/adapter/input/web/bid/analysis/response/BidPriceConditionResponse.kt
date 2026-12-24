@@ -12,7 +12,8 @@ data class BidPriceConditionResponse(
     val lowerLimitRate: BigDecimal?,
     val aValue: BigDecimal?,
     val pureConstructionCost: BigDecimal?,
-    val reservePriceRange: Int?,
+    val reservePriceRangeBeginRate: BigDecimal?,
+    val reservePriceRangeEndRate: BigDecimal?,
 )
 
 /**
@@ -29,5 +30,6 @@ fun BidPriceConditionResult.toResponse() =
         lowerLimitRate = lowerLimitRate,
         aValue = aValue,
         pureConstructionCost = pureConstructionCost,
-        reservePriceRange = reservePriceRange,
+        reservePriceRangeBeginRate = reservePriceRangeBeginRate,
+        reservePriceRangeEndRate = reservePriceRangeEndRate,
     )
