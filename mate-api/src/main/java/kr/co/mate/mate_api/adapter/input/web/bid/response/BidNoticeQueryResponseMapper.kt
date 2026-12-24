@@ -75,7 +75,7 @@ fun BidNoticeDetailResult.toResponse(): BidNoticeDetailResponse =
                 projectAmount = amount.projectAmount?.longValue(),
                 projectAmountAvailability = amount.projectAmountAvailability,
                 priceDecisionMethod = amount.priceDecisionMethod,
-                basePrice = amount.basePrice?.longValue(),
+                basePrice = amount.basePrice,
                 baseAmountPublicationStatus = amount.baseAmountPublicationStatus,
                 baseAmountCollectionState = amount.baseAmountCollectionState,
                 aValueAcquisitionStatus = amount.aValueAcquisitionStatus,
@@ -182,7 +182,7 @@ internal fun BidNoticeSummaryResult.toResponse(): BidNoticeSummaryResponse =
         openAt = openAt.toResponseOffsetDateTime(),
         budgetAmount = budgetAmount?.longValue(),
         estimatedPrice = estimatedPrice?.longValue(),
-        basePrice = basePrice?.longValue(),
+        basePrice = basePrice,
         baseAmountPublicationStatus = baseAmountPublicationStatus,
         baseAmountCollectionState = baseAmountCollectionState,
         aValueAcquisitionStatus = aValueAcquisitionStatus,
@@ -224,7 +224,7 @@ internal fun BidNoticeSummaryResult.toResponse(): BidNoticeSummaryResponse =
                     kind = it.kind,
                     bidClsfcNo = it.bidClsfcNo,
                     knownClassificationCount = it.knownClassificationCount,
-                    baseAmount = it.baseAmount?.longValue(),
+                    baseAmount = it.baseAmount,
                 )
             },
     )

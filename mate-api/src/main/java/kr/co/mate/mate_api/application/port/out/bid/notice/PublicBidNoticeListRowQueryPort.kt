@@ -7,6 +7,7 @@ import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSumma
 import kr.co.mate.mate_api.domain.bid.personalfilter.PersonalBidNoticeAmountType
 import kr.co.mate.mate_api.domain.bid.personalfilter.PersonalBidNoticeDateType
 import kr.co.mate.mate_api.domain.bid.personalfilter.PersonalBidNoticeJointContract
+import java.math.BigDecimal
 import java.time.LocalDate
 
 /** 전체·곧 마감 공고를 분류 행 기준 page로 읽는다. */
@@ -44,6 +45,6 @@ data class PublicBidNoticeListRowReadModel(
     val notice: BidNoticeSummaryReadModel,
     val bidClsfcNo: String?,
     val knownClassificationCount: Int,
-    val baseAmount: Long?,
+    val baseAmount: BigDecimal?,
     val resultSummary: BidNoticeResultSummaryReadModel? = null,
 )

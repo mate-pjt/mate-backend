@@ -20,6 +20,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOU
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.Record
+import java.math.BigDecimal
 import java.time.OffsetDateTime
 import java.time.ZoneId
 
@@ -49,7 +50,7 @@ fun Record.toSummaryReadModel(zoneId: ZoneId): BidNoticeSummaryReadModel {
         openAt = this[BID_NOTICES.OPEN_DATE].toApplicationLocalDateTime(zoneId),
         budgetAmount = this[BID_NOTICES.BUDGET_AMOUNT]?.let { Money.wons(it) },
         estimatedPrice = this[BID_NOTICES.ESTIMATED_PRICE]?.let { Money.wons(it) },
-        basePrice = amountState.baseAmount?.let { Money.wons(it) },
+        basePrice = amountState.baseAmount,
         baseAmountPublicationStatus = amountState.publicationStatus,
         aValueAcquisitionStatus = amountState.acquisitionStatus,
         lowerBoundRate = this[BID_NOTICES.LOWER_BOUND_RATE],
@@ -121,7 +122,7 @@ fun Record.toDetailReadModel(zoneId: ZoneId): BidNoticeDetailReadModel {
                     this[BID_NOTICES.REGIONAL_MANDATORY_JOINT_CONTRACT_RULE]
                         .toNullableEnum<RegionalMandatoryJointContractRule>("저장된 지역의무공동도급 규칙이 올바르지 않습니다."),
             ),
-        basePrice = amountState.baseAmount?.let { Money.wons(it) },
+        basePrice = amountState.baseAmount,
         baseAmountPublicationStatus = amountState.publicationStatus,
         aValueAcquisitionStatus = amountState.acquisitionStatus,
         contractMethod = this[BID_NOTICES.CONTRACT_METHOD].toNullableEnum<ContractMethod>("저장된 계약 방식이 올바르지 않습니다."),
@@ -171,7 +172,7 @@ private fun Record.toAmountState(bidType: BidType): AmountState {
 private data class AmountState(
     val publicationStatus: BidNoticeBaseAmountPublicationStatus,
     val acquisitionStatus: BidNoticeAValueAcquisitionStatus,
-    val baseAmount: Long?,
+    val baseAmount: BigDecimal?,
     val pureConstructionCost: Long?,
 )
 

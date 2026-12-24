@@ -24,7 +24,6 @@ import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeResul
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSummaryReadModel
 import kr.co.mate.mate_api.application.service.bid.classification.BidNoticeClassificationSelection
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
-import kr.co.mate.mate_api.domain.common.vo.Money
 import java.time.OffsetDateTime
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeDetailQuery as BidNoticeDetailInputQuery
 import kr.co.mate.mate_api.application.port.out.bid.notice.query.BidNoticeDetailQuery as BidNoticeDetailPortQuery
@@ -105,7 +104,7 @@ internal fun PublicBidNoticeListRowPageReadModel.toListResult(): BidNoticeListRe
                             kind = if (item.bidClsfcNo == null) BidNoticeListRowKind.NOTICE else BidNoticeListRowKind.CLASSIFICATION,
                             bidClsfcNo = item.bidClsfcNo,
                             knownClassificationCount = item.knownClassificationCount,
-                            baseAmount = item.baseAmount?.let { Money.wons(it) },
+                            baseAmount = item.baseAmount,
                         ),
                 )
             },

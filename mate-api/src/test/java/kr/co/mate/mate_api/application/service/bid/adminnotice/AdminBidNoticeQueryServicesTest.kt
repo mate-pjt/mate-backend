@@ -418,7 +418,7 @@ class AdminBidNoticeQueryServicesTest {
         bidClsfcNo = bidClsfcNo,
         observedAt = bidClsfcNo?.let { UPDATED_AT.minusDays(1) },
         knownClassificationCount = count,
-        baseAmount = baseAmount,
+        baseAmount = baseAmount?.toBigDecimal(),
     )
 
     private fun summaryFacts(
@@ -432,8 +432,8 @@ class AdminBidNoticeQueryServicesTest {
         bidType = BidType.GOODS,
         knownClassificationCount = count,
         providedValueCount = providedCount,
-        minBaseAmount = min,
-        maxBaseAmount = max,
+        minBaseAmount = min?.toBigDecimal(),
+        maxBaseAmount = max?.toBigDecimal(),
         lastCompleteSnapshotAt = UPDATED_AT,
         lastCompleteSourcePayloadId = 1L,
     )

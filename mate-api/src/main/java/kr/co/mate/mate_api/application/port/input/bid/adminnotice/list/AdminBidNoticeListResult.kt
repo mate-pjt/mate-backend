@@ -9,6 +9,7 @@ import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeValueAvai
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeSummaryResult
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountScope
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
+import java.math.BigDecimal
 import java.time.OffsetDateTime
 
 data class AdminBidNoticeListResult(
@@ -42,7 +43,7 @@ data class AdminBidNoticeListRowResult(
     val bidClsfcNo: String?,
     val knownClassificationCount: Int,
     val observedAt: OffsetDateTime?,
-    val baseAmount: Long?,
+    val baseAmount: BigDecimal?,
     val baseAmountAvailability: BidNoticeValueAvailability,
 )
 
@@ -50,9 +51,9 @@ data class AdminBidNoticeBaseAmountSummaryResult(
     val scope: BidNoticeBaseAmountScope,
     val knownClassificationCount: Int,
     val providedValueCount: Int,
-    val minBaseAmount: Long?,
-    val maxBaseAmount: Long?,
-    val singleBaseAmount: Long?,
+    val minBaseAmount: BigDecimal?,
+    val maxBaseAmount: BigDecimal?,
+    val singleBaseAmount: BigDecimal?,
     val lastCompleteSnapshotAt: OffsetDateTime?,
     val classificationCatalogAvailability: BidNoticeValueAvailability,
 )
@@ -62,9 +63,9 @@ data class AdminBidNoticeListMetadataResult(
     val scope: BidNoticeBaseAmountScope,
     val knownClassificationCount: Int,
     val providedValueCount: Int,
-    val minBaseAmount: Long?,
-    val maxBaseAmount: Long?,
-    val singleBaseAmount: Long?,
+    val minBaseAmount: BigDecimal?,
+    val maxBaseAmount: BigDecimal?,
+    val singleBaseAmount: BigDecimal?,
     val lastCompleteSnapshotAt: OffsetDateTime?,
     val classificationCatalogAvailability: BidNoticeValueAvailability,
     val licenseLimitStatus: BidNoticeEnrichmentStatus,

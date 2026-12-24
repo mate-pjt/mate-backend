@@ -53,7 +53,8 @@ data class BidNoticeBaseAmountCompleteSnapshotCandidate(
 /** 나라장터 기초금액 응답에서 파싱한 NOTICE 또는 CLASSIFICATION 공식 값 snapshot이다. */
 data class BidNoticeBaseAmountSnapshot(
     val sourceInputAt: OffsetDateTime,
-    val baseAmount: Long,
+    /** 기초금액(원). 단가계약 물품·용역은 소수(최대 넷째 자리)일 수 있다. */
+    val baseAmount: BigDecimal,
     val evaluationBaseAmount: Long?,
     val pureConstructionCost: Long?,
     val availableAmount: Long?,
