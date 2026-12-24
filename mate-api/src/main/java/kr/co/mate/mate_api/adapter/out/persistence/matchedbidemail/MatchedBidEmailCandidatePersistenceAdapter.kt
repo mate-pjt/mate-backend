@@ -70,8 +70,8 @@ class MatchedBidEmailCandidatePersistenceAdapter(
             .on(rows.bidNoticeId.eq(BID_NOTICES.ID))
             .where(BID_NOTICES.ID.`in`(query.bidNoticeIds))
             .and(rows.bidNoticeId.`in`(query.bidNoticeIds))
-            .and(querySpec.condition(listQuery, rows, null))
-            .orderBy(querySpec.orderFields(listQuery, rows, null))
+            .and(querySpec.condition(listQuery, rows))
+            .orderBy(querySpec.orderFields(listQuery, rows))
     }
 
     /** 개인 일정·금액 조건은 원래 의미로 옮기고, 원문 게시일 조건과 페이지 잘라내기는 사용하지 않는다. */

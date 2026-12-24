@@ -24,6 +24,7 @@ import kr.co.mate.mate_api.application.port.input.companydocument.GetCompanyDocu
 import kr.co.mate.mate_api.application.port.input.companydocument.GetCompanyDocumentProcessingUseCase
 import kr.co.mate.mate_api.application.port.input.companydocument.GetCompanyDocumentVersionsCommand
 import kr.co.mate.mate_api.application.port.input.companydocument.GetCompanyDocumentVersionsUseCase
+import kr.co.mate.mate_api.application.port.input.companydocument.GetInProgressCompanyDocumentUseCase
 import kr.co.mate.mate_api.application.port.input.companydocument.IssueCompanyDocumentAccessTicketCommand
 import kr.co.mate.mate_api.application.port.input.companydocument.IssueCompanyDocumentAccessTicketUseCase
 import kr.co.mate.mate_api.application.port.input.companydocument.RetryCompanyDocumentOcrCommand
@@ -103,6 +104,9 @@ class CompanyDocumentControllerTest {
 
     @MockitoBean
     private lateinit var getProcessingUseCase: GetCompanyDocumentProcessingUseCase
+
+    @MockitoBean
+    private lateinit var getInProgressUseCase: GetInProgressCompanyDocumentUseCase
 
     @MockitoBean
     private lateinit var getVersionsUseCase: GetCompanyDocumentVersionsUseCase
@@ -372,6 +376,51 @@ class CompanyDocumentControllerTest {
         assertThat(received).isEqualTo(GetCompanyDocumentProcessingCommand(42L, DOCUMENT_ID))
         assertThat(response.response.contentAsString)
             .doesNotContain("storageBucket", "storageKey", "storageVersionId", "checksum", "confidence")
+    }
+
+    @Test
+    fun `진행 중인 서류 조회는 로그인한 계정만으로 찾고 없으면 본문 없는 204를 반환한다`() {
+        doAnswer { PRINCIPAL }.`when`(accessAuthenticationUseCase).authenticate(anyAccessCommand())
+        doAnswer {
+            CompanyDocumentProcessingResult(
+                DOCUMENT_ID,
+                VERSION_ID,
+                1,
+                CompanyDocumentType.BUSINESS_REGISTRATION,
+                CompanyDocumentVersionStatus.UPLOAD_READY,
+                null,
+                false,
+                null,
+                null,
+                OffsetDateTime.parse("2026-08-13T12:00:00+09:00"),
+                null,
+            )
+        }.`when`(getInProgressUseCase).getInProgress(42L)
+        val request = get("/api/v1/company-documents/in-progress")
+
+        mockMvc
+            .perform(request.header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN"))
+            .andExpect(status().isOk)
+            .andExpect(header().string("Cache-Control", containsString("no-store")))
+            .andExpect(jsonPath("$.data.documentId").value(DOCUMENT_ID.toString()))
+            .andExpect(jsonPath("$.data.status").value("UPLOAD_READY"))
+        verifyNoInteractions(getProcessingUseCase)
+
+        doAnswer { null }.`when`(getInProgressUseCase).getInProgress(42L)
+        mockMvc
+            .perform(request)
+            .andExpect(status().isNoContent)
+            .andExpect(content().string(""))
+    }
+
+    @Test
+    fun `JWT가 없으면 진행 중인 서류를 찾기 전에 공통 401을 반환한다`() {
+        mockMvc
+            .perform(get("/api/v1/company-documents/in-progress"))
+            .andExpect(status().isUnauthorized)
+            .andExpect(jsonPath("$.code").value(AuthenticationErrorCode.ACCESS_TOKEN_INVALID.code))
+
+        verifyNoInteractions(getInProgressUseCase)
     }
 
     @Test
