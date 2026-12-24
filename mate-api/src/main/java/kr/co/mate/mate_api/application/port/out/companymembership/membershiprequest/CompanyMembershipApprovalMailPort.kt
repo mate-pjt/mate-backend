@@ -6,7 +6,7 @@ import kr.co.mate.mate_api.domain.common.vo.Email
 fun interface CompanyMembershipApprovalMailPort {
     /**
      * 승인 안내 메일 한 통을 발송한다.
-     * @param recipient 승인 시점에 신청자 계정에서 확인한 Google 인증 이메일
+     * @param recipient 승인 시점에 신청자 계정에 저장된 Google 또는 네이버 로그인 이메일
      * @param companyName 소속이 확정된 회사의 표시 이름
      * @throws IllegalStateException 메일 작성에 실패하거나 메일 서버 접수를 확인하지 못한 경우
      */

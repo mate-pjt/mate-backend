@@ -249,6 +249,7 @@ class CompanyDocumentUploadFlowIntegrationTest {
                     checksumBase64(body),
                     Duration.ofMinutes(10),
                     NOW.plusMinutes(10),
+                    body.size.toLong(),
                 ),
             )
         val request = HttpRequest.newBuilder(URI.create(ticket.url)).PUT(HttpRequest.BodyPublishers.ofByteArray(body))

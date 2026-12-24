@@ -101,6 +101,18 @@ class CompanyMembershipRequestPersistenceAdapterTest {
     }
 
     @Test
+    fun `닫힌 회사에 낸 신청에서는 지운 대표자 이름을 빈 값으로 보여 준다`() {
+        val companyId = insertCompany("3000000010")
+        val request = port.insert(command(insertAccount("closed@example.com"), companyId))
+        jdbc.update("UPDATE companies SET deleted_at = now(), representative_name = '삭제된 정보' WHERE id = ?", companyId)
+
+        val mine = requireNotNull(port.findById(request.id))
+
+        assertThat(mine.companyName).isEqualTo("신청 회사")
+        assertThat(mine.maskedRepresentativeName).isNull()
+    }
+
+    @Test
     fun `insert and cancel preserve request values and advance version once`() {
         val accountId = insertAccount("request@example.com")
         val companyId = insertCompany("3000000001")
@@ -289,6 +301,7 @@ class CompanyMembershipRequestPersistenceAdapterTest {
 
         val firstPage = reviewQueries.findPendingPage(CompanyMembershipRequestReviewPageReadQuery(companyId, 0, 1))
         val secondPage = reviewQueries.findPendingPage(CompanyMembershipRequestReviewPageReadQuery(companyId, 1, 1))
+        val farPage = reviewQueries.findPendingPage(CompanyMembershipRequestReviewPageReadQuery(companyId, Int.MAX_VALUE, 100))
 
         assertThat(firstPage.totalElements).isEqualTo(2L)
         assertThat(
@@ -303,11 +316,32 @@ class CompanyMembershipRequestPersistenceAdapterTest {
                 ?.value,
         ).isEqualTo("first-google@example.com")
         assertThat(secondPage.totalElements).isEqualTo(2L)
+        assertThat(farPage.content).isEmpty()
+        assertThat(farPage.totalElements).isEqualTo(2L)
         assertThat(
             secondPage.content
                 .single()
                 .request.id,
         ).isEqualTo(second.id)
+    }
+
+    @Test
+    @DisplayName("신청 검토 화면은 네이버 신청자의 이메일을 보여주고, 두 제공자가 연결된 계정은 Google 이메일로 한 번만 보여준다")
+    fun findPendingPage_naverApplicant_showsOneVerifiedEmail() {
+        val companyId = insertCompany("3000000008")
+        val naverAccount = insertAccount("naver-contact@example.com")
+        val bothAccount = insertAccount("both-contact@example.com")
+        insertIdentity("NAVER", naverAccount, "naver-only", "naver-only@example.com")
+        insertIdentity("NAVER", bothAccount, "both-naver", "both-naver@example.com")
+        insertIdentity("GOOGLE", bothAccount, "both-google", "both-google@example.com")
+        val naver = port.insert(command(naverAccount, companyId))
+        val both = port.insert(command(bothAccount, companyId))
+
+        val page = reviewQueries.findPendingPage(CompanyMembershipRequestReviewPageReadQuery(companyId, 0, 20))
+
+        assertThat(page.content.map { it.request.id to it.googleVerifiedEmail?.value })
+            .containsExactly(naver.id to "naver-only@example.com", both.id to "both-google@example.com")
+        assertThat(reviewQueries.findPendingDetail(companyId, both.id)?.googleVerifiedEmail?.value).isEqualTo("both-google@example.com")
     }
 
     private fun command(
@@ -356,15 +390,23 @@ class CompanyMembershipRequestPersistenceAdapterTest {
         accountId: Long,
         subject: String,
         email: String,
+    ) = insertIdentity("GOOGLE", accountId, subject, email)
+
+    private fun insertIdentity(
+        provider: String,
+        accountId: Long,
+        subject: String,
+        email: String,
     ) {
         jdbc.update(
             """
             INSERT INTO account_social_identities
                 (account_id, provider, subject, created_at, last_authenticated_at,
                  last_verified_email, last_verified_email_at, updated_at)
-            VALUES (?, 'GOOGLE', ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """.trimIndent(),
             accountId,
+            provider,
             subject,
             NOW,
             NOW,

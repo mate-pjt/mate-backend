@@ -107,7 +107,7 @@ class UnverifiedCompanyRegistrationPersistenceAdapter(
             identity.status != BusinessIdentityStatus.UNVERIFIED.name ||
             identity.unverifiedCompanyId != null ||
             identity.verifiedCompanyId != null ||
-            tx.hasCompany(businessNumber)
+            tx.hasActiveCompany(businessNumber)
         ) {
             abort(UnverifiedCompanyRegistrationPersistenceOutcome.CompanyAlreadyExists)
         }
@@ -222,9 +222,6 @@ class UnverifiedCompanyRegistrationPersistenceAdapter(
             .where(BUSINESS_IDENTITIES.BUSINESS_NUMBER.eq(businessNumber))
             .forUpdate()
             .fetchOne()
-
-    private fun DSLContext.hasCompany(businessNumber: String): Boolean =
-        fetchExists(selectOne().from(COMPANIES).where(COMPANIES.BUSINESS_NUMBER.eq(businessNumber)))
 
     private fun DSLContext.lockActiveNumberConnection(
         connectionId: UUID,

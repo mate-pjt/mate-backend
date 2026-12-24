@@ -86,7 +86,7 @@ class CompanyTeamMemberQueryService(
 
     /**
      * 현재 행과 실행자의 권한·회사 관리자/대표자 수로 편집 시작 가능 여부를 계산한다.
-     * 합치기 조회 전용 상태에서는 본인 변경과 승인 요청도 회사 변경이므로 모두 false로 표시한다.
+     * 합치기 조회 전용 상태에서는 본인 변경과 승인 요청도 회사 변경이므로 나가기를 뺀 모두를 false로 표시한다.
      * 반환된 값은 조회 시점의 표시이며 실제 제출은 변경 흐름에서 현재 상태를 다시 검사한다.
      */
     private fun CompanyTeamMemberReadModel.toResult(
@@ -134,7 +134,11 @@ class CompanyTeamMemberQueryService(
                     canChangePosition = false,
                     canRemove = false,
                     canSelfDemote = false,
-                    canLeave = false,
+                    // 검토 대상은 관리자 수에 없고 검토 중 새로 가입한 관리자는 있으므로, 본인을 뺀 관리자가 남는지 센다.
+                    canLeave =
+                        isSelf &&
+                            actor.mayLeave &&
+                            memberships.countActiveAdminsExcept(actor.membership.companyId, membershipId) > 0,
                     canRequestPermissionChange = false,
                     canRequestPositionChange = false,
                     canRequestRemoval = false,
@@ -151,7 +155,7 @@ class CompanyTeamMemberQueryService(
                     canRemove =
                         !isSelf && CompanyPermission.COMPANY_MEMBER_REMOVE in actorPermissions && directPositionChange && canEnd,
                     canSelfDemote = isSelf && selfChanges.canStartSelfDemotion(permissions, positionType, activeAdminCount),
-                    canLeave = isSelf && canEnd,
+                    canLeave = isSelf && actor.mayLeave && canEnd,
                     canRequestPermissionChange =
                         !isSelf &&
                             CompanyPermission.COMPANY_MEMBER_PERMISSION_MANAGE in actorPermissions &&

@@ -101,7 +101,17 @@ class CompanyMembershipPersistenceAdapter(
         return map(membership, loadPosition(membership), loadPermissions(membershipId))
     }
 
-    override fun countActiveAdmins(companyId: Long): Int {
+    override fun countActiveAdmins(companyId: Long): Int = countActiveAdmins(companyId, DSL.noCondition())
+
+    override fun countActiveAdminsExcept(
+        companyId: Long,
+        membershipId: Long,
+    ): Int = countActiveAdmins(companyId, COMPANY_MEMBERSHIPS.ID.ne(membershipId))
+
+    private fun countActiveAdmins(
+        companyId: Long,
+        scope: Condition,
+    ): Int {
         requirePositiveId(companyId, "회사 ID")
         val permissionCount =
             DSL
@@ -129,7 +139,8 @@ class CompanyMembershipPersistenceAdapter(
                 .eq(companyId)
                 .and(COMPANY_MEMBERSHIPS.STATUS.eq(CompanyMembershipStatus.ACTIVE.name))
                 .and(permissionCount.eq(CompanyPermission.entries.size))
-                .and(awaitingMembershipApplication.not()),
+                .and(awaitingMembershipApplication.not())
+                .and(scope),
         )
     }
 

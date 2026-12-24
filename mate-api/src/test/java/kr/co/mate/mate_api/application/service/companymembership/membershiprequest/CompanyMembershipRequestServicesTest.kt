@@ -6,7 +6,6 @@ import kr.co.mate.mate_api.application.port.input.companymembership.membershipre
 import kr.co.mate.mate_api.application.port.out.account.AccountPort
 import kr.co.mate.mate_api.application.port.out.account.result.AccountRecord
 import kr.co.mate.mate_api.application.port.out.auth.oauth.SocialIdentityPort
-import kr.co.mate.mate_api.application.port.out.auth.oauth.SocialIdentityRecord
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipQueryPort
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipTransactionPort
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyPermissionRecipientQueryPort
@@ -22,8 +21,6 @@ import kr.co.mate.mate_api.application.port.out.companysearch.CompanySearchRowRe
 import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationInsertCommand
 import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationPort
 import kr.co.mate.mate_api.domain.account.enums.AccountStatus
-import kr.co.mate.mate_api.domain.auth.enums.SocialAuthProvider
-import kr.co.mate.mate_api.domain.auth.vo.SocialSubject
 import kr.co.mate.mate_api.domain.common.vo.Email
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipInvitationMailStatus
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipInvitationStatus
@@ -34,11 +31,15 @@ import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPositionType
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionPresetRegistry
 import kr.co.mate.mate_api.domain.companyregistration.CompanyVerificationStatus
 import kr.co.mate.mate_api.domain.notification.AccountNotificationType
+import kr.co.mate.mate_api.global.exception.CompanyMembershipInvitationErrorCode
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.NullSource
+import org.junit.jupiter.params.provider.ValueSource
 import org.mockito.ArgumentCaptor
 import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.doAnswer
@@ -135,7 +136,7 @@ class CompanyMembershipRequestServicesTest {
     @Test
     fun `application context exposes only custom positions and never substitutes contact email`() {
         `when`(accounts.findById(ACCOUNT_ID)).thenReturn(account())
-        `when`(identities.findByAccountIdAndProvider(ACCOUNT_ID, SocialAuthProvider.GOOGLE)).thenReturn(identity(null))
+        `when`(identities.findMembershipEmail(ACCOUNT_ID)).thenReturn(null)
         `when`(companies.findActiveById(COMPANY_ID)).thenReturn(company())
         `when`(positions.findAllActive(COMPANY_ID)).thenReturn(
             listOf(position(CompanyPositionType.REPRESENTATIVE), position(CompanyPositionType.CUSTOM)),
@@ -166,7 +167,7 @@ class CompanyMembershipRequestServicesTest {
     fun `expired stored invitation is finalized under company lock and no longer blocks application`() {
         givenEligibleAccount()
         `when`(membershipTransactions.lockCompany(COMPANY_ID)).thenReturn(true)
-        `when`(invitations.findPendingByCompanyAndEmail(COMPANY_ID, GOOGLE_EMAIL.value)).thenReturn(expiredInvitation())
+        `when`(invitations.findPendingByCompanyAndEmail(COMPANY_ID, LOGIN_EMAIL.value)).thenReturn(expiredInvitation())
         `when`(positions.findActiveById(COMPANY_ID, POSITION_ID)).thenReturn(position(CompanyPositionType.CUSTOM))
         `when`(requests.insert(anyInsert())).thenReturn(requestRecord())
 
@@ -183,10 +184,10 @@ class CompanyMembershipRequestServicesTest {
     @Test
     fun `application context treats an expired stored invitation as available without mutating it`() {
         `when`(accounts.findById(ACCOUNT_ID)).thenReturn(account())
-        `when`(identities.findByAccountIdAndProvider(ACCOUNT_ID, SocialAuthProvider.GOOGLE)).thenReturn(identity(GOOGLE_EMAIL))
+        `when`(identities.findMembershipEmail(ACCOUNT_ID)).thenReturn(LOGIN_EMAIL)
         `when`(companies.findActiveById(COMPANY_ID)).thenReturn(company())
         `when`(positions.findAllActive(COMPANY_ID)).thenReturn(listOf(position(CompanyPositionType.CUSTOM)))
-        `when`(invitations.findPendingByCompanyAndEmail(COMPANY_ID, GOOGLE_EMAIL.value)).thenReturn(expiredInvitation())
+        `when`(invitations.findPendingByCompanyAndEmail(COMPANY_ID, LOGIN_EMAIL.value)).thenReturn(expiredInvitation())
         val service =
             CompanyMembershipApplicationContextService(
                 accounts,
@@ -201,8 +202,66 @@ class CompanyMembershipRequestServicesTest {
 
         val result = service.get(CompanyMembershipApplicationContextQuery(ACCOUNT_ID, COMPANY_ID))
 
+        assertThat(result.googleVerifiedEmail).isEqualTo(LOGIN_EMAIL)
         assertThat(result.availability).isEqualTo(CompanyMembershipApplicationAvailability.AVAILABLE)
         verify(invitations, never()).expireIfDue(91L, 1L, NOW)
+    }
+
+    @Test
+    fun `이메일이 같은 다른 계정에 지정된 초대는 소속 신청을 막지 않는다`() {
+        givenEligibleAccount()
+        givenPendingInvitation(invitedAccountId = OTHER_ACCOUNT_ID)
+        `when`(membershipTransactions.lockCompany(COMPANY_ID)).thenReturn(true)
+        `when`(positions.findActiveById(COMPANY_ID, POSITION_ID)).thenReturn(position(CompanyPositionType.CUSTOM))
+        `when`(requests.insert(anyInsert())).thenReturn(requestRecord())
+
+        val result =
+            commandService.create(
+                CreateCompanyMembershipRequestCommand(ACCOUNT_ID, COMPANY_ID, false, POSITION_ID, null, null),
+            )
+
+        assertThat(result.status).isEqualTo(CompanyMembershipRequestStatus.PENDING)
+        assertThat(applicationAvailability()).isEqualTo(CompanyMembershipApplicationAvailability.AVAILABLE)
+        verify(invitations, never()).expireIfDue(91L, 1L, NOW)
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(longs = [ACCOUNT_ID])
+    fun `이 계정이 받을 수 있는 초대가 있으면 소속 신청 대신 초대를 처리하게 한다`(invitedAccountId: Long?) {
+        givenEligibleAccount()
+        givenPendingInvitation(invitedAccountId)
+        `when`(membershipTransactions.lockCompany(COMPANY_ID)).thenReturn(true)
+
+        val error =
+            assertThrows<MateException> {
+                commandService.create(
+                    CreateCompanyMembershipRequestCommand(ACCOUNT_ID, COMPANY_ID, false, POSITION_ID, null, null),
+                )
+            }
+
+        assertThat(error.errorCode).isEqualTo(CompanyMembershipInvitationErrorCode.PENDING_INVITATION_EXISTS)
+        assertThat(applicationAvailability()).isEqualTo(CompanyMembershipApplicationAvailability.PENDING_INVITATION_EXISTS)
+        verify(requests, never()).insert(anyInsert())
+    }
+
+    private fun givenPendingInvitation(invitedAccountId: Long?) {
+        `when`(invitations.findPendingByCompanyAndEmail(COMPANY_ID, LOGIN_EMAIL.value))
+            .thenReturn(expiredInvitation().copy(invitedAccountId = invitedAccountId, expiresAt = NOW.plusDays(1)))
+    }
+
+    private fun applicationAvailability(): CompanyMembershipApplicationAvailability {
+        `when`(accounts.findById(ACCOUNT_ID)).thenReturn(account())
+        return CompanyMembershipApplicationContextService(
+            accounts,
+            identities,
+            membershipQueries,
+            requests,
+            invitations,
+            companies,
+            positions,
+            FIXED_CLOCK,
+        ).get(CompanyMembershipApplicationContextQuery(ACCOUNT_ID, COMPANY_ID)).availability
     }
 
     private fun givenEligibleAccount() {
@@ -210,7 +269,7 @@ class CompanyMembershipRequestServicesTest {
             companies.findActiveById(COMPANY_ID),
         ).thenReturn(CompanySearchRowReadModel(COMPANY_ID, "회사", "1234567891", null, CompanyVerificationStatus.VERIFIED))
         `when`(accounts.findByIdForUpdate(ACCOUNT_ID)).thenReturn(account())
-        `when`(identities.findByAccountIdAndProvider(ACCOUNT_ID, SocialAuthProvider.GOOGLE)).thenReturn(identity(GOOGLE_EMAIL))
+        `when`(identities.findMembershipEmail(ACCOUNT_ID)).thenReturn(LOGIN_EMAIL)
         `when`(membershipQueries.findActiveByAccountId(ACCOUNT_ID)).thenReturn(null)
         `when`(requests.findPendingByAccountId(ACCOUNT_ID)).thenReturn(null)
         `when`(
@@ -237,18 +296,6 @@ class CompanyMembershipRequestServicesTest {
             NOW.minusDays(1),
             NOW.minusDays(1),
             null,
-        )
-
-    private fun identity(email: Email?) =
-        SocialIdentityRecord(
-            1L,
-            ACCOUNT_ID,
-            SocialAuthProvider.GOOGLE,
-            SocialSubject.of("google-subject"),
-            NOW.minusDays(1),
-            NOW.minusDays(1),
-            email,
-            email?.let { NOW.minusDays(1) },
         )
 
     private fun company() =
@@ -311,7 +358,7 @@ class CompanyMembershipRequestServicesTest {
             COMPANY_ID,
             "메이트 회사",
             "1234567890",
-            GOOGLE_EMAIL.value,
+            LOGIN_EMAIL.value,
             ACCOUNT_ID,
             "가입자",
             99L,
@@ -346,9 +393,10 @@ class CompanyMembershipRequestServicesTest {
 
     private companion object {
         const val ACCOUNT_ID = 10L
+        const val OTHER_ACCOUNT_ID = 11L
         const val COMPANY_ID = 20L
         const val POSITION_ID = 30L
-        val GOOGLE_EMAIL: Email = Email.of("google@example.com")
+        val LOGIN_EMAIL: Email = Email.of("google@example.com")
         val NOW: OffsetDateTime = OffsetDateTime.parse("2026-08-26T00:00:00Z")
         val FIXED_CLOCK: Clock = Clock.fixed(Instant.parse("2026-08-26T00:00:00Z"), ZoneOffset.UTC)
     }

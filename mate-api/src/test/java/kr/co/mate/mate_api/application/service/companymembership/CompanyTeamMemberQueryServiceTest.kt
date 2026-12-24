@@ -43,7 +43,7 @@ class CompanyTeamMemberQueryServiceTest {
     fun `page returns contact profile Google login and actor capabilities without exposing identity email`() {
         `when`(
             actors.loadActiveForRead(ACTOR_ACCOUNT_ID, COMPANY_ID),
-        ).thenReturn(CompanyMembershipReadActor(actor(), CompanyMergeAccessState.NORMAL))
+        ).thenReturn(CompanyMembershipReadActor(actor(), CompanyMergeAccessState.NORMAL, mayLeave = true))
         `when`(memberships.countActiveAdmins(COMPANY_ID)).thenReturn(2)
         `when`(queries.findPage(CompanyTeamMemberPageReadQuery(COMPANY_ID, 0, 20)))
             .thenReturn(CompanyTeamMemberPageReadModel(listOf(member()), 1L))
@@ -68,7 +68,7 @@ class CompanyTeamMemberQueryServiceTest {
     fun `팀원 목록과 상세에서 조회자가 아닌 사진 소유자의 표시 주소를 사용한다`() {
         val stored = member().copy(profileImageUrl = "managed-key")
         `when`(actors.loadActiveForRead(ACTOR_ACCOUNT_ID, COMPANY_ID))
-            .thenReturn(CompanyMembershipReadActor(actor(), CompanyMergeAccessState.NORMAL))
+            .thenReturn(CompanyMembershipReadActor(actor(), CompanyMergeAccessState.NORMAL, mayLeave = true))
         `when`(queries.findPage(CompanyTeamMemberPageReadQuery(COMPANY_ID, 0, 20)))
             .thenReturn(CompanyTeamMemberPageReadModel(listOf(stored), 1L))
         `when`(queries.findById(COMPANY_ID, MEMBERSHIP_ID)).thenReturn(stored)
@@ -90,7 +90,7 @@ class CompanyTeamMemberQueryServiceTest {
         val birthDate = date?.let(LocalDate::parse)
         val stored = member().copy(birthDate = birthDate, mobilePhone = phone)
         `when`(actors.loadActiveForRead(ACTOR_ACCOUNT_ID, COMPANY_ID))
-            .thenReturn(CompanyMembershipReadActor(actor(), CompanyMergeAccessState.NORMAL))
+            .thenReturn(CompanyMembershipReadActor(actor(), CompanyMergeAccessState.NORMAL, mayLeave = true))
         `when`(queries.findPage(CompanyTeamMemberPageReadQuery(COMPANY_ID, 0, 20)))
             .thenReturn(CompanyTeamMemberPageReadModel(listOf(stored), 1L))
         `when`(queries.findById(COMPANY_ID, MEMBERSHIP_ID)).thenReturn(stored)
@@ -108,7 +108,7 @@ class CompanyTeamMemberQueryServiceTest {
     fun `detail rejects a membership outside the requested active company`() {
         `when`(
             actors.loadActiveForRead(ACTOR_ACCOUNT_ID, COMPANY_ID),
-        ).thenReturn(CompanyMembershipReadActor(actor(), CompanyMergeAccessState.NORMAL))
+        ).thenReturn(CompanyMembershipReadActor(actor(), CompanyMergeAccessState.NORMAL, mayLeave = true))
         `when`(queries.findById(COMPANY_ID, MEMBERSHIP_ID)).thenReturn(null)
 
         val error =
@@ -123,7 +123,7 @@ class CompanyTeamMemberQueryServiceTest {
     fun `last ADMIN can appoint self and last representative can release while retaining ADMIN`() {
         `when`(
             actors.loadActiveForRead(ACTOR_ACCOUNT_ID, COMPANY_ID),
-        ).thenReturn(CompanyMembershipReadActor(actor(), CompanyMergeAccessState.NORMAL))
+        ).thenReturn(CompanyMembershipReadActor(actor(), CompanyMergeAccessState.NORMAL, mayLeave = true))
         `when`(memberships.countActiveAdmins(COMPANY_ID)).thenReturn(1)
         val self = member().copy(accountId = ACTOR_ACCOUNT_ID, permissions = actor().permissions)
         `when`(queries.findById(COMPANY_ID, MEMBERSHIP_ID)).thenReturn(self)
@@ -166,7 +166,9 @@ class CompanyTeamMemberQueryServiceTest {
                 if (removeActionLeaf) actorLeaves - CompanyPermission.COMPANY_MEMBER_PERMISSION_MANAGE else actorLeaves,
             )
         `when`(actors.loadActiveForRead(ACTOR_ACCOUNT_ID, COMPANY_ID))
-            .thenReturn(CompanyMembershipReadActor(actor().copy(permissions = actorPermissions), CompanyMergeAccessState.NORMAL))
+            .thenReturn(
+                CompanyMembershipReadActor(actor().copy(permissions = actorPermissions), CompanyMergeAccessState.NORMAL, mayLeave = true),
+            )
         `when`(queries.findById(COMPANY_ID, MEMBERSHIP_ID)).thenReturn(
             member().copy(
                 permissions = CompanyPermissionPresetRegistry.permissionsFor(targetPreset),

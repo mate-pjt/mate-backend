@@ -96,6 +96,7 @@ class SocialSignupAttemptIntegrationTest {
         )
         val content = "테스트 첫 줄\n테스트 둘째 줄"
         jdbc.update("UPDATE agreement_terms SET content = ? WHERE code = 'TERMS_OF_SERVICE' AND is_current", content)
+        jdbc.update("UPDATE agreement_terms SET content = NULL WHERE code = 'PRIVACY_POLICY' AND is_current")
 
         val terms = current.getCurrent(attempt).requiredAgreements.associateBy { it.code }
 
@@ -295,10 +296,10 @@ class SocialSignupAttemptIntegrationTest {
         assertThat(count("accounts")).isEqualTo(2)
         assertThat(
             jdbc.queryForList(
-                "SELECT provider || ':' || account_id FROM account_social_identities ORDER BY provider",
+                "SELECT provider || ':' || account_id || ':' || last_verified_email FROM account_social_identities ORDER BY provider",
                 String::class.java,
             ),
-        ).containsExactly("GOOGLE:${google.accountId}", "NAVER:${naver.accountId}")
+        ).containsExactly("GOOGLE:${google.accountId}:same@example.com", "NAVER:${naver.accountId}:same@example.com")
     }
 
     private fun authenticate(

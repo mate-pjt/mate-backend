@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companymerge
 
+import kr.co.mate.mate_api.adapter.out.persistence.auth.oauth.membershipEmailOf
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipTransactionPort
 import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergeCaseReadModel
 import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergeCaseView
@@ -7,7 +8,6 @@ import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergeManualS
 import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergeMemberDecisionReadModel
 import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergeQueryPort
 import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergeReviewerFactsReadModel
-import kr.co.mate.mate_api.domain.auth.enums.SocialAuthProvider
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipStatus
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermissionPreset
@@ -24,7 +24,6 @@ import kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendKind
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendRound
 import kr.co.mate.mate_api.generated.jooq.tables.records.CompanyMergeCasesRecord
 import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNTS
-import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNT_SOCIAL_IDENTITIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_INDUSTRIES
@@ -51,6 +50,7 @@ class CompanyMergeQueryPersistenceAdapter(
     private val memberships: CompanyMembershipTransactionPort,
 ) : CompanyMergeQueryPort {
     private val memberContacts = ACCOUNTS.`as`("member_contacts")
+    private val verifiedEmail = membershipEmailOf(memberContacts.ID).`as`("membership_email")
 
     override fun findCurrentCase(
         actorAccountId: Long,
@@ -357,12 +357,12 @@ class CompanyMergeQueryPersistenceAdapter(
         )
     }
 
-    /** 검토 자격이 바뀌면 팀원 목록은 유지하고 연락 이메일과 Google 확인 이메일을 함께 비운다. */
+    /** 검토 자격이 바뀌면 팀원 목록은 유지하고 연락 이메일과 로그인 이메일을 함께 비운다. */
     private fun memberSelect(emailAccess: Condition?): SelectJoinStep<Record> {
         val fields = mutableListOf<SelectFieldOrAsterisk>(COMPANY_MERGE_MEMBER_DECISIONS.asterisk(), ACCOUNTS.NAME)
         if (emailAccess != null) {
             fields.add(memberContacts.EMAIL)
-            fields.add(ACCOUNT_SOCIAL_IDENTITIES.LAST_VERIFIED_EMAIL)
+            fields.add(verifiedEmail)
         }
         val query =
             dsl
@@ -375,9 +375,6 @@ class CompanyMergeQueryPersistenceAdapter(
             .leftJoin(memberContacts)
             .on(memberContacts.ID.eq(ACCOUNTS.ID))
             .and(emailAccess)
-            .leftJoin(ACCOUNT_SOCIAL_IDENTITIES)
-            .on(ACCOUNT_SOCIAL_IDENTITIES.ACCOUNT_ID.eq(memberContacts.ID))
-            .and(ACCOUNT_SOCIAL_IDENTITIES.PROVIDER.eq(SocialAuthProvider.GOOGLE.name))
     }
 
     /** 구성원 수와 무관하게 source 권한과 승인 extra 권한을 각각 한 번씩 묶어서 읽는다. */
@@ -440,7 +437,7 @@ class CompanyMergeQueryPersistenceAdapter(
             permissionPreset = record[COMPANY_MERGE_MEMBER_DECISIONS.PERMISSION_PRESET]?.let(CompanyPermissionPreset::valueOf),
             extraPermissions = extras,
             email = record.field(memberContacts.EMAIL)?.let { record[it] },
-            googleVerifiedEmail = record.field(ACCOUNT_SOCIAL_IDENTITIES.LAST_VERIFIED_EMAIL)?.let { record[it] },
+            googleVerifiedEmail = record.field(verifiedEmail)?.let { record[it] },
         )
     }
 

@@ -53,6 +53,11 @@ class BidDeadlineReminderEligibilityIntegrationTest {
             "DELETE FROM bid_notice_user_publications",
             "UPDATE bid_notices SET status='CANCELLED'",
             "UPDATE bid_notices SET deleted_at='2026-09-05T12:00:00Z'",
+            "INSERT INTO bid_notices(bid_ntce_no,bid_ntce_ord,notice_name,bid_type,status) " +
+                "SELECT bid_ntce_no,'01',notice_name,bid_type,'CANCELLED' FROM bid_notices",
+            "UPDATE bid_notices SET bid_ntce_ord='99'; " +
+                "INSERT INTO bid_notices(bid_ntce_no,bid_ntce_ord,notice_name,bid_type,status) " +
+                "SELECT bid_ntce_no,'100',notice_name,bid_type,'CANCELLED' FROM bid_notices",
             "UPDATE bid_notices SET bid_end_date=NULL",
             "UPDATE bid_notices SET deadline_reminder_eligible_from=NULL",
             "UPDATE accounts SET status='SUSPENDED'",

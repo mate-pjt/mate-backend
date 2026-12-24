@@ -23,6 +23,7 @@ import org.jooq.impl.DSL
 import org.jooq.impl.DefaultExecuteListener
 import org.jooq.impl.DefaultExecuteListenerProvider
 import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.springframework.beans.factory.annotation.Autowired
@@ -114,6 +115,7 @@ class CompanyMembershipInvitationPersistenceAdapterTest {
         assertThat(page.totalElements).isEqualTo(1L)
         assertThat(page.content.single().permissions).isNotEmpty()
         assertThat(selectCount).hasValue(4)
+        assertThat(port.findCompanyPage(CompanyMembershipInvitationPageReadQuery(companyId, Int.MAX_VALUE, 100)).content).isEmpty()
     }
 
     @Test
@@ -227,6 +229,28 @@ class CompanyMembershipInvitationPersistenceAdapterTest {
         assertThat(acceptedRecord.status).isEqualTo(CompanyMembershipInvitationStatus.ACCEPTED)
         assertThat(acceptedRecord.appliedMembershipId).isEqualTo(membership.id)
         assertThat(acceptedRecord.appliedPositionId).isEqualTo(positionId)
+        assertThat(acceptedRecord.deliveryStatus).isEqualTo(CompanyMembershipInvitationMailStatus.SUPERSEDED)
+    }
+
+    @Test
+    @DisplayName("소속이 정해진 계정의 다른 초대를 취소할 때 이메일이 같아도 다른 계정에 지정된 초대는 남긴다")
+    fun cancelOtherPending_keepsInvitationForAnotherAccount() {
+        val accountId = insertAccount("member@example.com", "소속이 정해진 계정")
+        val sameEmailAccountId = insertAccount("other@example.com", "이메일이 같은 다른 계정")
+        val email = "same@example.com"
+        val forAccount = port.insert(command("changed@example.com", invitedAccountId = accountId))
+        val withoutAccount = port.insert(command(email))
+        companyId = insertCompany("3000000151")
+        positionId = insertPosition(companyId, "사원")
+        val forAnotherAccount = port.insert(command(email, invitedAccountId = sameEmailAccountId, tokenDigest = "f".repeat(64)))
+
+        port.cancelOtherPending(accountId, email, null, NOW.plusMinutes(1))
+
+        assertThat(listOf(forAccount, withoutAccount, forAnotherAccount).map { port.findById(it.id)?.status }).containsExactly(
+            CompanyMembershipInvitationStatus.CANCELED,
+            CompanyMembershipInvitationStatus.CANCELED,
+            CompanyMembershipInvitationStatus.PENDING,
+        )
     }
 
     @Test
@@ -285,6 +309,37 @@ class CompanyMembershipInvitationPersistenceAdapterTest {
             ),
         ).isTrue()
     }
+
+    @Test
+    fun `초대가 끝나면 보내기 전인 메일 기록만 함께 닫는다`() {
+        val recipientId = insertAccount("closing@example.com", "초대 대상")
+        val canceled = port.insert(command("cancel@example.com"))
+        val sending = port.insert(command("sending@example.com"))
+        val expired = port.insert(command("expired@example.com", NOW.minusDays(8), NOW.minusMinutes(1)))
+        val declined = port.insert(command("declined@example.com"))
+        val otherCanceled = port.insert(command("other@example.com"))
+        val waiting = port.insert(command("waiting@example.com"))
+        assertThat(port.claimDelivery(sending.id, 1L, NOW)).isTrue()
+
+        port.cancel(CompanyMembershipInvitationCancelCommand(canceled.id, 1L, inviterId, NOW))
+        port.cancel(CompanyMembershipInvitationCancelCommand(sending.id, 1L, inviterId, NOW))
+        port.expireIfDue(expired.id, 1L, NOW)
+        port.decline(CompanyMembershipInvitationDeclineCommand(declined.id, 1L, recipientId, NOW))
+        port.cancelOtherPending(recipientId, "other@example.com", null, NOW)
+        // 버전이 달라 취소하지 못한 초대의 메일은 계속 보낼 수 있어야 한다.
+        assertThat(port.cancel(CompanyMembershipInvitationCancelCommand(waiting.id, 9L, inviterId, NOW))).isFalse()
+
+        listOf(canceled, expired, declined, otherCanceled).forEach {
+            assertThat(deliveryStatus(it.id)).isEqualTo(CompanyMembershipInvitationMailStatus.SUPERSEDED)
+        }
+        assertThat(deliveryStatus(sending.id)).isEqualTo(CompanyMembershipInvitationMailStatus.SENDING)
+        assertThat(deliveryStatus(waiting.id)).isEqualTo(CompanyMembershipInvitationMailStatus.PENDING)
+
+        assertThat(port.cancelPendingByCompany(companyId, inviterId, NOW)).isEqualTo(1)
+        assertThat(deliveryStatus(waiting.id)).isEqualTo(CompanyMembershipInvitationMailStatus.SUPERSEDED)
+    }
+
+    private fun deliveryStatus(invitationId: Long) = requireNotNull(port.findById(invitationId)).deliveryStatus
 
     private fun command(
         email: String,

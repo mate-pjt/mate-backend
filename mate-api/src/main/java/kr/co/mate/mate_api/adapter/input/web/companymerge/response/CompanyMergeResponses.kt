@@ -74,7 +74,7 @@ data class CompanyMergeActionAvailabilityResponse(
     val canResendProposal: Boolean? = null,
 )
 
-/** 기존 팀원의 검토 결과다. 목록의 연락 이메일과 상세의 Google 확인 이메일을 구분한다. */
+/** 기존 팀원의 검토 결과다. 목록의 연락 이메일과 상세의 로그인 이메일(googleVerifiedEmail, 네이버 포함)을 구분한다. */
 data class CompanyMergeMemberDecisionResponse(
     val sourceMembershipId: Long,
     val sourceAccountId: Long,

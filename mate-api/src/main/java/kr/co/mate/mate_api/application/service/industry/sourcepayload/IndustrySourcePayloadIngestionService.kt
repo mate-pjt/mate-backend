@@ -13,6 +13,7 @@ import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.Na
 import kr.co.mate.mate_api.application.service.industry.sourcepayload.event.IndustrySourcePayloadReceivedPayload
 import kr.co.mate.mate_api.application.service.industry.sync.IndustryMasterSyncPageContract
 import kr.co.mate.mate_api.application.service.industry.sync.toSyncRunResult
+import kr.co.mate.mate_api.application.service.nara.countNaraResponseItems
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
 import kr.co.mate.mate_api.global.event.MateEvent
 import kr.co.mate.mate_api.global.exception.IndustryErrorCode
@@ -68,7 +69,7 @@ class IndustrySourcePayloadIngestionService(
                     null,
                     null,
                     pageNo = command.pageNo,
-                    itemCount = command.payloadJson.calculateIndustryItemCount(),
+                    itemCount = command.payloadJson.countNaraResponseItems(),
                     savedAt = at,
                 ),
             )

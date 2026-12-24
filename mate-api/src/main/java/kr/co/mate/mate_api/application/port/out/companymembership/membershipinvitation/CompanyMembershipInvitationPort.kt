@@ -39,6 +39,14 @@ interface CompanyMembershipInvitationPort {
 
     fun accept(command: CompanyMembershipInvitationAcceptCommand): Boolean
 
+    /**
+     * 소속이 정해진 계정에게 온 나머지 대기 초대를 취소한다. 이메일이 같아도 다른 계정에 지정된 초대는 남긴다.
+     * @param accountId 소속이 정해진 계정. 이 계정에 지정된 초대는 이메일과 상관없이 취소한다.
+     * @param normalizedEmail 계정의 로그인 이메일. 대상 계정이 정해지지 않은 초대는 이 주소로 온 것만 취소한다.
+     * @param excludedInvitationId 방금 수락해 남겨 둘 초대. 없으면 null이다.
+     * @param completedAt 취소를 기록할 시각
+     * @return 취소한 초대 수
+     */
     fun cancelOtherPending(
         accountId: Long,
         normalizedEmail: String,
@@ -211,7 +219,14 @@ data class CompanyMembershipInvitationRecord(
     val createdAt: OffsetDateTime,
     val updatedAt: OffsetDateTime,
     val completedAt: OffsetDateTime?,
-)
+) {
+    /**
+     * 초대 이메일을 쓰는 계정이 이 초대를 받을 수 있는지 판단한다. 같은 이메일로 따로 만든 계정이 있을 수 있어 계정까지 본다.
+     * @param accountId 로그인 이메일이 초대 이메일과 같은 계정
+     * @return 보낼 때 대상 계정이 정해지지 않았거나 그 대상이 이 계정이면 true
+     */
+    fun isReceivableBy(accountId: Long): Boolean = invitedAccountId == null || invitedAccountId == accountId
+}
 
 data class CompanyMembershipInvitationPageReadQuery(
     val companyId: Long,

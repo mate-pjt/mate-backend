@@ -32,7 +32,6 @@ import kr.co.mate.mate_api.application.port.out.notification.AccountNotification
 import kr.co.mate.mate_api.application.service.companymembership.CompanyMembershipActorLoader
 import kr.co.mate.mate_api.application.service.companymembership.membershipinvitation.event.CompanyMembershipInvitationMailRequestedEvent
 import kr.co.mate.mate_api.domain.account.enums.AccountStatus
-import kr.co.mate.mate_api.domain.auth.enums.SocialAuthProvider
 import kr.co.mate.mate_api.domain.common.vo.Email
 import kr.co.mate.mate_api.domain.companymembership.entity.CompanyMembershipInvitationDraft
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipChangeDecision
@@ -131,6 +130,10 @@ class CompanyMembershipInvitationManagementService(
 
         // 이미 가입한 대상이면 계정을 먼저 잠가 다른 회사의 소속 확정과 초대 생성이 동시에 끝나지 않게 한다.
         val invitedAccount = invitedAccountHint?.let { requireActiveAccount(accounts.findByIdForUpdate(it.id)) }
+        // 로그인 이메일은 계정을 잠근 채 바뀐다. 잠그기 전에 바뀌었으면 이전 이메일과 이 계정을 묶어 저장하지 않는다.
+        if (invitedAccount != null && identities.findAccountIdsByMembershipEmail(preliminary.email) != listOf(invitedAccount.id)) {
+            invitedAccountAmbiguous()
+        }
         lockCompany(command.companyId)
         val actor = requireCurrentInviter(command.actorAccountId, command.companyId)
         val now = OffsetDateTime.now(clock)
@@ -363,9 +366,9 @@ class CompanyMembershipInvitationManagementService(
         }
 
     private fun resolveInvitedAccount(email: Email): AccountRecord? {
-        val matched = identities.findAllByProviderAndVerifiedEmail(SocialAuthProvider.GOOGLE, email)
-        if (matched.size > 1) throw MateException(CompanyMembershipInvitationErrorCode.INVITED_ACCOUNT_AMBIGUOUS)
-        return matched.singleOrNull()?.let { requireActiveAccount(accounts.findById(it.accountId)) }
+        val matched = identities.findAccountIdsByMembershipEmail(email)
+        if (matched.size > 1) invitedAccountAmbiguous()
+        return matched.singleOrNull()?.let { requireActiveAccount(accounts.findById(it)) }
     }
 
     private fun expireSameEmailIfDue(
@@ -477,6 +480,8 @@ private fun requireActiveAccount(record: AccountRecord?): AccountRecord {
 private fun pendingExists(): Nothing = throw MateException(CompanyMembershipInvitationErrorCode.PENDING_INVITATION_EXISTS)
 
 private fun sameCompanyRequestExists(): Nothing = throw MateException(CompanyMembershipInvitationErrorCode.SAME_COMPANY_REQUEST_EXISTS)
+
+private fun invitedAccountAmbiguous(): Nothing = throw MateException(CompanyMembershipInvitationErrorCode.INVITED_ACCOUNT_AMBIGUOUS)
 
 private fun notFound(): Nothing = throw MateException(CompanyMembershipInvitationErrorCode.INVITATION_NOT_FOUND)
 

@@ -13,6 +13,8 @@ import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionPresetRe
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseStatus
 import kr.co.mate.mate_api.domain.companyregistrationdispute.CompanyRegistrationDisputeDecision
 import kr.co.mate.mate_api.domain.companyregistrationdispute.CompanyRegistrationDisputeReviewReason
+import kr.co.mate.mate_api.global.exception.GlobalErrorCode
+import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.jooq.DSLContext
@@ -312,16 +314,119 @@ class CompanyRegistrationDisputeDecisionPersistenceAdapterTest {
             .isZero()
         assertThat(
             jdbc.queryForMap("SELECT status,current_version_id FROM company_documents WHERE id=?", evidence.documentId),
-        ).containsEntry("status", "ACTIVE")
+        ).containsEntry("status", "DELETED")
             .containsEntry("current_version_id", evidence.versionId)
-        assertThat(
-            jdbc.queryForMap("SELECT status,storage_key FROM company_document_versions WHERE id=?", evidence.versionId),
-        ).containsEntry("status", "VERIFIED")
-            .containsEntry("storage_key", evidence.storageKey)
         assertThat(jdbc.queryForMap("SELECT status,revision FROM company_merge_cases WHERE id=?", fixture.caseId))
             .containsEntry("status", "VERIFICATION_CANCELLED")
             .containsEntry("revision", 2L)
     }
+
+    @Test
+    fun `CANCEL로 닫힌 회사는 개인정보를 바로 지우고 서류를 30일 뒤 파기하며 원본 회사는 그대로 둔다`() {
+        val fixture = insertFixture(7, "APPEAL_SUBMITTED", invitationCompany = InvitationCompany.VERIFIED)
+        insertInvitation(fixture.sourceCompanyId, fixture.sourceAccountId, 8)
+        val evidence = attachDocumentEvidence(fixture)
+        val sourceEvidence = attachDocumentEvidence(fixture, sourceDocument = true)
+        jdbc.update(
+            "UPDATE companies SET phone='02-1234-5678',zip_code='01234',base_address='서울시 중구',detail_address='1층'",
+        )
+        listOf(fixture.verifiedCompanyId, fixture.sourceCompanyId).forEach { companyId ->
+            jdbc.update(
+                """
+                INSERT INTO company_membership_requests(account_id,company_id,requested_representative,message,status,created_at,updated_at)
+                VALUES (?,?,TRUE,'홍길동입니다','PENDING',?,?)
+                """.trimIndent(),
+                insertAccount("decision-requester-$companyId@example.com", "신청자"),
+                companyId,
+                NOW.minusDays(1),
+                NOW.minusDays(1),
+            )
+        }
+        val sourceBefore = personalRecords(fixture.sourceCompanyId, sourceEvidence.documentId)
+
+        decisions.decide(command(fixture, CompanyRegistrationDisputeDecision.CANCEL_VERIFICATION_AND_RESTORE_SOURCE))
+
+        val (company, invitation, request, document) = personalRecords(fixture.verifiedCompanyId, evidence.documentId)
+        assertThat(company).isEqualTo(
+            mapOf(
+                "representative_name" to "삭제된 정보",
+                "phone" to null,
+                "zip_code" to null,
+                "base_address" to null,
+                "detail_address" to null,
+            ),
+        )
+        assertThat(invitation).containsEntry("invited_email", "erased@example.invalid").containsEntry("invitee_display_name", "삭제된 정보")
+        assertThat(request).containsEntry("message", null)
+        assertThat(document).containsEntry("status", "DELETED").containsEntry("purge_state", "PENDING")
+        assertThat(timestamp("SELECT purge_after FROM company_documents WHERE id=?", evidence.documentId)).isEqualTo(NOW.plusDays(30))
+        assertThat(personalRecords(fixture.sourceCompanyId, sourceEvidence.documentId)).isEqualTo(sourceBefore)
+    }
+
+    @Test
+    fun `CANCEL 중 서류를 다른 작업이 쓰고 있으면 기다리지 않고 판정까지 모두 되돌린다`() {
+        val fixture = insertFixture(9, "APPEAL_SUBMITTED", invitationCompany = InvitationCompany.VERIFIED)
+        val evidence = attachDocumentEvidence(fixture)
+        val request = command(fixture, CompanyRegistrationDisputeDecision.CANCEL_VERIFICATION_AND_RESTORE_SOURCE)
+        val before = independentDisputeSnapshot()
+
+        dsl.transaction { other ->
+            other.dsl().fetch("SELECT id FROM company_documents WHERE id=? FOR UPDATE", evidence.documentId)
+            Executors.newSingleThreadExecutor().use { executor ->
+                val blocked = executor.submit(Callable { runCatching { decisions.decide(request) }.exceptionOrNull() })
+                assertThat(blocked.get(20, TimeUnit.SECONDS))
+                    .isInstanceOfSatisfying(MateException::class.java) {
+                        assertThat(it.errorCode).isEqualTo(GlobalErrorCode.RESOURCE_CONFLICT)
+                    }
+            }
+        }
+        assertThat(independentDisputeSnapshot()).isEqualTo(before)
+
+        val retried = decisions.decide(request) as CompanyRegistrationDisputeDecisionPersistenceOutcome.Success
+        assertThat(retried.status).isEqualTo(CompanyMergeCaseStatus.VERIFICATION_CANCELLED)
+        assertThat(retried.replayed).isFalse()
+    }
+
+    @Test
+    fun `CANCEL을 기다리는 동안 들어온 소속 신청과 서류가 있어도 지우고 닫는다`() {
+        val fixture = insertFixture(11, "APPEAL_SUBMITTED", invitationCompany = InvitationCompany.VERIFIED)
+        val evidence = attachDocumentEvidence(fixture)
+        val later = NOW.plusSeconds(5)
+        jdbc.update("UPDATE company_documents SET created_at=?,updated_at=? WHERE id=?", later, later, evidence.documentId)
+        jdbc.update(
+            """
+            INSERT INTO company_membership_requests(account_id,company_id,requested_representative,message,status,created_at,updated_at)
+            VALUES (?,?,TRUE,'늦게 온 신청','PENDING',?,?)
+            """.trimIndent(),
+            insertAccount("decision-late-requester@example.com", "신청자"),
+            fixture.verifiedCompanyId,
+            later,
+            later,
+        )
+
+        decisions.decide(command(fixture, CompanyRegistrationDisputeDecision.CANCEL_VERIFICATION_AND_RESTORE_SOURCE))
+
+        assertThat(jdbc.queryForMap("SELECT message FROM company_membership_requests WHERE company_id=?", fixture.verifiedCompanyId))
+            .containsEntry("message", null)
+        assertThat(timestamp("SELECT updated_at FROM company_membership_requests WHERE company_id=?", fixture.verifiedCompanyId))
+            .isEqualTo(later)
+        assertThat(timestamp("SELECT deleted_at FROM company_documents WHERE id=?", evidence.documentId)).isEqualTo(later)
+        assertThat(timestamp("SELECT purge_after FROM company_documents WHERE id=?", evidence.documentId)).isEqualTo(later.plusDays(30))
+    }
+
+    private fun personalRecords(
+        companyId: Long,
+        documentId: UUID,
+    ): List<Map<String, Any?>> =
+        listOf(
+            jdbc.queryForMap(
+                "SELECT representative_name,phone,zip_code,base_address,detail_address FROM companies WHERE id=?",
+                companyId,
+            ),
+            jdbc.queryForMap("SELECT invited_email,invitee_display_name FROM company_membership_invitations WHERE company_id=?", companyId),
+            jdbc.queryForMap("SELECT message FROM company_membership_requests WHERE company_id=?", companyId),
+            jdbc.queryForMap("SELECT status,purge_state FROM company_documents WHERE id=?", documentId),
+        )
 
     @Test
     fun `같은 actor key의 동일 digest는 replay하고 다른 digest는 conflict한다`() {

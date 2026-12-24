@@ -50,7 +50,7 @@ class AccountBidNoticeAlertServiceTest {
 
     @Test
     fun `published activation locks the active account and uses the server confirmed time`() {
-        `when`(accounts.findByIdForUpdate(ACCOUNT_ID)).thenReturn(account())
+        `when`(accounts.lockActiveAccount(ACCOUNT_ID)).thenReturn(true)
         val save = SaveAccountBidNoticeAlertCommand(ACCOUNT_ID, BID_NOTICE_ID, NOW)
         `when`(lifecycle.activate(save)).thenReturn(AccountBidNoticeAlertRecord(BID_NOTICE_ID, true, NOW))
 
@@ -59,7 +59,7 @@ class AccountBidNoticeAlertServiceTest {
         assertThat(result.active).isTrue()
         assertThat(result.registeredAt).isEqualTo(NOW)
         inOrder(accounts, publicationGuard, lifecycle).run {
-            verify(accounts).findByIdForUpdate(ACCOUNT_ID)
+            verify(accounts).lockActiveAccount(ACCOUNT_ID)
             verify(publicationGuard).requirePublished(BID_NOTICE_ID)
             verify(lifecycle).activate(save)
         }
@@ -67,7 +67,7 @@ class AccountBidNoticeAlertServiceTest {
 
     @Test
     fun `unpublished activation returns resource not found before lifecycle write`() {
-        `when`(accounts.findByIdForUpdate(ACCOUNT_ID)).thenReturn(account())
+        `when`(accounts.lockActiveAccount(ACCOUNT_ID)).thenReturn(true)
         doThrow(MateException(GlobalErrorCode.RESOURCE_NOT_FOUND))
             .`when`(publicationGuard)
             .requirePublished(BID_NOTICE_ID)
@@ -78,7 +78,7 @@ class AccountBidNoticeAlertServiceTest {
             }
 
         inOrder(accounts, publicationGuard).run {
-            verify(accounts).findByIdForUpdate(ACCOUNT_ID)
+            verify(accounts).lockActiveAccount(ACCOUNT_ID)
             verify(publicationGuard).requirePublished(BID_NOTICE_ID)
         }
         verifyNoInteractions(lifecycle)
@@ -86,7 +86,7 @@ class AccountBidNoticeAlertServiceTest {
 
     @Test
     fun `activate rejects a missing or deleted bid notice`() {
-        `when`(accounts.findByIdForUpdate(ACCOUNT_ID)).thenReturn(account())
+        `when`(accounts.lockActiveAccount(ACCOUNT_ID)).thenReturn(true)
         `when`(lifecycle.activate(SaveAccountBidNoticeAlertCommand(ACCOUNT_ID, BID_NOTICE_ID, NOW))).thenReturn(null)
 
         assertThatThrownBy { service.activate(ChangeAccountBidNoticeAlertCommand(ACCOUNT_ID, BID_NOTICE_ID)) }
@@ -97,7 +97,7 @@ class AccountBidNoticeAlertServiceTest {
 
     @Test
     fun `deactivate without a stored row is idempotently inactive`() {
-        `when`(accounts.findByIdForUpdate(ACCOUNT_ID)).thenReturn(account())
+        `when`(accounts.lockActiveAccount(ACCOUNT_ID)).thenReturn(true)
         val disable = DisableAccountBidNoticeAlertCommand(ACCOUNT_ID, BID_NOTICE_ID, NOW)
         `when`(lifecycle.deactivate(disable)).thenReturn(null)
 
@@ -124,7 +124,7 @@ class AccountBidNoticeAlertServiceTest {
 
     @Test
     fun `activate rejects an inactive account before writing`() {
-        `when`(accounts.findByIdForUpdate(ACCOUNT_ID)).thenReturn(account(AccountStatus.SUSPENDED))
+        `when`(accounts.findById(ACCOUNT_ID)).thenReturn(account(AccountStatus.SUSPENDED))
 
         assertThatThrownBy { service.activate(ChangeAccountBidNoticeAlertCommand(ACCOUNT_ID, BID_NOTICE_ID)) }
             .isInstanceOfSatisfying(MateException::class.java) { error ->
@@ -135,7 +135,7 @@ class AccountBidNoticeAlertServiceTest {
 
     @Test
     fun `deactivate rejects a missing account before writing`() {
-        `when`(accounts.findByIdForUpdate(ACCOUNT_ID)).thenReturn(null)
+        `when`(accounts.findById(ACCOUNT_ID)).thenReturn(null)
 
         assertThatThrownBy { service.deactivate(ChangeAccountBidNoticeAlertCommand(ACCOUNT_ID, BID_NOTICE_ID)) }
             .isInstanceOfSatisfying(MateException::class.java) { error ->
@@ -208,7 +208,7 @@ class AccountBidNoticeAlertServiceTest {
 
     @Test
     fun `selected release locks the account and uses one server time for the update and the counts`() {
-        `when`(accounts.findByIdForUpdate(ACCOUNT_ID)).thenReturn(account())
+        `when`(accounts.lockActiveAccount(ACCOUNT_ID)).thenReturn(true)
         val disable = DisableAccountBidNoticeAlertsCommand(ACCOUNT_ID, setOf(BID_NOTICE_ID, 21L), NOW)
         `when`(lifecycle.deactivateAll(disable)).thenReturn(1)
         `when`(managedList.countByCategory(ACCOUNT_ID, NOW)).thenReturn(AccountBidNoticeAlertCategoryCountsReadModel(2, 1, 0, 0, 0, 1))
@@ -225,7 +225,7 @@ class AccountBidNoticeAlertServiceTest {
         assertThat(result.releasedCount).isEqualTo(1)
         assertThat(result.counts).isEqualTo(AccountBidNoticeAlertCategoryCountsResult(2, 1, 0, 0, 0, 1))
         inOrder(accounts, lifecycle, managedList).run {
-            verify(accounts).findByIdForUpdate(ACCOUNT_ID)
+            verify(accounts).lockActiveAccount(ACCOUNT_ID)
             verify(lifecycle).deactivateAll(disable)
             verify(managedList).countByCategory(ACCOUNT_ID, NOW)
         }
@@ -234,7 +234,7 @@ class AccountBidNoticeAlertServiceTest {
 
     @Test
     fun `all release targets every active alert of the account`() {
-        `when`(accounts.findByIdForUpdate(ACCOUNT_ID)).thenReturn(account())
+        `when`(accounts.lockActiveAccount(ACCOUNT_ID)).thenReturn(true)
         val disable = DisableAccountBidNoticeAlertsCommand(ACCOUNT_ID, null, NOW)
         `when`(lifecycle.deactivateAll(disable)).thenReturn(5)
         `when`(managedList.countByCategory(ACCOUNT_ID, NOW)).thenReturn(AccountBidNoticeAlertCategoryCountsReadModel(0, 0, 0, 0, 0, 0))
@@ -265,7 +265,7 @@ class AccountBidNoticeAlertServiceTest {
 
     @Test
     fun `release rejects an inactive account before writing`() {
-        `when`(accounts.findByIdForUpdate(ACCOUNT_ID)).thenReturn(account(AccountStatus.SUSPENDED))
+        `when`(accounts.findById(ACCOUNT_ID)).thenReturn(account(AccountStatus.SUSPENDED))
 
         assertThatThrownBy { service.release(ReleaseAccountBidNoticeAlertsCommand(ACCOUNT_ID, AccountBidNoticeAlertReleaseScope.ALL)) }
             .isInstanceOf(MateException::class.java)

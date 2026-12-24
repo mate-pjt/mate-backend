@@ -30,7 +30,7 @@ class CreateCompanyDocumentServiceTest {
     fun `같은 Account 멱등 키와 normalized payload는 같은 document version을 반환한다`() {
         val persistence = InMemoryPersistence()
         val storage = FakeStorage()
-        val service = CreateCompanyDocumentService(persistence, storage, CLOCK)
+        val service = service(persistence, storage, CLOCK)
         val command = command(upload = upload(filename = "  사업자등록증.pdf  "))
 
         val first = service.create(command)
@@ -43,13 +43,14 @@ class CreateCompanyDocumentServiceTest {
         assertThat(first.upload.expiresAt).isEqualTo(NOW.plusMinutes(10))
         assertThat(first.sessionExpiresAt).isEqualTo(NOW.plusMinutes(30))
         assertThat(storage.lastPresign?.checksumSha256Base64).isEqualTo(CHECKSUM_BASE64)
+        assertThat(storage.lastPresign?.contentLength).isEqualTo(1L)
     }
 
     @Test
     fun `같은 멱등 키의 payload가 다르면 URL을 발급하지 않고 409를 반환한다`() {
         val persistence = InMemoryPersistence()
         val storage = FakeStorage()
-        val service = CreateCompanyDocumentService(persistence, storage, CLOCK)
+        val service = service(persistence, storage, CLOCK)
         service.create(command(upload = upload()))
         storage.lastPresign = null
 
@@ -63,7 +64,7 @@ class CreateCompanyDocumentServiceTest {
     @Test
     fun `다른 멱등 키로 ACTIVE series를 만들면 version conflict로 바꾼다`() {
         val service =
-            CreateCompanyDocumentService(
+            service(
                 object : CompanyDocumentUploadPersistencePort {
                     override fun createOrFind(command: InitialCompanyDocumentSaveCommand): CompanyDocumentUploadRecord =
                         throw ActiveCompanyDocumentSeriesConflictException(IllegalStateException())
@@ -84,11 +85,11 @@ class CreateCompanyDocumentServiceTest {
     fun `PUT URL 만료 뒤 session이 남아 있으면 10분 이내로 URL 창을 갱신한다`() {
         val persistence = InMemoryPersistence()
         val storage = FakeStorage()
-        CreateCompanyDocumentService(persistence, storage, CLOCK).create(command(upload = upload()))
+        service(persistence, storage, CLOCK).create(command(upload = upload()))
 
         val replayNow = NOW.plusMinutes(11)
         val replay =
-            CreateCompanyDocumentService(persistence, storage, fixedClock(replayNow))
+            service(persistence, storage, fixedClock(replayNow))
                 .create(command(upload = upload()))
 
         assertThat(replay.upload.expiresAt).isEqualTo(replayNow.plusMinutes(10))
@@ -100,11 +101,11 @@ class CreateCompanyDocumentServiceTest {
     fun `30분 session이 만료되면 같은 멱등 요청도 URL을 발급하지 않는다`() {
         val persistence = InMemoryPersistence()
         val storage = FakeStorage()
-        CreateCompanyDocumentService(persistence, storage, CLOCK).create(command(upload = upload()))
+        service(persistence, storage, CLOCK).create(command(upload = upload()))
         storage.lastPresign = null
 
         assertThatThrownBy {
-            CreateCompanyDocumentService(persistence, storage, fixedClock(NOW.plusMinutes(30).minusNanos(500_000_000)))
+            service(persistence, storage, fixedClock(NOW.plusMinutes(30).minusNanos(500_000_000)))
                 .create(command(upload = upload()))
         }.isInstanceOfSatisfying(MateException::class.java) {
             assertThat(it.errorCode).isEqualTo(CompanyDocumentErrorCode.UPLOAD_SESSION_EXPIRED)
@@ -116,7 +117,7 @@ class CreateCompanyDocumentServiceTest {
     fun `완료된 version의 생성 멱등 요청은 presigned PUT URL을 다시 발급하지 않는다`() {
         val persistence = InMemoryPersistence()
         val storage = FakeStorage()
-        val service = CreateCompanyDocumentService(persistence, storage, CLOCK)
+        val service = service(persistence, storage, CLOCK)
         service.create(command(upload = upload()))
         persistence.status = CompanyDocumentVersionStatus.OCR_PENDING
         storage.lastPresign = null
@@ -127,6 +128,12 @@ class CreateCompanyDocumentServiceTest {
             }
         assertThat(storage.lastPresign).isNull()
     }
+
+    private fun service(
+        persistence: CompanyDocumentUploadPersistencePort,
+        storage: CompanyDocumentStoragePort,
+        clock: Clock,
+    ) = CreateCompanyDocumentService(persistence, storage, CompanyDocumentUploadTicketIssuer(persistence, storage), clock)
 
     private class InMemoryPersistence : CompanyDocumentUploadPersistencePort {
         private var record: CompanyDocumentUploadRecord? = null

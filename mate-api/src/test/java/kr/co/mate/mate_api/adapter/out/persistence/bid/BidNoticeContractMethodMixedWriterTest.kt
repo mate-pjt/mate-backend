@@ -7,7 +7,6 @@ import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticePersistenceP
 import kr.co.mate.mate_api.application.port.out.bid.notice.command.BidNoticeUpsertCommand
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.job.BidNoticeListSourcePayloadPreparationService
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.job.BidNoticeListSourcePayloadPreparedResult
-import kr.co.mate.mate_api.domain.bid.entity.ContractMethodDetailStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
 import kr.co.mate.mate_api.global.exception.MateException
@@ -31,7 +30,9 @@ import org.springframework.test.context.ActiveProfiles
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
 import tools.jackson.databind.json.JsonMapper
+import java.sql.Timestamp
 import java.time.Clock
+import java.time.Instant
 import java.time.OffsetDateTime
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
@@ -124,10 +125,8 @@ class BidNoticeContractMethodMixedWriterTest {
         val oldNext = base(t1.plusHours(1), method).copy(noticeName = "old t2", bidEndDate = t1.plusDays(2).toLocalDateTime())
         assertThat(old.update(oldNext)).isEqualTo(1)
         assertThat(detailRow()).isEqualTo(snapshot)
-        assertThat(found().contractMethodDetailStatus).isEqualTo(ContractMethodDetailStatus.STALE)
-        assertThat(found().contractMethodGrade).isNull()
-        assertThat(found().contractMethodRaw).isNull()
-        assertThat(found().contractMethod).isEqualTo(method)
+        assertThat(found().detailStatus).isEqualTo(DetailStatus.STALE)
+        assertThat(found().contractMethod).isEqualTo(method.name)
 
         val before = row()
         val observed = detailed(oldNext.sourceVersionAt, method, null, " ${method.description} ").copy(noticeName = "must not replace body")
@@ -136,10 +135,10 @@ class BidNoticeContractMethodMixedWriterTest {
         assertThat(result.unchangedCount).isEqualTo(1)
         assertThat(result.appliedNoticeKeys).isEmpty()
         assertThat(row().filterKeys { it !in detailColumns }).isEqualTo(before.filterKeys { it !in detailColumns })
-        assertThat(found().contractMethodDetailStatus).isEqualTo(ContractMethodDetailStatus.CURRENT)
-        assertThat(found().contractMethodGrade).isNull()
-        assertThat(found().contractMethodRaw).isEqualTo(observed.contractMethodRaw)
-        assertThat(found().contractMethodDetailSnapshot.sourcePayloadId).isEqualTo(observed.contractMethodDetailSourcePayloadId)
+        assertThat(found().detailStatus).isEqualTo(DetailStatus.CURRENT)
+        assertThat(found().detailGrade).isNull()
+        assertThat(found().detailRaw).isEqualTo(observed.contractMethodRaw)
+        assertThat(found().detailSourcePayloadId).isEqualTo(observed.contractMethodDetailSourcePayloadId)
         val current = row()
         port.upsertAll(listOf(detailed(oldNext.sourceVersionAt, method, null, "different same version")))
         port.upsertAll(listOf(first))
@@ -153,15 +152,15 @@ class BidNoticeContractMethodMixedWriterTest {
         val old = LegacyBidNoticeWriterFixture(dsl, clock)
         assertThat(old.insert(base(t1, ContractMethod.LIMITED))).isEqualTo(1)
         assertThat(old.insert(base(t1, ContractMethod.LIMITED))).isZero()
-        assertThat(found().contractMethodDetailStatus).isEqualTo(ContractMethodDetailStatus.UNAVAILABLE)
+        assertThat(found().detailStatus).isEqualTo(DetailStatus.UNAVAILABLE)
         port.upsertAll(listOf(detailed(t1, ContractMethod.LIMITED, null, "제한경쟁")))
         assertThat(old.update(base(t1.plusHours(1), ContractMethod.LIMITED))).isEqualTo(1)
         val next = detailed(t1.plusHours(1), ContractMethod.LIMITED, 5, "제한경쟁(5등급)")
         port.upsertAll(listOf(next))
         val latest = detailed(t1.plusHours(2), ContractMethod.LIMITED, 5, "제한경쟁(5등급)")
         assertThat(port.upsertAll(listOf(latest)).updatedCount).isEqualTo(1)
-        assertThat(found().contractMethodDetailSnapshot.sourceVersionAt!!.toInstant()).isEqualTo(latest.sourceVersionAt.toInstant())
-        assertThat(found().contractMethodDetailSnapshot.sourcePayloadId).isEqualTo(latest.contractMethodDetailSourcePayloadId)
+        assertThat(found().detailSourceVersionAt).isEqualTo(latest.sourceVersionAt.toInstant())
+        assertThat(found().detailSourcePayloadId).isEqualTo(latest.contractMethodDetailSourcePayloadId)
         assertThat(old.update(base(t1.plusHours(1), ContractMethod.GENERAL))).isZero()
         assertThat(old.update(base(t1.plusHours(2), ContractMethod.GENERAL))).isZero()
         // old에서 조회하던 기본 컬럼과 필터는 새 상세와 독립적으로 읽힌다.
@@ -186,7 +185,7 @@ class BidNoticeContractMethodMixedWriterTest {
         port.upsertAll(listOf(first))
         port.upsertAll(listOf(base(t1.plusHours(1), ContractMethod.GENERAL)))
         val before = row()
-        assertThat(found().contractMethodDetailStatus).isEqualTo(ContractMethodDetailStatus.STALE)
+        assertThat(found().detailStatus).isEqualTo(DetailStatus.STALE)
         port.upsertAll(listOf(detailed(t1.plusHours(1), ContractMethod.LIMITED, 1, "제한경쟁(1등급)")))
         assertThat(row()).isEqualTo(before)
         assertThatThrownBy {
@@ -273,10 +272,9 @@ class BidNoticeContractMethodMixedWriterTest {
             )
         val page = preparation.prepare(source, BidType.CONSTRUCTION) as BidNoticeListSourcePayloadPreparedResult.Page
         port.upsertAll(page.upsertCommands)
-        assertThat(found().contractMethodDetailSnapshot.sourcePayloadId).isEqualTo(id)
-        assertThat(found().sourceVersionAt!!.toInstant()).isEqualTo(t1.toInstant())
-        assertThat(found().contractMethodRaw).isEqualTo("  제한경쟁(5등급)  ")
-        assertThat(found().bidNtceNo).isEqualTo(key)
+        assertThat(found().detailSourcePayloadId).isEqualTo(id)
+        assertThat(found().sourceVersionAt).isEqualTo(t1.toInstant())
+        assertThat(found().detailRaw).isEqualTo("  제한경쟁(5등급)  ")
         assertThat(jdbc.queryForObject("SELECT payload_json::text FROM bid_notice_source_payloads WHERE id = ?", String::class.java, id))
             .contains("  제한경쟁(5등급)  ")
     }
@@ -337,25 +335,25 @@ class BidNoticeContractMethodMixedWriterTest {
             future.get(20, TimeUnit.SECONDS)
             val actual = found()
             if (order >= 3) {
-                assertThat(actual.contractMethodDetailStatus).isEqualTo(ContractMethodDetailStatus.UNAVAILABLE)
-                assertThat(actual.contractMethodDetailSnapshot.sourcePayloadId).isNull()
-                assertThat(actual.contractMethodDetailSnapshot.raw).isNull()
-                assertThat(actual.sourceVersionAt!!.toInstant()).isEqualTo(t1.plusHours(1).toInstant())
-                assertThat(actual.contractMethod).isEqualTo(if (order == 4) ContractMethod.GENERAL else ContractMethod.LIMITED)
+                assertThat(actual.detailStatus).isEqualTo(DetailStatus.UNAVAILABLE)
+                assertThat(actual.detailSourcePayloadId).isNull()
+                assertThat(actual.detailRaw).isNull()
+                assertThat(actual.sourceVersionAt).isEqualTo(t1.plusHours(1).toInstant())
+                assertThat(actual.contractMethod).isEqualTo(if (order == 4) "GENERAL" else "LIMITED")
                 return
             }
-            assertThat(actual.contractMethodDetailStatus).isEqualTo(
+            assertThat(actual.detailStatus).isEqualTo(
                 if (order ==
                     1
                 ) {
-                    ContractMethodDetailStatus.STALE
+                    DetailStatus.STALE
                 } else {
-                    ContractMethodDetailStatus.CURRENT
+                    DetailStatus.CURRENT
                 },
             )
-            assertThat(actual.contractMethodDetailSnapshot.sourcePayloadId)
+            assertThat(actual.detailSourcePayloadId)
                 .isEqualTo(if (order == 0) newSecond.contractMethodDetailSourcePayloadId else newFirst.contractMethodDetailSourcePayloadId)
-            assertThat(actual.sourceVersionAt!!.toInstant()).isEqualTo((if (order == 2) t1 else t1.plusHours(1)).toInstant())
+            assertThat(actual.sourceVersionAt).isEqualTo((if (order == 2) t1 else t1.plusHours(1)).toInstant())
         } finally {
             executor.shutdown()
             assertThat(executor.awaitTermination(30, TimeUnit.SECONDS)).isTrue()
@@ -372,9 +370,9 @@ class BidNoticeContractMethodMixedWriterTest {
         assertThat(result.unchangedCount).isEqualTo(1)
         assertThat(result.appliedNoticeKeys).isEmpty()
         assertThat(row().filterKeys { it !in detailColumns }).isEqualTo(before)
-        assertThat(found().sourceVersionAt!!.toInstant()).isEqualTo(t1.plusNanos(123457000).toInstant())
-        assertThat(found().contractMethodDetailStatus).isEqualTo(ContractMethodDetailStatus.CURRENT)
-        assertThat(found().contractMethodGrade).isEqualTo(5)
+        assertThat(found().sourceVersionAt).isEqualTo(t1.plusNanos(123457000).toInstant())
+        assertThat(found().detailStatus).isEqualTo(DetailStatus.CURRENT)
+        assertThat(found().detailGrade).isEqualTo(5)
     }
 
     private fun base(
@@ -389,7 +387,28 @@ class BidNoticeContractMethodMixedWriterTest {
         raw: String,
     ) = base(version, method).copy(contractMethodGrade = grade, contractMethodRaw = raw, contractMethodDetailSourcePayloadId = payload())
 
-    private fun found() = port.findByBidNtceNoAndBidNtceOrd(key, "00")!!
+    private fun found() = StoredContract(row())
+
+    /** 저장된 본문과 계약방법 상세를 함께 읽고, 두 원문 버전·방법으로 상세가 현재 값인지 구분한다. */
+    private class StoredContract(
+        row: Map<String, Any?>,
+    ) {
+        val contractMethod = row["contract_method"] as String?
+        val sourceVersionAt: Instant? = (row["source_version_at"] as Timestamp?)?.toInstant()
+        val detailSourceVersionAt: Instant? = (row["contract_method_detail_source_version_at"] as Timestamp?)?.toInstant()
+        val detailSourcePayloadId = row["contract_method_detail_source_payload_id"] as Long?
+        val detailGrade = row["contract_method_grade"] as Int?
+        val detailRaw = row["contract_method_raw"] as String?
+        val detailStatus =
+            when {
+                detailSourceVersionAt == null || detailSourcePayloadId == null || sourceVersionAt == null -> DetailStatus.UNAVAILABLE
+                detailSourceVersionAt < sourceVersionAt -> DetailStatus.STALE
+                detailSourceVersionAt == sourceVersionAt && row["contract_method_detail_method"] == contractMethod -> DetailStatus.CURRENT
+                else -> DetailStatus.UNAVAILABLE
+            }
+    }
+
+    private enum class DetailStatus { CURRENT, STALE, UNAVAILABLE }
 
     private fun row() = jdbc.queryForMap("SELECT * FROM bid_notices WHERE bid_ntce_no = ? AND bid_ntce_ord = '00'", key)
 
