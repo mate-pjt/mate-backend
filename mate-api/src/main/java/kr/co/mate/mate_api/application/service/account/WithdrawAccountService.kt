@@ -124,6 +124,8 @@ class WithdrawAccountService(
         if (lastMember) {
             if (!withdrawal.deactivateCompany(companyId, endedAt)) conflict()
             invitations.cancelPendingByCompany(companyId, accountId, endedAt)
+            // 서류 자동 확인과 겹치면 기다리지 않고 모두 되돌려 사용자가 다시 시도하게 한다.
+            if (!withdrawal.eraseClosedCompanyRecords(companyId, endedAt)) throw MateException(GlobalErrorCode.RESOURCE_CONFLICT)
         } else if (memberships.countActiveAdmins(companyId) == 0) {
             // 같은 트랜잭션의 소속 종료도 함께 되돌린다.
             throw MateException(CompanyMembershipErrorCode.LAST_ADMIN_REQUIRED)

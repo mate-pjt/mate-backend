@@ -73,6 +73,20 @@ interface AccountWithdrawalPort {
     ): Boolean
 
     /**
+     * 닫힌 회사의 서류를 30일 뒤 파기하도록 예약하고, 초대와 소속 신청에 남은 이름·이메일과 직접 쓴 글을 바로 지운다.
+     * 초대한 사람이 탈퇴해도 받은 사람의 이메일은 초대에 남기 때문에 회사가 닫힐 때 따로 지워야 한다.
+     * 대기 중이던 초대와 신청을 모두 끝낸 뒤 회사 종료와 같은 트랜잭션에서 부른다.
+     *
+     * @param companyId 마지막 구성원이 떠나 비활성화한 회사
+     * @param closedAt 회사 종료 시각이며 서류 보관 30일의 시작
+     * @return 정리했으면 참. 서류를 다른 작업이 쓰는 중이면 거짓이며 탈퇴를 되돌려야 한다.
+     */
+    fun eraseClosedCompanyRecords(
+        companyId: Long,
+        closedAt: OffsetDateTime,
+    ): Boolean
+
+    /**
      * 회사 귀속 전인 본인 임시 서류만 잠가 반환한다.
      *
      * @param accountId 서류를 업로드한 탈퇴 계정

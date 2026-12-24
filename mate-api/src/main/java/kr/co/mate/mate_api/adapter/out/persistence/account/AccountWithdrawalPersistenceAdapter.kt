@@ -37,9 +37,11 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.OAUTH_AUTHORIZATION_
 import kr.co.mate.mate_api.generated.jooq.tables.references.SOCIAL_SIGNUP_TRANSACTIONS
 import org.jooq.DSLContext
 import org.jooq.impl.DSL
+import org.springframework.dao.DataAccessException
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
+import java.sql.SQLException
 import java.time.OffsetDateTime
 import java.util.UUID
 
@@ -143,6 +145,67 @@ class AccountWithdrawalPersistenceAdapter(
             .where(COMPANIES.ID.eq(companyId))
             .and(COMPANIES.DELETED_AT.isNull)
             .execute() == 1
+    }
+
+    override fun eraseClosedCompanyRecords(
+        companyId: Long,
+        closedAt: OffsetDateTime,
+    ): Boolean {
+        if (!scheduleDocumentPurge(companyId, closedAt)) return false
+        val invitations = COMPANY_MEMBERSHIP_INVITATIONS
+        dsl
+            .update(invitations)
+            .set(invitations.INVITED_EMAIL, ERASED_EMAIL)
+            .set(invitations.INVITEE_DISPLAY_NAME, ERASED_TEXT)
+            .setNull(invitations.MESSAGE)
+            .set(invitations.UPDATED_AT, closedAt)
+            .where(invitations.COMPANY_ID.eq(companyId))
+            .execute()
+        val requests = COMPANY_MEMBERSHIP_REQUESTS
+        dsl
+            .update(requests)
+            .setNull(requests.MESSAGE)
+            // 거절한 신청은 사유가 꼭 있어야 하므로 내용만 바꾼다.
+            .set(requests.REJECTION_REASON, DSL.`when`(requests.REJECTION_REASON.isNotNull, ERASED_TEXT))
+            .set(requests.UPDATED_AT, closedAt)
+            .where(requests.COMPANY_ID.eq(companyId))
+            .execute()
+        return true
+    }
+
+    /** 기존 서류 파기 작업이 30일 뒤 파일과 판독값, 올린 사람 이름을 지우도록 예약한다. 이미 삭제한 서류는 원래 일정을 따른다. */
+    private fun scheduleDocumentPurge(
+        companyId: Long,
+        closedAt: OffsetDateTime,
+    ): Boolean {
+        val documents = COMPANY_DOCUMENTS
+        val active = documents.COMPANY_ID.eq(companyId).and(documents.STATUS.eq("ACTIVE"))
+        try {
+            // 서류 자동 확인은 서류 다음에 회사를 잠근다. 회사를 잠근 채 서류를 기다리면 서로 멈출 수 있다.
+            dsl
+                .select(documents.ID)
+                .from(documents)
+                .where(active)
+                .forUpdate()
+                .noWait()
+                .fetch()
+        } catch (error: DataAccessException) {
+            if ((error.mostSpecificCause as? SQLException)?.sqlState == "55P03") return false
+            throw error
+        }
+        val purgeAt = DSL.field("{0} + INTERVAL '30 days'", OffsetDateTime::class.java, DSL.value(closedAt))
+        dsl
+            .update(documents)
+            .set(documents.STATUS, "DELETED")
+            .set(documents.DELETED_AT, closedAt)
+            .set(documents.PURGE_AFTER, purgeAt)
+            .set(documents.PURGE_STATE, "PENDING")
+            .set(documents.PURGE_ATTEMPT_COUNT, 0)
+            .set(documents.PURGE_NEXT_ATTEMPT_AT, purgeAt)
+            .set(documents.UPDATED_AT, closedAt)
+            .where(active)
+            .execute()
+        return true
     }
 
     override fun lockPersonalDocuments(accountId: Long): List<UUID> =
@@ -315,5 +378,11 @@ class AccountWithdrawalPersistenceAdapter(
                     .and(identities.SUBJECT.eq(signups.SUBJECT)),
             ).execute()
         dsl.deleteFrom(identities).where(identities.ACCOUNT_ID.eq(accountId)).execute()
+    }
+
+    private companion object {
+        /** 비울 수 없는 칸에 넣는 값이다. 닫힌 회사에는 대기 초대가 없어 같은 이메일을 여러 행에 써도 된다. */
+        const val ERASED_EMAIL = "erased@example.invalid"
+        const val ERASED_TEXT = "삭제된 정보"
     }
 }

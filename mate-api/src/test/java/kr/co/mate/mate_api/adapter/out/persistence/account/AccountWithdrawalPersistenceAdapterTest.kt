@@ -7,6 +7,7 @@ import kr.co.mate.mate_api.application.port.input.bid.personalfilter.ImportCompa
 import kr.co.mate.mate_api.application.port.input.bid.personalfilter.PersonalBidNoticeFilterUseCase
 import kr.co.mate.mate_api.application.port.input.bid.personalfilter.ResetPersonalBidNoticeFilterCommand
 import kr.co.mate.mate_api.application.port.input.bid.personalfilter.SavePersonalBidNoticeFilterCommand
+import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentPurgePersistencePort
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentStorageLocation
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentUploadPersistencePort
 import kr.co.mate.mate_api.application.port.out.companydocument.InitialCompanyDocumentSaveCommand
@@ -14,6 +15,7 @@ import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembers
 import kr.co.mate.mate_api.application.port.out.companymembership.command.CompanyMembershipInsertCommand
 import kr.co.mate.mate_api.application.port.out.companyregistration.AccountBusinessConnectionPersistencePort
 import kr.co.mate.mate_api.application.port.out.companyregistration.CreateAccountBusinessConnectionPersistenceCommand
+import kr.co.mate.mate_api.application.service.companydocument.ProcessCompanyDocumentPurgeService
 import kr.co.mate.mate_api.application.service.companyregistration.CompanyOnboardingRequestDigester
 import kr.co.mate.mate_api.domain.bid.personalfilter.PersonalBidNoticeFilter
 import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
@@ -21,9 +23,11 @@ import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentUpload
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermissionPreset
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionPresetRegistry
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentPolicy
+import kr.co.mate.mate_api.global.config.properties.CompanyDocumentCleanupProperties
 import kr.co.mate.mate_api.global.exception.AuthenticationErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyMembershipErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyMergeErrorCode
+import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
@@ -44,6 +48,7 @@ import org.springframework.transaction.support.TransactionTemplate
 import java.time.Clock
 import java.time.Duration
 import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import java.util.UUID
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
@@ -76,6 +81,8 @@ class AccountWithdrawalPersistenceAdapterTest {
     @Autowired private lateinit var connections: AccountBusinessConnectionPersistencePort
 
     @Autowired private lateinit var transactionManager: PlatformTransactionManager
+
+    @Autowired private lateinit var purges: CompanyDocumentPurgePersistencePort
 
     @Test
     fun `직접 올린 사진은 탈퇴가 확정될 때만 파일 삭제를 예약한다`() {
@@ -454,9 +461,13 @@ class AccountWithdrawalPersistenceAdapterTest {
         val companyId = company()
         join(owner, companyId, role)
         join(other, companyId, CompanyPermissionPreset.ADMIN)
+        val document = verifyWithDocument(companyId, owner.accountId)
+        val history = insertHistory(companyId, owner.accountId)
 
         withdrawal.withdraw(owner)
 
+        assertThat(status("SELECT status FROM company_documents WHERE id=?", document)).isEqualTo("ACTIVE")
+        assertThat(history(companyId)).isEqualTo(history)
         assertThat(memberships.findActiveByAccountId(owner.accountId)).isNull()
         assertThat(memberships.findActiveByAccountId(other.accountId)?.companyId).isEqualTo(companyId)
         assertThat(memberships.countActiveAdmins(companyId)).isEqualTo(1)
@@ -508,7 +519,7 @@ class AccountWithdrawalPersistenceAdapterTest {
 
     @ParameterizedTest
     @ValueSource(booleans = [true, false])
-    fun `한 명뿐이면 회사 자료를 보존하며 회사와 계정을 동시에 비활성화한다`(verified: Boolean) {
+    fun `한 명뿐이면 회사 기본 정보를 보존하며 회사와 계정을 동시에 비활성화한다`(verified: Boolean) {
         val owner = account()
         val companyId = company()
         join(owner, companyId, CompanyPermissionPreset.ADMIN)
@@ -539,6 +550,187 @@ class AccountWithdrawalPersistenceAdapterTest {
         assertThat(status("SELECT status FROM company_membership_invitations WHERE company_id=?", companyId)).isEqualTo("CANCELED")
     }
 
+    @Test
+    fun `마지막 구성원이 탈퇴하면 닫힌 회사의 서류를 30일 뒤로 예약하고 이력의 개인정보를 지운다`() {
+        val owner = account()
+        val keeper = account()
+        val closed = company()
+        val kept = company()
+        join(owner, closed, CompanyPermissionPreset.ADMIN)
+        join(keeper, kept, CompanyPermissionPreset.ADMIN)
+        val closedDocument = verifyWithDocument(closed, owner.accountId)
+        val keptDocument = verifyWithDocument(kept, keeper.accountId)
+        insertHistory(closed, owner.accountId)
+        val keptHistory = insertHistory(kept, keeper.accountId)
+
+        withdrawal.withdraw(owner)
+
+        val schedule =
+            jdbc.queryForMap(
+                """
+                SELECT document.status,document.deleted_at=company.deleted_at AS closed_together,
+                       document.purge_after=company.deleted_at+interval '30 days' AS after_30_days
+                FROM company_documents document JOIN companies company ON company.id=document.company_id WHERE document.id=?
+                """.trimIndent(),
+                closedDocument,
+            )
+        assertThat(schedule).isEqualTo(mapOf("status" to "DELETED", "closed_together" to true, "after_30_days" to true))
+        assertThat(history(closed)).containsExactly(
+            listOf("CANCELED", "erased@example.invalid", "삭제된 정보", null),
+            listOf("CANCELED", "erased@example.invalid", "삭제된 정보", null),
+            listOf("EXPIRED", "erased@example.invalid", "삭제된 정보", null),
+            listOf("REJECTED", null, "삭제된 정보"),
+            listOf("CANCELED", null, null),
+        )
+        assertThat(status("SELECT status FROM company_documents WHERE id=?", keptDocument)).isEqualTo("ACTIVE")
+        assertThat(history(kept)).isEqualTo(keptHistory)
+    }
+
+    @Test
+    fun `닫힌 회사의 서류는 30일이 되면 파일까지 지우고 같은 번호로 등록한 새 회사는 그대로 둔다`() {
+        val owner = account()
+        val closed = company()
+        join(owner, closed, CompanyPermissionPreset.ADMIN)
+        val closedDocument = verifyWithDocument(closed, owner.accountId)
+        withdrawal.withdraw(owner)
+        val number = requireNotNull(status("SELECT business_number FROM companies WHERE id=?", closed))
+        val reopened = company(number)
+        val currentDocument = verifyWithDocument(reopened, account().accountId)
+        val purgeAt =
+            requireNotNull(
+                jdbc.queryForObject("SELECT purge_after FROM company_documents WHERE id=?", OffsetDateTime::class.java, closedDocument),
+            )
+
+        assertThat(purgeFiles(purgeAt.minusSeconds(1))).noneMatch { it.contains("$closedDocument") }
+        val versions = "SELECT uploader_display_name_snapshot FROM company_document_versions WHERE document_id=?"
+        assertThat(jdbc.queryForList(versions, String::class.java, closedDocument)).containsExactly("합성 회원")
+
+        val files = purgeFiles(purgeAt)
+
+        assertThat(files).anyMatch { it.contains("$closedDocument") }.noneMatch { it.contains("$currentDocument") }
+        assertThat(status("SELECT status FROM company_documents WHERE id=?", closedDocument)).isEqualTo("PURGED")
+        assertThat(jdbc.queryForList(versions, String::class.java, closedDocument)).isEmpty()
+        val current =
+            jdbc.queryForMap(
+                """
+                SELECT document.status,identity.verified_company_id,
+                       identity.verified_document_version_id=document.current_version_id AS identity_kept,
+                       company.verified_by_document_version_id=document.current_version_id AS evidence_kept
+                FROM company_documents document JOIN companies company ON company.id=document.company_id
+                JOIN business_identities identity ON identity.business_number=company.business_number WHERE document.id=?
+                """.trimIndent(),
+                currentDocument,
+            )
+        assertThat(current).isEqualTo(
+            mapOf("status" to "ACTIVE", "verified_company_id" to reopened, "identity_kept" to true, "evidence_kept" to true),
+        )
+    }
+
+    @Test
+    fun `다른 작업이 회사 서류를 쓰는 중이면 탈퇴를 모두 되돌리고 끝난 뒤 다시 탈퇴할 수 있다`() {
+        val owner = account()
+        val companyId = company()
+        join(owner, companyId, CompanyPermissionPreset.ADMIN)
+        val document = verifyWithDocument(companyId, owner.accountId)
+        val history = insertHistory(companyId, owner.accountId)
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val error =
+                TransactionTemplate(transactionManager).execute {
+                    jdbc.queryForMap("SELECT id FROM company_documents WHERE id=? FOR UPDATE", document)
+                    executor
+                        .submit<MateException> { assertThrows<MateException> { withdrawal.withdraw(owner) } }
+                        .get(10, TimeUnit.SECONDS)
+                }
+            assertThat(error?.errorCode).isEqualTo(GlobalErrorCode.RESOURCE_CONFLICT)
+        } finally {
+            executor.shutdownNow()
+        }
+        assertThat(memberships.findActiveByAccountId(owner.accountId)?.companyId).isEqualTo(companyId)
+        assertThat(jdbc.queryForMap("SELECT deleted_at FROM companies WHERE id=?", companyId)["deleted_at"]).isNull()
+        assertThat(history(companyId)).isEqualTo(history)
+
+        withdrawal.withdraw(owner)
+
+        assertThat(status("SELECT status FROM company_documents WHERE id=?", document)).isEqualTo("DELETED")
+    }
+
+    /** 회사에 귀속된 서류로 인증하고 사업자번호를 그 회사에 연결한다. */
+    private fun verifyWithDocument(
+        companyId: Long,
+        uploader: Long,
+    ): UUID {
+        val documentId = upload(uploader)
+        jdbc.update("UPDATE company_documents SET company_id=? WHERE id=?", companyId, documentId)
+        jdbc.update(
+            """
+            UPDATE companies SET verification_status='VERIFIED',opening_date='2020-01-01',verified_at=now(),
+                verified_by_document_version_id=(SELECT current_version_id FROM company_documents WHERE id=?) WHERE id=?
+            """.trimIndent(),
+            documentId,
+            companyId,
+        )
+        jdbc.update(
+            """
+            INSERT INTO business_identities
+                (business_number,status,verified_company_id,verified_document_version_id,verified_at,created_at,updated_at)
+            SELECT business_number,'VERIFIED',id,verified_by_document_version_id,verified_at,verified_at,verified_at FROM companies WHERE id=?
+            ON CONFLICT (business_number) DO UPDATE SET status='VERIFIED',verified_company_id=excluded.verified_company_id,
+                verified_document_version_id=excluded.verified_document_version_id,verified_at=excluded.verified_at,
+                updated_at=excluded.updated_at
+            """.trimIndent(),
+            companyId,
+        )
+        return documentId
+    }
+
+    /** 대기·만료 초대와 거절·대기 신청을 개인정보가 든 글과 함께 남긴다. */
+    private fun insertHistory(
+        companyId: Long,
+        handler: Long,
+    ): List<List<Any?>> {
+        repeat(3) { invite(companyId, handler, "invitee-$it-$companyId@example.invalid") }
+        jdbc.update("UPDATE company_membership_invitations SET message='합성 초대 글' WHERE company_id=?", companyId)
+        jdbc.update(
+            """
+            UPDATE company_membership_invitations SET status='EXPIRED',token_digest=NULL,completed_at=now()
+            WHERE company_id=? AND invited_email=?
+            """.trimIndent(),
+            companyId,
+            "invitee-2-$companyId@example.invalid",
+        )
+        jdbc.update(
+            """
+            INSERT INTO company_membership_requests
+                (account_id,company_id,requested_representative,message,status,decided_by_account_id,decision_at,
+                 rejection_reason,created_at,updated_at,completed_at)
+            VALUES (?,?,true,'합성 신청 글','REJECTED',?,now(),'합성 거절 사유',now(),now(),now()),
+                   (?,?,true,'합성 신청 글','PENDING',NULL,NULL,NULL,now(),now(),NULL)
+            """.trimIndent(),
+            account().accountId,
+            companyId,
+            handler,
+            account().accountId,
+            companyId,
+        )
+        return history(companyId)
+    }
+
+    private fun history(companyId: Long): List<List<Any?>> =
+        listOf(
+            "SELECT status,invited_email,invitee_display_name,message FROM company_membership_invitations WHERE company_id=? ORDER BY id",
+            "SELECT status,message,rejection_reason FROM company_membership_requests WHERE company_id=? ORDER BY id",
+        ).flatMap { sql -> jdbc.queryForList(sql, companyId).map { it.values.toList() } }
+
+    /** 실제 파기 작업을 지정한 시각으로 끝까지 돌리고 저장소에서 지우라고 요청한 파일 경로를 반환한다. */
+    private fun purgeFiles(now: OffsetDateTime): List<String> {
+        val files = mutableListOf<String>()
+        val clock = Clock.fixed(now.toInstant(), ZoneOffset.UTC)
+        val worker = ProcessCompanyDocumentPurgeService(purges, { files.add(it.key) }, CompanyDocumentCleanupProperties(), clock)
+        while (worker.processNext()) Unit
+        return files
+    }
+
     private fun account(): AccountPrincipal {
         val session = UUID.randomUUID()
         val id =
@@ -565,7 +757,7 @@ class AccountWithdrawalPersistenceAdapterTest {
         return AccountPrincipal(id, session)
     }
 
-    private fun company(): Long =
+    private fun company(businessNumber: String = Random.nextLong(1000000000, 9999999999).toString()): Long =
         requireNotNull(
             jdbc.queryForObject(
                 """
@@ -573,7 +765,7 @@ class AccountWithdrawalPersistenceAdapterTest {
                 VALUES ('CONSTRUCTION','합성 회사',?,'합성 대표','LEGACY') RETURNING id
                 """.trimIndent(),
                 Long::class.java,
-                Random.nextLong(1000000000, 9999999999).toString(),
+                businessNumber,
             ),
         )
 
@@ -629,6 +821,6 @@ class AccountWithdrawalPersistenceAdapterTest {
 
     private fun status(
         query: String,
-        id: Long,
+        id: Any,
     ): String? = jdbc.queryForObject(query, String::class.java, id)
 }
