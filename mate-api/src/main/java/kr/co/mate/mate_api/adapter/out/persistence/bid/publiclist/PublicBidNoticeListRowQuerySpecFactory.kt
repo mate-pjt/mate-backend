@@ -148,8 +148,13 @@ class PublicBidNoticeListRowQuerySpecFactory internal constructor(
                         .and(BID_NOTICES.BID_END_DATE.le(noticeQuery.requestedAt.plusDays(CLOSING_SOON_DAYS)))
                 BidNoticeListView.ALL ->
                     condition
-                        .and(progressConditionFactory.upcomingOrOpen(noticeQuery.requestedAt))
-                        .and(supersededRoundConditionFactory.notSuperseded())
+                        .and(
+                            if (keyword.isNullOrBlank()) {
+                                progressConditionFactory.upcomingOrOpen(noticeQuery.requestedAt)
+                            } else {
+                                progressConditionFactory.upcomingOpenOrCancelled(noticeQuery.requestedAt)
+                            },
+                        ).and(supersededRoundConditionFactory.notSuperseded())
                         .and(dateCondition(query, noticeQuery.requestedAt))
             }
         if (noticeQuery.regionCodes.isNotEmpty()) {

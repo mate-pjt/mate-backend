@@ -30,7 +30,12 @@ data class BidNoticeListRequest(
     @field:Schema(description = "분류 행으로 조회할 목록 종류. 생략하면 기존 공고 단위 목록을 반환한다.")
     val view: BidNoticeListView? = null,
     @field:Size(max = 100)
-    @field:Schema(description = "공고명, 공고기관, 수요기관, 공고번호 부분 검색어", example = "환경개선공사")
+    @field:Schema(
+        description =
+            "공고명, 공고기관, 수요기관, 공고번호 부분 검색어. view=ALL에서 검색하면 마감 전에 취소된 공고도 " +
+                "함께 나오며 status와 progressState가 CANCELLED입니다.",
+        example = "환경개선공사",
+    )
     val keyword: String? = null,
     val bidTypes: Set<BidType> = emptySet(),
     val statuses: Set<BidNoticeStatus> = emptySet(),
