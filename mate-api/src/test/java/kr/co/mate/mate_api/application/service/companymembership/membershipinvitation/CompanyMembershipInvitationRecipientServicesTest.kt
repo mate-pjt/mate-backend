@@ -7,7 +7,6 @@ import kr.co.mate.mate_api.application.port.input.companymembership.membershipin
 import kr.co.mate.mate_api.application.port.out.account.AccountPort
 import kr.co.mate.mate_api.application.port.out.account.result.AccountRecord
 import kr.co.mate.mate_api.application.port.out.auth.oauth.SocialIdentityPort
-import kr.co.mate.mate_api.application.port.out.auth.oauth.SocialIdentityRecord
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipQueryPort
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipTransactionPort
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyPositionPort
@@ -23,8 +22,6 @@ import kr.co.mate.mate_api.application.port.out.companymembership.result.Company
 import kr.co.mate.mate_api.application.port.out.companymembership.result.CompanyPositionRecord
 import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergeAccessQueryPort
 import kr.co.mate.mate_api.domain.account.enums.AccountStatus
-import kr.co.mate.mate_api.domain.auth.enums.SocialAuthProvider
-import kr.co.mate.mate_api.domain.auth.vo.SocialSubject
 import kr.co.mate.mate_api.domain.common.vo.Email
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipInvitationMailStatus
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipInvitationStatus
@@ -85,9 +82,9 @@ class CompanyMembershipInvitationRecipientServicesTest {
     }
 
     @Test
-    fun `resume verifies handoff version and Google email but reports active membership as not acceptable`() {
+    fun `resume verifies handoff version and login email but reports active membership as not acceptable`() {
         givenLockedHandoff(invitation())
-        `when`(identities.findByAccountIdAndProvider(ACCOUNT_ID, SocialAuthProvider.GOOGLE)).thenReturn(identity())
+        `when`(identities.findMembershipEmail(ACCOUNT_ID)).thenReturn(LOGIN_EMAIL)
         `when`(membershipQueries.findActiveByAccountId(ACCOUNT_ID)).thenReturn(activeMembership())
         val service = acceptanceService()
 
@@ -98,7 +95,7 @@ class CompanyMembershipInvitationRecipientServicesTest {
     }
 
     @Test
-    fun `rotated invitation rejects old handoff before Google identity can authorize it`() {
+    fun `rotated invitation rejects old handoff before login email can authorize it`() {
         givenLockedHandoff(invitation().copy(deliveryVersion = 2L))
         val service = acceptanceService()
 
@@ -114,7 +111,7 @@ class CompanyMembershipInvitationRecipientServicesTest {
         val membership = acceptedMembership()
         var capturedMembership: CompanyMembershipInsertCommand? = null
         givenLockedHandoff(current)
-        `when`(identities.findByAccountIdAndProvider(ACCOUNT_ID, SocialAuthProvider.GOOGLE)).thenReturn(identity())
+        `when`(identities.findMembershipEmail(ACCOUNT_ID)).thenReturn(LOGIN_EMAIL)
         `when`(positions.findActiveById(COMPANY_ID, POSITION_ID)).thenReturn(position)
         `when`(membershipTransactions.insert(anyValue<CompanyMembershipInsertCommand>()))
             .thenAnswer {
@@ -132,17 +129,17 @@ class CompanyMembershipInvitationRecipientServicesTest {
         assertThat(requireNotNull(capturedMembership).permissions)
             .isEqualTo(CompanyPermissionPresetRegistry.permissionsFor(CompanyPermissionPreset.VIEWER))
         verify(requests).cancelAllPending(ACCOUNT_ID, NOW)
-        verify(invitations).cancelOtherPending(ACCOUNT_ID, GOOGLE_EMAIL.value, INVITATION_ID, NOW)
+        verify(invitations).cancelOtherPending(ACCOUNT_ID, LOGIN_EMAIL.value, INVITATION_ID, NOW)
         verify(invitations).consumeHandoff(HANDOFF_ID, NOW)
         assertThat(result.membershipId).isEqualTo(membership.id)
         assertThat(result.permissions).isEqualTo(current.permissions)
     }
 
     @Test
-    fun `Google email mismatch rejects acceptance before membership creation`() {
+    fun `login email mismatch rejects acceptance before membership creation`() {
         givenLockedHandoff(invitation())
-        `when`(identities.findByAccountIdAndProvider(ACCOUNT_ID, SocialAuthProvider.GOOGLE))
-            .thenReturn(identity(Email.of("different@example.com")))
+        `when`(identities.findMembershipEmail(ACCOUNT_ID))
+            .thenReturn(Email.of("different@example.com"))
         val service = acceptanceService()
 
         val error =
@@ -157,7 +154,7 @@ class CompanyMembershipInvitationRecipientServicesTest {
     @Test
     fun `회사 잠금 뒤 충돌 검토가 시작된 초대 수락은 소속 생성 전에 거부한다`() {
         givenLockedHandoff(invitation())
-        `when`(identities.findByAccountIdAndProvider(ACCOUNT_ID, SocialAuthProvider.GOOGLE)).thenReturn(identity())
+        `when`(identities.findMembershipEmail(ACCOUNT_ID)).thenReturn(LOGIN_EMAIL)
         `when`(mergeAccess.isInvitationAcceptanceBlocked(COMPANY_ID)).thenReturn(true)
         val service = acceptanceService()
 
@@ -173,7 +170,7 @@ class CompanyMembershipInvitationRecipientServicesTest {
     @Test
     fun `decline completes invitation and consumes handoff without creating membership`() {
         givenLockedHandoff(invitation())
-        `when`(identities.findByAccountIdAndProvider(ACCOUNT_ID, SocialAuthProvider.GOOGLE)).thenReturn(identity())
+        `when`(identities.findMembershipEmail(ACCOUNT_ID)).thenReturn(LOGIN_EMAIL)
         `when`(invitations.decline(anyValue())).thenReturn(true)
         `when`(invitations.consumeHandoff(HANDOFF_ID, NOW)).thenReturn(true)
         val service = acceptanceService()
@@ -217,7 +214,7 @@ class CompanyMembershipInvitationRecipientServicesTest {
             COMPANY_ID,
             "메이트",
             "1234567890",
-            GOOGLE_EMAIL.value,
+            LOGIN_EMAIL.value,
             ACCOUNT_ID,
             "초대자",
             9L,
@@ -255,18 +252,6 @@ class CompanyMembershipInvitationRecipientServicesTest {
             NOW.minusDays(1),
             NOW.minusDays(1),
             null,
-        )
-
-    private fun identity(email: Email = GOOGLE_EMAIL) =
-        SocialIdentityRecord(
-            2L,
-            ACCOUNT_ID,
-            SocialAuthProvider.GOOGLE,
-            SocialSubject.of("google-subject"),
-            NOW.minusDays(1),
-            NOW,
-            email,
-            NOW,
         )
 
     private fun customPosition() =
@@ -327,7 +312,7 @@ class CompanyMembershipInvitationRecipientServicesTest {
         const val RAW_HANDOFF = "handoff-token-that-is-long-enough-123456789"
         val INVITATION_DIGEST: String = "a".repeat(64)
         val HANDOFF_DIGEST: String = "b".repeat(64)
-        val GOOGLE_EMAIL: Email = Email.of("invitee@example.com")
+        val LOGIN_EMAIL: Email = Email.of("invitee@example.com")
         val NOW: OffsetDateTime = OffsetDateTime.parse("2026-08-26T00:00:00Z")
         val CLOCK: Clock = Clock.fixed(Instant.parse("2026-08-26T00:00:00Z"), ZoneOffset.UTC)
     }

@@ -87,14 +87,13 @@ class CompanyMergeAdminRetentionIntegrationTest {
 
     @ParameterizedTest
     @ValueSource(strings = ["PENDING", "APPROVED", "REJECTED"])
-    fun `정상 검토 중 유일한 관리자 축소와 탈퇴는 결정 초안과 무관하게 저장 전에 차단한다`(decision: String) {
+    fun `정상 검토 중 유일한 관리자 축소는 결정 초안과 무관하게 저장 전에 차단한다`(decision: String) {
         val f = fixtures.create()
         if (decision != "PENDING") fixtures.decide(f, CompanyPermissionPreset.ADMIN.takeIf { decision == "APPROVED" })
         assertThat(AopUtils.isAopProxy(mutations)).isTrue()
         assertThat(AopUtils.isAopProxy(persistence)).isTrue()
         val before = fixtures.snapshot()
         assertCm006 { mutations.selfDemote(f.demotion()) }
-        assertCm006 { mutations.leave(CompanyMembershipLeaveCommand(f.reviewer.accountId, f.reviewer.id, 1L)) }
         assertThat(fixtures.snapshot()).isEqualTo(before)
         val capabilities = team.get(CompanyTeamMemberDetailQuery(f.reviewer.accountId, f.target, f.reviewer.id)).capabilities
         assertThat(capabilities.canSelfDemote).isFalse()
@@ -236,13 +235,35 @@ class CompanyMergeAdminRetentionIntegrationTest {
         assertThat(fixtures.snapshot()).isEqualTo(before)
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `최초 인증자는 다른 관리자가 있든 없든 구성원 검토를 끝내기 전에는 나갈 수 없다`(hasOtherAdmin: Boolean) {
+        val f = fixtures.create()
+        if (hasOtherAdmin) fixtures.addAdmin(f)
+        val query = CompanyTeamMemberDetailQuery(f.reviewer.accountId, f.target, f.reviewer.id)
+        val before = fixtures.snapshot()
+
+        val error =
+            assertThrows<MateException> {
+                mutations.leave(CompanyMembershipLeaveCommand(f.reviewer.accountId, f.reviewer.id, 1L))
+            }
+
+        assertThat(error.errorCode).isEqualTo(CompanyMergeErrorCode.COMPANY_CHANGE_LOCKED)
+        assertThat(fixtures.snapshot()).isEqualTo(before)
+        assertThat(team.get(query).capabilities.canLeave).isFalse()
+
+        fixtures.decide(f, CompanyPermissionPreset.ADMIN)
+        review.finalize(f.finalization(fixtures.revision(f)))
+
+        assertThat(team.get(query).capabilities.canLeave).isTrue()
+    }
+
     @Test
     fun `snapshot 밖 정상 가입 관리자가 있으면 검토 중에도 자기 축소를 허용한다`() {
         val f = fixtures.create()
         fixtures.addAdmin(f)
         val capabilities = team.get(CompanyTeamMemberDetailQuery(f.reviewer.accountId, f.target, f.reviewer.id)).capabilities
         assertThat(capabilities.canSelfDemote).isTrue()
-        assertThat(capabilities.canLeave).isTrue()
         mutations.selfDemote(f.demotion())
         assertThat(memberships.countActiveAdmins(f.target)).isEqualTo(1)
     }

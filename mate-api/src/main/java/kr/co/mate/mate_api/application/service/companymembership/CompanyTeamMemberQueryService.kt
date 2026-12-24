@@ -155,7 +155,7 @@ class CompanyTeamMemberQueryService(
                     canRemove =
                         !isSelf && CompanyPermission.COMPANY_MEMBER_REMOVE in actorPermissions && directPositionChange && canEnd,
                     canSelfDemote = isSelf && selfChanges.canStartSelfDemotion(permissions, positionType, activeAdminCount),
-                    canLeave = isSelf && canEnd,
+                    canLeave = isSelf && actor.mayLeave && canEnd,
                     canRequestPermissionChange =
                         !isSelf &&
                             CompanyPermission.COMPANY_MEMBER_PERMISSION_MANAGE in actorPermissions &&

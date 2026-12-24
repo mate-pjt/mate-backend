@@ -9,7 +9,6 @@ import kr.co.mate.mate_api.application.port.input.companymembership.membershipin
 import kr.co.mate.mate_api.application.port.out.account.AccountPort
 import kr.co.mate.mate_api.application.port.out.account.result.AccountRecord
 import kr.co.mate.mate_api.application.port.out.auth.oauth.SocialIdentityPort
-import kr.co.mate.mate_api.application.port.out.auth.oauth.SocialIdentityRecord
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipQueryPort
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipTransactionPort
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyPositionPort
@@ -27,8 +26,6 @@ import kr.co.mate.mate_api.application.port.out.notification.AccountNotification
 import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationPort
 import kr.co.mate.mate_api.application.service.companymembership.CompanyMembershipActorLoader
 import kr.co.mate.mate_api.domain.account.enums.AccountStatus
-import kr.co.mate.mate_api.domain.auth.enums.SocialAuthProvider
-import kr.co.mate.mate_api.domain.auth.vo.SocialSubject
 import kr.co.mate.mate_api.domain.common.vo.Email
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipInvitationMailStatus
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipInvitationStatus
@@ -275,9 +272,19 @@ class CompanyMembershipInvitationManagementServicesTest {
         verify(invitations, never()).insert(anyValue<CompanyMembershipInvitationInsertCommand>())
     }
 
+    @Test
+    fun `같은 이메일의 가입 계정이 둘 이상이면 누구를 초대할지 정하지 않고 거절한다`() {
+        `when`(identities.findAccountIdsByMembershipEmail(Email.of("invitee@example.com")))
+            .thenReturn(listOf(INVITEE_ACCOUNT_ID, INVITEE_ACCOUNT_ID + 1))
+
+        val error = assertThrows<MateException> { service.create(createCommand()) }
+
+        assertThat(error.errorCode).isEqualTo(CompanyMembershipInvitationErrorCode.INVITED_ACCOUNT_AMBIGUOUS)
+        verify(invitations, never()).insert(anyValue<CompanyMembershipInvitationInsertCommand>())
+    }
+
     private fun givenRegisteredRecipient(account: AccountRecord) {
-        `when`(identities.findAllByProviderAndVerifiedEmail(SocialAuthProvider.GOOGLE, Email.of("invitee@example.com")))
-            .thenReturn(listOf(inviteeIdentity()))
+        `when`(identities.findAccountIdsByMembershipEmail(Email.of("invitee@example.com"))).thenReturn(listOf(INVITEE_ACCOUNT_ID))
         `when`(accounts.findById(INVITEE_ACCOUNT_ID)).thenReturn(account)
         `when`(accounts.findByIdForUpdate(INVITEE_ACCOUNT_ID)).thenReturn(account)
     }
@@ -309,18 +316,6 @@ class CompanyMembershipInvitationManagementServicesTest {
             NOW.minusDays(10),
             NOW.minusDays(1),
             null,
-        )
-
-    private fun inviteeIdentity() =
-        SocialIdentityRecord(
-            61L,
-            INVITEE_ACCOUNT_ID,
-            SocialAuthProvider.GOOGLE,
-            SocialSubject.of("invitee-google-subject"),
-            NOW.minusDays(10),
-            NOW.minusDays(1),
-            Email.of("invitee@example.com"),
-            NOW.minusDays(1),
         )
 
     private fun customPosition() =

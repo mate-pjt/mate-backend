@@ -165,7 +165,9 @@ class CompanyTeamMemberReadAccessTest {
         `when`(queries.findById(COMPANY_ID, MEMBERSHIP_ID))
             .thenReturn(member().copy(accountId = ACTOR_ACCOUNT_ID, permissions = actor().permissions))
         val self = service.get(CompanyTeamMemberDetailQuery(ACTOR_ACCOUNT_ID, COMPANY_ID, MEMBERSHIP_ID))
-        assertThat(self.capabilities).extracting("canSelfDemote", "canLeave", "canAppointSelfRepresentative").containsOnly(true)
+        assertThat(self.capabilities).extracting("canSelfDemote", "canAppointSelfRepresentative").containsOnly(true)
+        // 구성원 검토를 끝낼 수 있는 최초 인증자만 나가기를 막는다.
+        assertThat(self.capabilities.canLeave).isEqualTo(state == CompanyMergeAccessState.NORMAL)
         assertThat(actors.loadActive(ACTOR_ACCOUNT_ID)).isEqualTo(actor())
     }
 

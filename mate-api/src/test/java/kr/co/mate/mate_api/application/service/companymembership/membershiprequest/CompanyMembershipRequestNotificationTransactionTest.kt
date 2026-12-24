@@ -15,6 +15,7 @@ import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionPresetRe
 import kr.co.mate.mate_api.domain.notification.AccountNotificationType
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.mockito.ArgumentMatchers.any
@@ -170,6 +171,45 @@ class CompanyMembershipRequestNotificationTransactionTest {
         ).isZero()
     }
 
+    @Test
+    @DisplayName("네이버로 가입한 회원도 소속을 신청하고 승인받아 구성원이 된다")
+    fun naverMember_requestsAndJoinsCompany() {
+        val applicantId = insertAccount("contact@example.com", "네이버 신청자")
+        val companyId = insertCompany()
+        val reviewerId = insertAccount("naver-reviewer@example.com", "승인자")
+        memberships.insert(
+            CompanyMembershipInsertCommand(
+                reviewerId,
+                companyId,
+                insertPosition(companyId),
+                CompanyPermissionPresetRegistry.permissionsFor(CompanyPermissionPreset.ADMIN),
+                NOW,
+                NOW,
+            ),
+        )
+        insertIdentity("NAVER", applicantId, "naver-applicant@example.com", "naver-applicant")
+
+        val request =
+            service.create(CreateCompanyMembershipRequestCommand(applicantId, companyId, false, null, "사원", "소속 신청"))
+        val approved =
+            decisions.approve(
+                ApproveCompanyMembershipRequestCommand(
+                    reviewerId,
+                    companyId,
+                    request.requestId,
+                    request.version,
+                    false,
+                    null,
+                    "사원",
+                    CompanyPermissionPreset.VIEWER,
+                    emptyList(),
+                ),
+            )
+
+        assertThat(approved.googleVerifiedEmail?.value).isEqualTo("naver-applicant@example.com")
+        assertThat(memberships.findActiveByAccountId(applicantId)?.companyId).isEqualTo(companyId)
+    }
+
     private fun insertAccount(
         email: String,
         name: String,
@@ -207,15 +247,23 @@ class CompanyMembershipRequestNotificationTransactionTest {
         accountId: Long,
         email: String = "requester@example.com",
         subject: String = "mat150-requester",
+    ) = insertIdentity("GOOGLE", accountId, email, subject)
+
+    private fun insertIdentity(
+        provider: String,
+        accountId: Long,
+        email: String,
+        subject: String,
     ) {
         jdbc.update(
             """
             INSERT INTO account_social_identities
                 (account_id, provider, subject, created_at, last_authenticated_at,
                  last_verified_email, last_verified_email_at, updated_at)
-            VALUES (?, 'GOOGLE', ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """.trimIndent(),
             accountId,
+            provider,
             subject,
             NOW,
             NOW,

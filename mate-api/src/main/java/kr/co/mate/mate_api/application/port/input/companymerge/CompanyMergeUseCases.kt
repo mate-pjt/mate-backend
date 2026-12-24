@@ -255,7 +255,7 @@ data class CompanyMergeMemberDecisionResult(
     val extraPermissions: Set<CompanyPermission>,
     /** 목록에 표시할 연락 이메일이다. 검토 권한이 없으면 null이다. */
     val email: String?,
-    /** 상세에서 확인할 Google 인증 이메일이다. 확인 기록이나 검토 권한이 없으면 null이다. */
+    /** 상세에서 확인할 Google 또는 네이버 로그인 이메일이다. 저장된 이메일이나 검토 권한이 없으면 null이다. */
     val googleVerifiedEmail: String?,
 )
 

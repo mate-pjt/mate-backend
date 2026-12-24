@@ -23,6 +23,7 @@ import org.jooq.impl.DSL
 import org.jooq.impl.DefaultExecuteListener
 import org.jooq.impl.DefaultExecuteListenerProvider
 import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.springframework.beans.factory.annotation.Autowired
@@ -229,6 +230,27 @@ class CompanyMembershipInvitationPersistenceAdapterTest {
         assertThat(acceptedRecord.appliedMembershipId).isEqualTo(membership.id)
         assertThat(acceptedRecord.appliedPositionId).isEqualTo(positionId)
         assertThat(acceptedRecord.deliveryStatus).isEqualTo(CompanyMembershipInvitationMailStatus.SUPERSEDED)
+    }
+
+    @Test
+    @DisplayName("소속이 정해진 계정의 다른 초대를 취소할 때 이메일이 같아도 다른 계정에 지정된 초대는 남긴다")
+    fun cancelOtherPending_keepsInvitationForAnotherAccount() {
+        val accountId = insertAccount("member@example.com", "소속이 정해진 계정")
+        val sameEmailAccountId = insertAccount("other@example.com", "이메일이 같은 다른 계정")
+        val email = "same@example.com"
+        val forAccount = port.insert(command("changed@example.com", invitedAccountId = accountId))
+        val withoutAccount = port.insert(command(email))
+        companyId = insertCompany("3000000151")
+        positionId = insertPosition(companyId, "사원")
+        val forAnotherAccount = port.insert(command(email, invitedAccountId = sameEmailAccountId, tokenDigest = "f".repeat(64)))
+
+        port.cancelOtherPending(accountId, email, null, NOW.plusMinutes(1))
+
+        assertThat(listOf(forAccount, withoutAccount, forAnotherAccount).map { port.findById(it.id)?.status }).containsExactly(
+            CompanyMembershipInvitationStatus.CANCELED,
+            CompanyMembershipInvitationStatus.CANCELED,
+            CompanyMembershipInvitationStatus.PENDING,
+        )
     }
 
     @Test

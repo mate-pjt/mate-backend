@@ -580,6 +580,36 @@ class AccountWithdrawalPersistenceAdapterTest {
     }
 
     @Test
+    fun `네이버 회원이 탈퇴하면 네이버 로그인 이메일로 온 대기 초대만 취소한다`() {
+        val owner = account()
+        val inviter = account()
+        val companyId = company()
+        val naverEmail = "naver-${owner.accountId}@example.invalid"
+        jdbc.update(
+            """
+            INSERT INTO account_social_identities
+                (account_id,provider,subject,created_at,last_authenticated_at,updated_at,last_verified_email,last_verified_email_at)
+            VALUES (?,'NAVER',?,now(),now(),now(),?,now())
+            """.trimIndent(),
+            owner.accountId,
+            "test-${owner.accountId}",
+            naverEmail,
+        )
+        invite(companyId, inviter.accountId, naverEmail)
+        invite(companyId, inviter.accountId, "contact-${owner.loginSessionId}@example.invalid")
+
+        withdrawal.withdraw(owner)
+
+        val invitations =
+            jdbc.queryForList(
+                "SELECT status FROM company_membership_invitations WHERE company_id=? ORDER BY id",
+                String::class.java,
+                companyId,
+            )
+        assertThat(invitations).containsExactly("CANCELED", "PENDING")
+    }
+
+    @Test
     fun `타인 세션으로 탈퇴를 시도해도 계정과 세션은 그대로 남는다`() {
         val owner = account()
         val other = account()

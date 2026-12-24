@@ -30,8 +30,6 @@ import kr.co.mate.mate_api.application.port.out.companysearch.CompanySearchRowRe
 import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationInsertCommand
 import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationPort
 import kr.co.mate.mate_api.domain.account.enums.AccountStatus
-import kr.co.mate.mate_api.domain.auth.enums.SocialAuthProvider
-import kr.co.mate.mate_api.domain.common.vo.Email
 import kr.co.mate.mate_api.domain.companymembership.entity.CompanyMembershipRequestDraft
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipRequestStatus
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
@@ -67,26 +65,24 @@ class CompanyMembershipApplicationContextService(
     override fun get(query: CompanyMembershipApplicationContextQuery): CompanyMembershipApplicationContextResult {
         val account = requireActiveAccount(accounts.findById(query.accountId))
         val company = companies.findActiveById(query.companyId) ?: throw MateException(CompanyErrorCode.COMPANY_NOT_FOUND)
-        val googleIdentity = identities.findByAccountIdAndProvider(query.accountId, SocialAuthProvider.GOOGLE)
+        val verifiedEmail = identities.findMembershipEmail(query.accountId)
         val availability =
             when {
-                googleIdentity?.lastVerifiedEmail == null -> CompanyMembershipApplicationAvailability.GOOGLE_VERIFIED_EMAIL_REQUIRED
+                verifiedEmail == null -> CompanyMembershipApplicationAvailability.GOOGLE_VERIFIED_EMAIL_REQUIRED
                 memberships.findActiveByAccountId(query.accountId) != null ->
                     CompanyMembershipApplicationAvailability.ACTIVE_MEMBERSHIP_EXISTS
                 requests.findPendingByAccountId(query.accountId) != null ->
                     CompanyMembershipApplicationAvailability.PENDING_REQUEST_EXISTS
-                googleIdentity
-                    ?.lastVerifiedEmail
-                    ?.let {
-                        invitations.findPendingByCompanyAndEmail(query.companyId, it.value)
-                    }?.expiresAt
+                invitations
+                    .findPendingByCompanyAndEmail(query.companyId, verifiedEmail.value)
+                    ?.expiresAt
                     ?.isAfter(OffsetDateTime.now(clock)) == true ->
                     CompanyMembershipApplicationAvailability.PENDING_INVITATION_EXISTS
                 else -> CompanyMembershipApplicationAvailability.AVAILABLE
             }
         return CompanyMembershipApplicationContextResult(
             accountName = account.name,
-            googleVerifiedEmail = googleIdentity?.lastVerifiedEmail,
+            googleVerifiedEmail = verifiedEmail,
             company = company.toResult(),
             positions =
                 positions
@@ -119,7 +115,9 @@ class CompanyMembershipRequestCommandService(
 
         // 같은 계정의 회사 확정 흐름이 겹치지 않도록 account를 먼저 잠그고 현재 자격을 다시 확인한다.
         requireActiveAccount(accounts.findByIdForUpdate(command.accountId))
-        val verifiedEmail = requireGoogleVerifiedEmail(command.accountId)
+        val verifiedEmail =
+            identities.findMembershipEmail(command.accountId)
+                ?: throw MateException(CompanyMembershipRequestErrorCode.GOOGLE_VERIFIED_EMAIL_REQUIRED)
         if (memberships.findActiveByAccountId(command.accountId) != null) {
             throw MateException(CompanyMembershipErrorCode.ACTIVE_COMPANY_MEMBERSHIP_EXISTS)
         }
@@ -198,13 +196,6 @@ class CompanyMembershipRequestCommandService(
         } catch (_: IllegalArgumentException) {
             invalidInput()
         }
-
-    private fun requireGoogleVerifiedEmail(accountId: Long): Email {
-        val identity = identities.findByAccountIdAndProvider(accountId, SocialAuthProvider.GOOGLE)
-        return identity?.lastVerifiedEmail ?: run {
-            throw MateException(CompanyMembershipRequestErrorCode.GOOGLE_VERIFIED_EMAIL_REQUIRED)
-        }
-    }
 
     private fun requireJoinablePosition(
         companyId: Long,

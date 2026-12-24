@@ -6,7 +6,6 @@ import kr.co.mate.mate_api.application.port.out.companymembership.CompanyTeamMem
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyTeamMemberQueryPort
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyTeamMemberReadModel
 import kr.co.mate.mate_api.domain.account.enums.AccountStatus
-import kr.co.mate.mate_api.domain.auth.enums.SocialAuthProvider
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipStatus
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPositionType
@@ -21,7 +20,7 @@ import org.jooq.Record
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
 
-/** 팀 목록에 필요한 연락용 profile·직급·권한·마지막 Google 인증 시각을 한 번의 page query로 읽는다. */
+/** 팀 목록에 필요한 연락용 profile·직급·권한·마지막 로그인 시각을 한 번의 page query로 읽는다. */
 @Repository
 class CompanyTeamMemberQueryPersistenceAdapter(
     private val dsl: DSLContext,
@@ -36,6 +35,16 @@ class CompanyTeamMemberQueryPersistenceAdapter(
                     .where(COMPANY_MEMBERSHIP_PERMISSIONS.MEMBERSHIP_ID.eq(COMPANY_MEMBERSHIPS.ID))
                     .orderBy(COMPANY_MEMBERSHIP_PERMISSIONS.PERMISSION_CODE),
             ).convertFrom { rows -> rows.mapNotNull { it.value1() } }
+
+    /** 로그인 제공자가 여러 개면 가장 최근 인증 시각을 쓴다. 연결된 제공자가 없으면 null이다. */
+    private val lastAuthenticatedAt =
+        DSL
+            .field(
+                DSL
+                    .select(DSL.max(ACCOUNT_SOCIAL_IDENTITIES.LAST_AUTHENTICATED_AT))
+                    .from(ACCOUNT_SOCIAL_IDENTITIES)
+                    .where(ACCOUNT_SOCIAL_IDENTITIES.ACCOUNT_ID.eq(COMPANY_MEMBERSHIPS.ACCOUNT_ID)),
+            ).`as`("last_authenticated_at")
 
     override fun findPage(query: CompanyTeamMemberPageReadQuery): CompanyTeamMemberPageReadModel {
         val condition =
@@ -70,7 +79,7 @@ class CompanyTeamMemberQueryPersistenceAdapter(
                     COMPANY_POSITIONS.TYPE,
                     permissionCodes,
                     COMPANY_MEMBERSHIPS.JOINED_AT,
-                    ACCOUNT_SOCIAL_IDENTITIES.LAST_AUTHENTICATED_AT,
+                    lastAuthenticatedAt,
                     COMPANY_MEMBERSHIPS.VERSION,
                 ).from(COMPANY_MEMBERSHIPS)
                 .join(ACCOUNTS)
@@ -80,9 +89,6 @@ class CompanyTeamMemberQueryPersistenceAdapter(
                 .join(COMPANY_POSITIONS)
                 .on(COMPANY_POSITIONS.ID.eq(COMPANY_MEMBERSHIPS.POSITION_ID))
                 .and(COMPANY_POSITIONS.COMPANY_ID.eq(COMPANY_MEMBERSHIPS.COMPANY_ID))
-                .leftJoin(ACCOUNT_SOCIAL_IDENTITIES)
-                .on(ACCOUNT_SOCIAL_IDENTITIES.ACCOUNT_ID.eq(COMPANY_MEMBERSHIPS.ACCOUNT_ID))
-                .and(ACCOUNT_SOCIAL_IDENTITIES.PROVIDER.eq(SocialAuthProvider.GOOGLE.name))
                 .where(condition)
                 .orderBy(COMPANY_MEMBERSHIPS.JOINED_AT.asc(), COMPANY_MEMBERSHIPS.ID.asc())
                 .limit(query.size)
@@ -109,7 +115,7 @@ class CompanyTeamMemberQueryPersistenceAdapter(
                 COMPANY_POSITIONS.TYPE,
                 permissionCodes,
                 COMPANY_MEMBERSHIPS.JOINED_AT,
-                ACCOUNT_SOCIAL_IDENTITIES.LAST_AUTHENTICATED_AT,
+                lastAuthenticatedAt,
                 COMPANY_MEMBERSHIPS.VERSION,
             ).from(COMPANY_MEMBERSHIPS)
             .join(ACCOUNTS)
@@ -119,9 +125,6 @@ class CompanyTeamMemberQueryPersistenceAdapter(
             .join(COMPANY_POSITIONS)
             .on(COMPANY_POSITIONS.ID.eq(COMPANY_MEMBERSHIPS.POSITION_ID))
             .and(COMPANY_POSITIONS.COMPANY_ID.eq(COMPANY_MEMBERSHIPS.COMPANY_ID))
-            .leftJoin(ACCOUNT_SOCIAL_IDENTITIES)
-            .on(ACCOUNT_SOCIAL_IDENTITIES.ACCOUNT_ID.eq(COMPANY_MEMBERSHIPS.ACCOUNT_ID))
-            .and(ACCOUNT_SOCIAL_IDENTITIES.PROVIDER.eq(SocialAuthProvider.GOOGLE.name))
             .where(COMPANY_MEMBERSHIPS.COMPANY_ID.eq(companyId))
             .and(COMPANY_MEMBERSHIPS.ID.eq(membershipId))
             .and(COMPANY_MEMBERSHIPS.STATUS.eq(CompanyMembershipStatus.ACTIVE.name))
@@ -161,7 +164,7 @@ class CompanyTeamMemberQueryPersistenceAdapter(
             positionType = CompanyPositionType.valueOf(requireNotNull(record[COMPANY_POSITIONS.TYPE])),
             permissions = CompanyPermissionSet.fromCodes(requireNotNull(record[permissionCodes])),
             joinedAt = requireNotNull(record[COMPANY_MEMBERSHIPS.JOINED_AT]),
-            lastLoginAt = record[ACCOUNT_SOCIAL_IDENTITIES.LAST_AUTHENTICATED_AT],
+            lastLoginAt = record[lastAuthenticatedAt],
             version = requireNotNull(record[COMPANY_MEMBERSHIPS.VERSION]),
         )
 }

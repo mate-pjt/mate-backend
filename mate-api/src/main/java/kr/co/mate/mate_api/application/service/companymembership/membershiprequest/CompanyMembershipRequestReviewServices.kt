@@ -36,7 +36,6 @@ import kr.co.mate.mate_api.application.port.out.notification.AccountNotification
 import kr.co.mate.mate_api.application.service.companymembership.CompanyMembershipActorLoader
 import kr.co.mate.mate_api.application.service.companymembership.membershiprequest.event.CompanyMembershipApprovalMailRequestedEvent
 import kr.co.mate.mate_api.domain.account.enums.AccountStatus
-import kr.co.mate.mate_api.domain.auth.enums.SocialAuthProvider
 import kr.co.mate.mate_api.domain.common.vo.Email
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipChangeDecision
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipRequestStatus
@@ -180,7 +179,7 @@ class CompanyMembershipRequestDecisionService(
             stale()
         }
         requests.cancelOtherPending(current.accountId, current.id, now)
-        val verifiedEmail = googleEmail(current.accountId)
+        val verifiedEmail = identities.findMembershipEmail(current.accountId)
         verifiedEmail?.let { email ->
             invitations.cancelOtherPending(current.accountId, email.value, null, now)
         }
@@ -228,7 +227,8 @@ class CompanyMembershipRequestDecisionService(
             ),
         )
         val rejected = requireNotNull(requests.findById(current.id))
-        return rejected.toReviewResult(applicant, googleEmail(current.accountId), actor.capabilities(policy), roleResolver)
+        val verifiedEmail = identities.findMembershipEmail(current.accountId)
+        return rejected.toReviewResult(applicant, verifiedEmail, actor.capabilities(policy), roleResolver)
     }
 
     private fun resolveApproval(
@@ -320,9 +320,6 @@ class CompanyMembershipRequestDecisionService(
         companyId: Long,
         requestId: Long,
     ): CompanyMembershipRequestRecord = requests.findById(requestId)?.takeIf { it.companyId == companyId } ?: requestNotFound()
-
-    private fun googleEmail(accountId: Long) =
-        identities.findByAccountIdAndProvider(accountId, SocialAuthProvider.GOOGLE)?.lastVerifiedEmail
 }
 
 private data class ResolvedApproval(

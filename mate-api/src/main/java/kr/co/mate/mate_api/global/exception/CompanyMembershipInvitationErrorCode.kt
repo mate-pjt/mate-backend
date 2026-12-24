@@ -12,7 +12,7 @@ enum class CompanyMembershipInvitationErrorCode(
     INVITATION_STATE_CONFLICT(HttpStatus.CONFLICT, "CI003", "회사 초대 상태가 요청과 충돌합니다."),
     STALE_INVITATION_VERSION(HttpStatus.CONFLICT, "CI004", "회사 초대가 이미 변경되었습니다."),
     INVALID_OR_PROCESSED_LINK(HttpStatus.BAD_REQUEST, "CI005", "유효하지 않거나 이미 처리된 초대 링크입니다."),
-    GOOGLE_EMAIL_MISMATCH(HttpStatus.FORBIDDEN, "CI006", "초대받은 Google 계정으로 로그인해 주세요."),
+    GOOGLE_EMAIL_MISMATCH(HttpStatus.FORBIDDEN, "CI006", "초대받은 이메일의 Google 또는 네이버 계정으로 로그인해 주세요."),
     REPRESENTATIVE_INVITATION_FORBIDDEN(HttpStatus.FORBIDDEN, "CI007", "대표자 초대 권한이 없습니다."),
     REPRESENTATIVE_ALREADY_EXISTS(HttpStatus.CONFLICT, "CI008", "이미 대표자가 있는 회사에는 대표자를 초대할 수 없습니다."),
     INVALID_INVITATION_POSITION(HttpStatus.BAD_REQUEST, "CI009", "선택한 직급을 이 회사 초대에 사용할 수 없습니다."),
