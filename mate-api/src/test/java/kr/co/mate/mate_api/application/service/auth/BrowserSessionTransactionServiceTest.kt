@@ -29,6 +29,7 @@ import org.mockito.ArgumentCaptor
 import org.mockito.Mockito.inOrder
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
+import org.mockito.Mockito.times
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.`when`
@@ -110,6 +111,58 @@ class BrowserSessionTransactionServiceTest {
         val update = captureUpdate()
         assertThat(update.refreshTokenDigest).isNull()
         assertThat(update.revokeReason).isEqualTo(AccountLoginSessionRevokeReason.REFRESH_TOKEN_MISMATCH)
+        verifyNoInteractions(issuer, memberships)
+    }
+
+    @Test
+    fun `직전 토큰이 겹쳐 오면 세션을 끊지 않고 이미 발급한 새 토큰을 다시 돌려준다`() {
+        `when`(sessions.findByIdForUpdate(SESSION_ID))
+            .thenReturn(session(digest = REPLACEMENT_DIGEST, lastRefreshedAt = NOW.minusSeconds(30)))
+        `when`(secrets.matchesRefreshTokenDigest(REPLACEMENT_DIGEST, REPLACEMENT_DIGEST)).thenReturn(true)
+        `when`(issuer.issue(anyAccessIssue())).thenReturn(IssuedAccessToken(ACCESS_TOKEN, NOW.plusMinutes(30)))
+
+        val outcome = service.refresh(preparedRefresh())
+
+        assertThat(outcome).isInstanceOf(BrowserRefreshOutcome.Succeeded::class.java)
+        assertThat((outcome as BrowserRefreshOutcome.Succeeded).result.refreshToken.value).isEqualTo(RAW_REPLACEMENT)
+        verify(sessions, never()).update(anyUpdate())
+    }
+
+    @Test
+    fun `여러 탭의 갱신이 이전 토큰과 새 토큰으로 번갈아 와도 모두 같은 새 토큰으로 이어진다`() {
+        keepSessionUpdates()
+        `when`(issuer.issue(anyAccessIssue())).thenReturn(IssuedAccessToken(ACCESS_TOKEN, NOW.plusMinutes(30)))
+
+        val requests = listOf(refreshOf("A", "B"), refreshOf("B", "C"), refreshOf("A", "B"), refreshOf("A", "B"))
+        val refreshed = requests.map(service::refresh)
+
+        assertThat(refreshed.map { (it as BrowserRefreshOutcome.Succeeded).result.refreshToken.value }).containsOnly("B")
+        verify(sessions, times(1)).update(anyUpdate())
+    }
+
+    @Test
+    fun `갱신과 겹친 로그아웃이 직전 토큰으로 와도 세션을 끊어 두 토큰 모두 갱신할 수 없다`() {
+        keepSessionUpdates()
+        `when`(issuer.issue(anyAccessIssue())).thenReturn(IssuedAccessToken(ACCESS_TOKEN, NOW.plusMinutes(30)))
+        service.refresh(refreshOf("A", "B"))
+
+        val loggedOut =
+            service.logout(PreparedLogout(ACCOUNT_ID, ParsedRefreshToken(SESSION_ID, "A"), GeneratedRefreshToken(SESSION_ID, "B", "B")))
+
+        assertThat(loggedOut).isTrue()
+        assertThat(service.refresh(refreshOf("A", "B"))).isEqualTo(BrowserRefreshOutcome.SessionInvalid)
+        assertThat(service.refresh(refreshOf("B", "C"))).isEqualTo(BrowserRefreshOutcome.SessionInvalid)
+    }
+
+    @Test
+    fun `30초가 지난 뒤 다시 온 직전 토큰은 재사용으로 보고 세션을 끊는다`() {
+        `when`(sessions.findByIdForUpdate(SESSION_ID))
+            .thenReturn(session(digest = REPLACEMENT_DIGEST, lastRefreshedAt = NOW.minusSeconds(31)))
+        `when`(secrets.matchesRefreshTokenDigest(REPLACEMENT_DIGEST, REPLACEMENT_DIGEST)).thenReturn(true)
+
+        assertThat(service.refresh(preparedRefresh())).isEqualTo(BrowserRefreshOutcome.RefreshTokenMismatch)
+
+        assertThat(captureUpdate().revokeReason).isEqualTo(AccountLoginSessionRevokeReason.REFRESH_TOKEN_MISMATCH)
         verifyNoInteractions(issuer, memberships)
     }
 
@@ -214,14 +267,43 @@ class BrowserSessionTransactionServiceTest {
         assertThat(update.replacedBySessionId).isNull()
     }
 
+    /** token A로 1분 전에 로그인한 세션에서 시작해 저장한 변경을 다음 조회에 그대로 돌려준다. */
+    private fun keepSessionUpdates() {
+        var stored = session(digest = "A")
+        `when`(sessions.findByIdForUpdate(SESSION_ID)).thenAnswer { stored }
+        `when`(sessions.update(anyUpdate())).thenAnswer {
+            val update = it.getArgument<AccountLoginSessionUpdateCommand>(0)
+            stored =
+                stored.copy(
+                    refreshTokenDigest = update.refreshTokenDigest,
+                    lastRefreshedAt = update.lastRefreshedAt,
+                    revokedAt = update.revokedAt,
+                    revokeReason = update.revokeReason,
+                )
+            true
+        }
+        listOf("A", "B", "C").forEach { `when`(secrets.matchesRefreshTokenDigest(it, it)).thenReturn(true) }
+    }
+
+    private fun refreshOf(
+        token: String,
+        next: String,
+    ) = PreparedRefresh(ACCOUNT_ID, token, ParsedRefreshToken(SESSION_ID, token), GeneratedRefreshToken(SESSION_ID, next, next))
+
     private fun preparedRefresh(): PreparedRefresh =
         PreparedRefresh(
             ACCOUNT_ID,
+            RAW_SUBMITTED,
             ParsedRefreshToken(SESSION_ID, SUBMITTED_DIGEST),
             GeneratedRefreshToken(SESSION_ID, RAW_REPLACEMENT, REPLACEMENT_DIGEST),
         )
 
-    private fun preparedLogout(): PreparedLogout = PreparedLogout(ACCOUNT_ID, ParsedRefreshToken(SESSION_ID, SUBMITTED_DIGEST))
+    private fun preparedLogout(): PreparedLogout =
+        PreparedLogout(
+            ACCOUNT_ID,
+            ParsedRefreshToken(SESSION_ID, SUBMITTED_DIGEST),
+            GeneratedRefreshToken(SESSION_ID, RAW_REPLACEMENT, REPLACEMENT_DIGEST),
+        )
 
     private fun account(status: AccountStatus = AccountStatus.ACTIVE): AccountRecord =
         AccountRecord(
@@ -260,6 +342,7 @@ class BrowserSessionTransactionServiceTest {
         accountId: Long = ACCOUNT_ID,
         digest: String? = STORED_DIGEST,
         refreshExpiresAt: OffsetDateTime = ABSOLUTE_EXPIRY,
+        lastRefreshedAt: OffsetDateTime = NOW.minusMinutes(1),
         revokedAt: OffsetDateTime? = null,
         reason: AccountLoginSessionRevokeReason? = null,
         replacedBy: UUID? = null,
@@ -270,7 +353,7 @@ class BrowserSessionTransactionServiceTest {
             clientType = AuthClientType.WEB,
             refreshTokenDigest = digest,
             refreshExpiresAt = refreshExpiresAt,
-            lastRefreshedAt = NOW.minusMinutes(1),
+            lastRefreshedAt = lastRefreshedAt,
             revokedAt = revokedAt,
             revokeReason = reason,
             replacedBySessionId = replacedBy,
@@ -303,6 +386,8 @@ class BrowserSessionTransactionServiceTest {
         const val SUBMITTED_DIGEST = "submitted-digest"
         const val REPLACEMENT_DIGEST = "replacement-digest"
         const val ACCESS_TOKEN = "signed.access.jwt"
+        const val RAW_SUBMITTED =
+            "00000000-0000-0000-0000-000000000001.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
         const val RAW_REPLACEMENT =
             "00000000-0000-0000-0000-000000000001.BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
         val SESSION_ID: UUID = UUID.fromString("00000000-0000-0000-0000-000000000001")
