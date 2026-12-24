@@ -39,6 +39,14 @@ interface CompanyMembershipInvitationPort {
 
     fun accept(command: CompanyMembershipInvitationAcceptCommand): Boolean
 
+    /**
+     * 소속이 정해진 계정에게 온 나머지 대기 초대를 취소한다. 이메일이 같아도 다른 계정에 지정된 초대는 남긴다.
+     * @param accountId 소속이 정해진 계정. 이 계정에 지정된 초대는 이메일과 상관없이 취소한다.
+     * @param normalizedEmail 계정의 로그인 이메일. 대상 계정이 정해지지 않은 초대는 이 주소로 온 것만 취소한다.
+     * @param excludedInvitationId 방금 수락해 남겨 둘 초대. 없으면 null이다.
+     * @param completedAt 취소를 기록할 시각
+     * @return 취소한 초대 수
+     */
     fun cancelOtherPending(
         accountId: Long,
         normalizedEmail: String,

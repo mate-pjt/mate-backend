@@ -262,7 +262,10 @@ class CompanyMembershipInvitationPersistenceAdapter(
             COMPANY_MEMBERSHIP_INVITATIONS.STATUS.eq(CompanyMembershipInvitationStatus.PENDING.name).and(
                 COMPANY_MEMBERSHIP_INVITATIONS.INVITED_ACCOUNT_ID
                     .eq(accountId)
-                    .or(COMPANY_MEMBERSHIP_INVITATIONS.INVITED_EMAIL.eq(normalizedEmail)),
+                    .or(
+                        COMPANY_MEMBERSHIP_INVITATIONS.INVITED_ACCOUNT_ID.isNull
+                            .and(COMPANY_MEMBERSHIP_INVITATIONS.INVITED_EMAIL.eq(normalizedEmail)),
+                    ),
             )
         excludedInvitationId?.let { condition = condition.and(COMPANY_MEMBERSHIP_INVITATIONS.ID.ne(it)) }
         val canceledIds =

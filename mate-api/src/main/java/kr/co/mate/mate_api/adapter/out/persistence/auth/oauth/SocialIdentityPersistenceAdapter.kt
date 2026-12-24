@@ -16,7 +16,7 @@ import org.jooq.DSLContext
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
 
-/** jOOQ로 provider subject identity와 Google이 마지막으로 확인한 이메일을 함께 저장한다. */
+/** jOOQ로 provider subject identity와 로그인 제공자가 마지막으로 준 이메일을 함께 저장한다. */
 @Repository
 class SocialIdentityPersistenceAdapter(
     private val dsl: DSLContext,
@@ -32,29 +32,28 @@ class SocialIdentityPersistenceAdapter(
                 .and(ACCOUNT_SOCIAL_IDENTITIES.SUBJECT.eq(subject.value)),
         )
 
-    override fun findByAccountIdAndProvider(
-        accountId: Long,
-        provider: SocialAuthProvider,
-    ): SocialIdentityRecord? =
-        findOne(
-            ACCOUNT_SOCIAL_IDENTITIES.ACCOUNT_ID
-                .eq(accountId)
-                .and(ACCOUNT_SOCIAL_IDENTITIES.PROVIDER.eq(provider.name)),
-        )
-
-    override fun findAllByProviderAndVerifiedEmail(
-        provider: SocialAuthProvider,
-        verifiedEmail: Email,
-    ): List<SocialIdentityRecord> =
+    override fun findMembershipEmail(accountId: Long): Email? =
         dsl
-            .selectFrom(ACCOUNT_SOCIAL_IDENTITIES)
-            .where(
-                ACCOUNT_SOCIAL_IDENTITIES.PROVIDER
-                    .eq(provider.name)
-                    .and(ACCOUNT_SOCIAL_IDENTITIES.LAST_VERIFIED_EMAIL.eq(verifiedEmail.value)),
-            ).orderBy(ACCOUNT_SOCIAL_IDENTITIES.ID.asc())
-            .fetch()
-            .map(::toRecord)
+            .select(membershipEmailOf(DSL.value(accountId)))
+            .fetchOne()
+            ?.value1()
+            ?.let(Email::of)
+
+    override fun findAccountIdsByMembershipEmail(email: Email): List<Long> {
+        val accountIdsByProvider =
+            dsl
+                .select(ACCOUNT_SOCIAL_IDENTITIES.PROVIDER, ACCOUNT_SOCIAL_IDENTITIES.ACCOUNT_ID)
+                .from(ACCOUNT_SOCIAL_IDENTITIES)
+                .where(ACCOUNT_SOCIAL_IDENTITIES.PROVIDER.`in`(SocialAuthProvider.MEMBERSHIP_EMAIL_PRIORITY.map { it.name }))
+                .and(ACCOUNT_SOCIAL_IDENTITIES.LAST_VERIFIED_EMAIL.eq(email.value))
+                .and(membershipEmailOf(ACCOUNT_SOCIAL_IDENTITIES.ACCOUNT_ID).eq(email.value))
+                .orderBy(ACCOUNT_SOCIAL_IDENTITIES.ID.asc())
+                .fetchGroups(ACCOUNT_SOCIAL_IDENTITIES.PROVIDER, ACCOUNT_SOCIAL_IDENTITIES.ACCOUNT_ID)
+        return SocialAuthProvider.MEMBERSHIP_EMAIL_PRIORITY
+            .firstNotNullOfOrNull { accountIdsByProvider[it.name] }
+            .orEmpty()
+            .filterNotNull()
+    }
 
     private fun findOne(condition: Condition): SocialIdentityRecord? =
         dsl

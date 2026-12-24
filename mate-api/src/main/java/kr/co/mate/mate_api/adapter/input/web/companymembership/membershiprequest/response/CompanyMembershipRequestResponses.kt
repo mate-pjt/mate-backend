@@ -14,7 +14,10 @@ import kr.co.mate.mate_api.domain.companymembership.enums.CompanyRole
 import kr.co.mate.mate_api.domain.companyregistration.CompanyVerificationStatus
 import java.time.OffsetDateTime
 
-/** 신청 준비 화면에서 신청자·회사·선택 가능 직급과 현재 가능 여부를 함께 제공한다. */
+/**
+ * 신청 준비 화면에서 신청자·회사·선택 가능 직급과 현재 가능 여부를 함께 제공한다.
+ * googleVerifiedEmail은 네이버 로그인 이메일도 담는다. 이미 쓰는 화면이 있어 이름은 그대로 둔다.
+ */
 data class CompanyMembershipApplicationContextResponse(
     val accountName: String?,
     val googleVerifiedEmail: String?,

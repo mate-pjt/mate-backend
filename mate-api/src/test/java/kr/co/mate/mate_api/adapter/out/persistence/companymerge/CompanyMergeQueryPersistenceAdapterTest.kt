@@ -64,12 +64,12 @@ class CompanyMergeQueryPersistenceAdapterTest {
     }
 
     @Test
-    @DisplayName("인증 회사 검토자만 원본 팀원 연락 이메일과 별도 Google 확인 이메일을 본다")
+    @DisplayName("인증 회사 검토자만 원본 팀원 연락 이메일과 Google·네이버 로그인 이메일을 본다")
     fun findCase_openReview_restrictsMemberEmailsToReviewer() {
         val fixture = insertCaseWithEmails()
         val reviewer = queries.findCurrentCase(fixture.reviewerAccountId, fixture.targetCompanyId) as CompanyMergeCaseView.Reviewer
         assertThat(reviewer.members.map { it.email }).containsExactly("source-1@example.com", "source-2@example.com")
-        assertThat(reviewer.members.map { it.googleVerifiedEmail }).containsExactly("verified@example.com", null)
+        assertThat(reviewer.members.map { it.googleVerifiedEmail }).containsExactly("verified@example.com", "naver@example.com")
 
         val source = queries.findCurrentCase(fixture.firstSourceAccountId, fixture.sourceCompanyId) as CompanyMergeCaseView.Source
         assertThat(source.ownMember?.email).isNull()

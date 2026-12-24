@@ -8,6 +8,7 @@ import kr.co.mate.mate_api.domain.auth.vo.SocialSubject
 import kr.co.mate.mate_api.domain.common.vo.Email
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
@@ -71,7 +72,7 @@ class SocialIdentityPersistenceAdapterTest {
             ),
         ).isTrue()
 
-        val identity = port.findByAccountIdAndProvider(accountId, SocialAuthProvider.GOOGLE)
+        val identity = port.findByProviderAndSubject(SocialAuthProvider.GOOGLE, SocialSubject.of("google-subject"))
         assertThat(identity?.lastVerifiedEmail).isEqualTo(Email.of("new-google@example.com"))
         assertThat(identity?.lastVerifiedEmailAt).isEqualTo(NOW.plusMinutes(2))
         assertThat(
@@ -96,7 +97,7 @@ class SocialIdentityPersistenceAdapterTest {
             ),
         ).isTrue()
 
-        val identity = port.findByAccountIdAndProvider(accountId, SocialAuthProvider.GOOGLE)
+        val identity = port.findByProviderAndSubject(SocialAuthProvider.GOOGLE, SocialSubject.of("google-subject"))
         assertThat(identity?.lastAuthenticatedAt).isEqualTo(latestAt)
         assertThat(identity?.lastVerifiedEmail).isEqualTo(Email.of("latest-google@example.com"))
         assertThat(identity?.lastVerifiedEmailAt).isEqualTo(latestAt)
@@ -127,28 +128,51 @@ class SocialIdentityPersistenceAdapterTest {
             ),
         ).isTrue()
 
-        val identity = port.findByAccountIdAndProvider(accountId, SocialAuthProvider.GOOGLE)
+        val identity = port.findByProviderAndSubject(SocialAuthProvider.GOOGLE, SocialSubject.of("google-subject"))
         assertThat(identity?.lastAuthenticatedAt).isEqualTo(latestAuthenticationAt)
         assertThat(identity?.lastVerifiedEmail).isEqualTo(Email.of("later-verified@example.com"))
         assertThat(identity?.lastVerifiedEmailAt).isEqualTo(laterVerifiedEmailAt)
     }
 
     @Test
-    fun `verified email lookup returns every matching Google identity through its dedicated index contract`() {
-        val first = insertAccount("first-contact@example.com")
-        val second = insertAccount("second-contact@example.com")
-        insertIdentity(first, "first-subject")
-        insertIdentity(second, "second-subject")
+    @DisplayName("초대·신청 이메일은 제공자와 상관없이 쓰되, 한 계정에 둘이면 Google 이메일 하나만 쓴다")
+    fun findMembershipEmail_prefersGoogleAndFallsBackToNaver() {
+        val naverOnly = insertAccount("naver-contact@example.com")
+        val both = insertAccount("both-contact@example.com")
+        val googleWithoutEmail = insertAccount("old-contact@example.com")
+        insertIdentity(naverOnly, "naver-only", SocialAuthProvider.NAVER, "naver@example.com")
+        // 네이버로 더 늦게 로그인해도 Google 이메일을 계속 쓴다.
+        insertIdentity(both, "both-google", SocialAuthProvider.GOOGLE, "google@example.com")
+        insertIdentity(both, "both-naver", SocialAuthProvider.NAVER, "both-naver@example.com", NOW.plusDays(1))
+        insertIdentity(googleWithoutEmail, "old-google", SocialAuthProvider.GOOGLE, null)
+        insertIdentity(googleWithoutEmail, "old-naver", SocialAuthProvider.NAVER, "old-naver@example.com")
 
-        val found = port.findAllByProviderAndVerifiedEmail(SocialAuthProvider.GOOGLE, Email.of("verified@example.com"))
+        assertThat(port.findMembershipEmail(naverOnly)).isEqualTo(Email.of("naver@example.com"))
+        assertThat(port.findMembershipEmail(both)).isEqualTo(Email.of("google@example.com"))
+        assertThat(port.findMembershipEmail(googleWithoutEmail)).isEqualTo(Email.of("old-naver@example.com"))
+        assertThat(port.findMembershipEmail(insertAccount("no-identity@example.com"))).isNull()
 
-        assertThat(found.map { it.accountId }).containsExactlyInAnyOrder(first, second)
-        assertThat(
-            jdbcTemplate.queryForObject(
-                "SELECT count(*) FROM pg_indexes WHERE indexname = 'idx_account_social_identities_provider_verified_email'",
-                Int::class.java,
-            ),
-        ).isEqualTo(1)
+        assertThat(port.findAccountIdsByMembershipEmail(Email.of("naver@example.com"))).containsExactly(naverOnly)
+        // 이 계정은 Google 이메일을 쓰므로 네이버 이메일로 온 초대의 대상이 아니다.
+        assertThat(port.findAccountIdsByMembershipEmail(Email.of("both-naver@example.com"))).isEmpty()
+        assertThat(port.findAccountIdsByMembershipEmail(Email.of("both-contact@example.com"))).isEmpty()
+    }
+
+    @Test
+    @DisplayName("같은 이메일의 Google 계정과 네이버 계정이 따로 있으면 Google 계정을 초대 대상으로 찾는다")
+    fun findAccountIdsByMembershipEmail_sameEmailAccounts_returnsGoogleAccount() {
+        val email = Email.of("same@example.com")
+        val naver = insertAccount("naver-same@example.com")
+        insertIdentity(naver, "naver-same", SocialAuthProvider.NAVER, email.value)
+        assertThat(port.findAccountIdsByMembershipEmail(email)).containsExactly(naver)
+
+        val google = insertAccount("google-same@example.com")
+        insertIdentity(google, "google-same", SocialAuthProvider.GOOGLE, email.value)
+        assertThat(port.findAccountIdsByMembershipEmail(email)).containsExactly(google)
+
+        val secondGoogle = insertAccount("google-reassigned@example.com")
+        insertIdentity(secondGoogle, "google-reassigned", SocialAuthProvider.GOOGLE, email.value)
+        assertThat(port.findAccountIdsByMembershipEmail(email)).containsExactly(google, secondGoogle)
     }
 
     private fun insertAccount(email: String): Long =
@@ -163,6 +187,9 @@ class SocialIdentityPersistenceAdapterTest {
     private fun insertIdentity(
         accountId: Long,
         subject: String,
+        provider: SocialAuthProvider = SocialAuthProvider.GOOGLE,
+        email: String? = "verified@example.com",
+        authenticatedAt: OffsetDateTime = NOW,
     ): Long =
         requireNotNull(
             jdbcTemplate.queryForObject(
@@ -170,16 +197,18 @@ class SocialIdentityPersistenceAdapterTest {
                 INSERT INTO account_social_identities
                     (account_id, provider, subject, created_at, last_authenticated_at,
                      last_verified_email, last_verified_email_at, updated_at)
-                VALUES (?, 'GOOGLE', ?, ?, ?, 'verified@example.com', ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 RETURNING id
                 """.trimIndent(),
                 Long::class.java,
                 accountId,
+                provider.name,
                 subject,
-                NOW,
-                NOW,
-                NOW,
-                NOW,
+                authenticatedAt,
+                authenticatedAt,
+                email,
+                email?.let { authenticatedAt },
+                authenticatedAt,
             ),
         )
 

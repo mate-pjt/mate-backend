@@ -16,6 +16,7 @@ import org.jooq.impl.DSL
 import org.jooq.impl.DefaultExecuteListener
 import org.jooq.impl.DefaultExecuteListenerProvider
 import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
@@ -105,6 +106,28 @@ class CompanyTeamMemberQueryPersistenceAdapterTest {
         assertThat(recipients.findActiveAccountIdsWithPermission(companyId, CompanyPermission.COMPANY_MEMBER_LIST_VIEW))
             .containsExactlyInAnyOrder(firstAccountId, secondAccountId)
         assertThat(recipients.findActiveAccountIdsWithPermission(companyId, CompanyPermission.COMPANY_MEMBER_INVITE)).isEmpty()
+    }
+
+    @Test
+    @DisplayName("팀원의 마지막 로그인은 네이버를 포함한 가장 최근 인증 시각이고, 두 제공자가 연결돼도 팀원은 한 번만 나온다")
+    fun lastLogin_usesLatestAuthenticationAcrossProviders() {
+        val companyId = insertCompany()
+        val positionId = insertPosition(companyId)
+        val naverAccountId = insertAccount("naver@example.com", "네이버 팀원")
+        val bothAccountId = insertAccount("both@example.com", "둘 다 연결한 팀원")
+        insertIdentity("NAVER", naverAccountId, "naver@example.com", LAST_LOGIN)
+        insertIdentity("GOOGLE", bothAccountId, "google@example.com", LAST_LOGIN)
+        insertIdentity("NAVER", bothAccountId, "naver2@example.com", LAST_LOGIN.plusMinutes(5))
+        val viewer = CompanyPermissionPresetRegistry.permissionsFor(CompanyPermissionPreset.VIEWER)
+        memberships.insert(CompanyMembershipInsertCommand(naverAccountId, companyId, positionId, viewer, NOW, NOW))
+        val both =
+            memberships.insert(CompanyMembershipInsertCommand(bothAccountId, companyId, positionId, viewer, NOW.plusSeconds(1), NOW))
+
+        val page = queries.findPage(CompanyTeamMemberPageReadQuery(companyId, 0, 20))
+
+        assertThat(page.content.map { it.lastLoginAt?.toInstant() })
+            .containsExactly(LAST_LOGIN.toInstant(), LAST_LOGIN.plusMinutes(5).toInstant())
+        assertThat(queries.findById(companyId, both.id)?.lastLoginAt).isEqualTo(LAST_LOGIN.plusMinutes(5))
     }
 
     @Test
@@ -239,15 +262,23 @@ class CompanyTeamMemberQueryPersistenceAdapterTest {
         accountId: Long,
         verifiedEmail: String,
         authenticatedAt: OffsetDateTime,
+    ) = insertIdentity("GOOGLE", accountId, verifiedEmail, authenticatedAt)
+
+    private fun insertIdentity(
+        provider: String,
+        accountId: Long,
+        verifiedEmail: String,
+        authenticatedAt: OffsetDateTime,
     ) {
         jdbc.update(
             """
             INSERT INTO account_social_identities
                 (account_id, provider, subject, created_at, last_authenticated_at,
                  last_verified_email, last_verified_email_at, updated_at)
-            VALUES (?, 'GOOGLE', ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """.trimIndent(),
             accountId,
+            provider,
             "subject-$accountId",
             NOW.minusDays(1),
             authenticatedAt,

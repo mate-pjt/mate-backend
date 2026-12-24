@@ -6,7 +6,6 @@ import kr.co.mate.mate_api.application.port.input.companymembership.membershipre
 import kr.co.mate.mate_api.application.port.out.account.AccountPort
 import kr.co.mate.mate_api.application.port.out.account.result.AccountRecord
 import kr.co.mate.mate_api.application.port.out.auth.oauth.SocialIdentityPort
-import kr.co.mate.mate_api.application.port.out.auth.oauth.SocialIdentityRecord
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipQueryPort
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipTransactionPort
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyPermissionRecipientQueryPort
@@ -22,8 +21,6 @@ import kr.co.mate.mate_api.application.port.out.companysearch.CompanySearchRowRe
 import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationInsertCommand
 import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationPort
 import kr.co.mate.mate_api.domain.account.enums.AccountStatus
-import kr.co.mate.mate_api.domain.auth.enums.SocialAuthProvider
-import kr.co.mate.mate_api.domain.auth.vo.SocialSubject
 import kr.co.mate.mate_api.domain.common.vo.Email
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipInvitationMailStatus
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipInvitationStatus
@@ -135,7 +132,7 @@ class CompanyMembershipRequestServicesTest {
     @Test
     fun `application context exposes only custom positions and never substitutes contact email`() {
         `when`(accounts.findById(ACCOUNT_ID)).thenReturn(account())
-        `when`(identities.findByAccountIdAndProvider(ACCOUNT_ID, SocialAuthProvider.GOOGLE)).thenReturn(identity(null))
+        `when`(identities.findMembershipEmail(ACCOUNT_ID)).thenReturn(null)
         `when`(companies.findActiveById(COMPANY_ID)).thenReturn(company())
         `when`(positions.findAllActive(COMPANY_ID)).thenReturn(
             listOf(position(CompanyPositionType.REPRESENTATIVE), position(CompanyPositionType.CUSTOM)),
@@ -166,7 +163,7 @@ class CompanyMembershipRequestServicesTest {
     fun `expired stored invitation is finalized under company lock and no longer blocks application`() {
         givenEligibleAccount()
         `when`(membershipTransactions.lockCompany(COMPANY_ID)).thenReturn(true)
-        `when`(invitations.findPendingByCompanyAndEmail(COMPANY_ID, GOOGLE_EMAIL.value)).thenReturn(expiredInvitation())
+        `when`(invitations.findPendingByCompanyAndEmail(COMPANY_ID, LOGIN_EMAIL.value)).thenReturn(expiredInvitation())
         `when`(positions.findActiveById(COMPANY_ID, POSITION_ID)).thenReturn(position(CompanyPositionType.CUSTOM))
         `when`(requests.insert(anyInsert())).thenReturn(requestRecord())
 
@@ -183,10 +180,10 @@ class CompanyMembershipRequestServicesTest {
     @Test
     fun `application context treats an expired stored invitation as available without mutating it`() {
         `when`(accounts.findById(ACCOUNT_ID)).thenReturn(account())
-        `when`(identities.findByAccountIdAndProvider(ACCOUNT_ID, SocialAuthProvider.GOOGLE)).thenReturn(identity(GOOGLE_EMAIL))
+        `when`(identities.findMembershipEmail(ACCOUNT_ID)).thenReturn(LOGIN_EMAIL)
         `when`(companies.findActiveById(COMPANY_ID)).thenReturn(company())
         `when`(positions.findAllActive(COMPANY_ID)).thenReturn(listOf(position(CompanyPositionType.CUSTOM)))
-        `when`(invitations.findPendingByCompanyAndEmail(COMPANY_ID, GOOGLE_EMAIL.value)).thenReturn(expiredInvitation())
+        `when`(invitations.findPendingByCompanyAndEmail(COMPANY_ID, LOGIN_EMAIL.value)).thenReturn(expiredInvitation())
         val service =
             CompanyMembershipApplicationContextService(
                 accounts,
@@ -201,6 +198,7 @@ class CompanyMembershipRequestServicesTest {
 
         val result = service.get(CompanyMembershipApplicationContextQuery(ACCOUNT_ID, COMPANY_ID))
 
+        assertThat(result.googleVerifiedEmail).isEqualTo(LOGIN_EMAIL)
         assertThat(result.availability).isEqualTo(CompanyMembershipApplicationAvailability.AVAILABLE)
         verify(invitations, never()).expireIfDue(91L, 1L, NOW)
     }
@@ -210,7 +208,7 @@ class CompanyMembershipRequestServicesTest {
             companies.findActiveById(COMPANY_ID),
         ).thenReturn(CompanySearchRowReadModel(COMPANY_ID, "회사", "1234567891", null, CompanyVerificationStatus.VERIFIED))
         `when`(accounts.findByIdForUpdate(ACCOUNT_ID)).thenReturn(account())
-        `when`(identities.findByAccountIdAndProvider(ACCOUNT_ID, SocialAuthProvider.GOOGLE)).thenReturn(identity(GOOGLE_EMAIL))
+        `when`(identities.findMembershipEmail(ACCOUNT_ID)).thenReturn(LOGIN_EMAIL)
         `when`(membershipQueries.findActiveByAccountId(ACCOUNT_ID)).thenReturn(null)
         `when`(requests.findPendingByAccountId(ACCOUNT_ID)).thenReturn(null)
         `when`(
@@ -237,18 +235,6 @@ class CompanyMembershipRequestServicesTest {
             NOW.minusDays(1),
             NOW.minusDays(1),
             null,
-        )
-
-    private fun identity(email: Email?) =
-        SocialIdentityRecord(
-            1L,
-            ACCOUNT_ID,
-            SocialAuthProvider.GOOGLE,
-            SocialSubject.of("google-subject"),
-            NOW.minusDays(1),
-            NOW.minusDays(1),
-            email,
-            email?.let { NOW.minusDays(1) },
         )
 
     private fun company() =
@@ -311,7 +297,7 @@ class CompanyMembershipRequestServicesTest {
             COMPANY_ID,
             "메이트 회사",
             "1234567890",
-            GOOGLE_EMAIL.value,
+            LOGIN_EMAIL.value,
             ACCOUNT_ID,
             "가입자",
             99L,
@@ -348,7 +334,7 @@ class CompanyMembershipRequestServicesTest {
         const val ACCOUNT_ID = 10L
         const val COMPANY_ID = 20L
         const val POSITION_ID = 30L
-        val GOOGLE_EMAIL: Email = Email.of("google@example.com")
+        val LOGIN_EMAIL: Email = Email.of("google@example.com")
         val NOW: OffsetDateTime = OffsetDateTime.parse("2026-08-26T00:00:00Z")
         val FIXED_CLOCK: Clock = Clock.fixed(Instant.parse("2026-08-26T00:00:00Z"), ZoneOffset.UTC)
     }

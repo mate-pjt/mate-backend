@@ -296,10 +296,10 @@ class SocialSignupAttemptIntegrationTest {
         assertThat(count("accounts")).isEqualTo(2)
         assertThat(
             jdbc.queryForList(
-                "SELECT provider || ':' || account_id FROM account_social_identities ORDER BY provider",
+                "SELECT provider || ':' || account_id || ':' || last_verified_email FROM account_social_identities ORDER BY provider",
                 String::class.java,
             ),
-        ).containsExactly("GOOGLE:${google.accountId}", "NAVER:${naver.accountId}")
+        ).containsExactly("GOOGLE:${google.accountId}:same@example.com", "NAVER:${naver.accountId}:same@example.com")
     }
 
     private fun authenticate(
