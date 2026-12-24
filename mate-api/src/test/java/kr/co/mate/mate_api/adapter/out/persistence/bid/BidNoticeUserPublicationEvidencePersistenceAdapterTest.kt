@@ -334,6 +334,30 @@ class BidNoticeUserPublicationEvidencePersistenceAdapterTest {
     }
 
     @Test
+    fun `기초금액 전용 실행에서 값을 저장한 원문의 처리 기록이 삭제됐으면 그 공고를 결과로 만들지 않는다`() {
+        val runId = insertRun("WINDOW-ONLY-JOB")
+        insertTerminalOperation(runId, "BASE_AMOUNT", "COMPLETED", at(12))
+        val validPayloadId = insertWindowPayload(runId, null, "CONSTRUCTION", "WINDOW-ONLY-JOB-VALID", "PROCESSED", at(10), 1)
+        val validNoticeId = insertNotice("WINDOW-ONLY-JOB-VALID")
+        insertBaseAmountValue(validNoticeId, validPayloadId)
+        val deletedJobPayloadId = insertWindowPayload(runId, null, "CONSTRUCTION", "WINDOW-ONLY-JOB-DELETED", "PROCESSED", at(10), 2)
+        insertBaseAmountValue(insertNotice("WINDOW-ONLY-JOB-DELETED"), deletedJobPayloadId)
+        jdbcTemplate.update(
+            """
+            UPDATE nara_source_payload_processing_jobs SET deleted_at = ?
+            WHERE id = (SELECT processing_job_id FROM bid_notice_base_amount_source_payloads WHERE id = ?)
+            """.trimIndent(),
+            at(11),
+            deletedJobPayloadId,
+        )
+
+        assertFacts(
+            evidenceReadPort.findFacts(runId, NaraCollectionRunOperation.BASE_AMOUNT),
+            fact(validNoticeId, BASE_AMOUNT, HAS_ROWS, SOURCE_PAYLOAD_JOB, runId, at(12)),
+        )
+    }
+
+    @Test
     fun `기초금액 generic no-source unchecked pending skipped aborted는 사실이 아니다`() {
         val genericRunId = insertRun("BASE-GENERIC")
         val genericNoticeId = insertNotice("BASE-GENERIC-NOTICE")

@@ -35,7 +35,7 @@ internal val BASE_AMOUNT_PUBLICATION_EVIDENCE =
                 GROUP BY payload.collection_run_id, payload.business_type
             ),
             window_notices AS (
-                -- 공고 목록과 함께 돈 실행은 그 실행의 공고 전체를, 기초금액만 받은 실행은 실제 값이 저장된 공고를 대상으로 한다.
+                -- 공고 목록과 함께 돈 실행은 그 실행의 공고 전체를, 기초금액만 받은 실행은 처리가 끝난 원문이 실제 값을 저장한 공고를 대상으로 한다.
                 -- 기초금액만 받은 실행에서 값이 없는 공고는 0건으로 단정하지 않고 공고별 재확인에 맡긴다.
                 SELECT run_notice.collection_run_id, run_notice.bid_notice_id
                 FROM requested
@@ -52,6 +52,15 @@ internal val BASE_AMOUNT_PUBLICATION_EVIDENCE =
                   ON payload.collection_run_id = requested.collection_run_id
                  AND payload.request_scope = 'WINDOW'
                  AND payload.deleted_at IS NULL
+                JOIN nara_source_payload_processing_jobs job
+                  ON job.id = payload.processing_job_id
+                 AND job.payload_type = 'BASE_AMOUNT'
+                 AND job.collection_run_id = payload.collection_run_id
+                 AND job.collection_operation = 'BASE_AMOUNT'
+                 AND job.business_type = payload.business_type
+                 AND job.status IN ('PROCESSED', 'PARTIALLY_PROCESSED', 'FAILED')
+                 AND job.processed_at IS NOT NULL
+                 AND job.deleted_at IS NULL
                 JOIN bid_notice_base_amounts value
                   ON value.source_payload_id = payload.id
                  AND value.deleted_at IS NULL
