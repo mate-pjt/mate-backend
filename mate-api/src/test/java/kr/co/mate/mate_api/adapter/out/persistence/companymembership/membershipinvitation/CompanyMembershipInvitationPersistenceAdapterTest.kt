@@ -114,6 +114,7 @@ class CompanyMembershipInvitationPersistenceAdapterTest {
         assertThat(page.totalElements).isEqualTo(1L)
         assertThat(page.content.single().permissions).isNotEmpty()
         assertThat(selectCount).hasValue(4)
+        assertThat(port.findCompanyPage(CompanyMembershipInvitationPageReadQuery(companyId, Int.MAX_VALUE, 100)).content).isEmpty()
     }
 
     @Test
