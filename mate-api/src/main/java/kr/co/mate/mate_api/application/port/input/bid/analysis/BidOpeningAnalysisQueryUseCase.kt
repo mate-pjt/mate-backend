@@ -46,6 +46,34 @@ data class BidOpeningSummaryResult(
     val status: BidOpeningAnalysisStatus,
     /** status가 AVAILABLE일 때만 있다. */
     val competition: BidCompetitionResult?,
+    /** status가 AVAILABLE일 때만 있다. */
+    val draw: BidReservePriceDrawResult?,
+)
+
+/** 예비가격 15개와, 실제 예정가격이 나올 수 있던 가격들 사이에서 놓인 자리다. 비율은 모두 기초금액 대비 %다. */
+data class BidReservePriceDrawResult(
+    /** 번호 순서대로 놓은 예비가격 15개 */
+    val reservePrices: List<BidReservePriceResult>,
+    /** 예비가격 15개 평균의 비율 */
+    val averageRate: BigDecimal,
+    /** 실제보다 낮은 예정가격이 나오는 조합 수. 이 조합과 같은 조합을 뺀 나머지는 모두 실제보다 높다. */
+    val lowerCombinationCount: Int,
+    /** 실제와 똑같은 예정가격이 나오는 조합 수 */
+    val sameCombinationCount: Int,
+    /** 나올 수 있던 가장 낮은 예정가격과 가장 높은 예정가격의 비율 */
+    val lowestRate: BigDecimal,
+    val highestRate: BigDecimal,
+)
+
+/** 예비가격 하나다. */
+data class BidReservePriceResult(
+    val number: Int,
+    val price: BigDecimal,
+    val rate: BigDecimal,
+    /** 예정가격을 정한 네 개에 들었는지 */
+    val isDrawn: Boolean,
+    /** 참여업체들이 이 번호를 고른 횟수. 공개되지 않으면 null이다. */
+    val drawCount: Int?,
 )
 
 /** 가격으로 겨룬 업체 전체의 결과다. */

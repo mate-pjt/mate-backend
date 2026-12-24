@@ -5,6 +5,7 @@ import kr.co.mate.mate_api.application.port.input.bid.analysis.BidCompetitionRes
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidOpeningAnalysisStatus
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidOpeningCompanyResult
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidOpeningSummaryResult
+import kr.co.mate.mate_api.application.port.input.bid.analysis.BidReservePriceDrawResult
 import kr.co.mate.mate_api.domain.bidanalysis.BidMinimumAmountBasis
 import java.math.BigDecimal
 
@@ -12,6 +13,7 @@ import java.math.BigDecimal
 data class BidOpeningSummaryResponse(
     val status: BidOpeningAnalysisStatus,
     val competition: Competition?,
+    val draw: Draw?,
 ) {
     data class Competition(
         val baseAmount: BigDecimal,
@@ -38,6 +40,23 @@ data class BidOpeningSummaryResponse(
         val companyCount: Int,
         val firstPlaceCombinationCount: Int,
     )
+
+    data class Draw(
+        val reservePrices: List<ReservePrice>,
+        val averageRate: BigDecimal,
+        val lowerCombinationCount: Int,
+        val sameCombinationCount: Int,
+        val lowestRate: BigDecimal,
+        val highestRate: BigDecimal,
+    )
+
+    data class ReservePrice(
+        val number: Int,
+        val price: BigDecimal,
+        val rate: BigDecimal,
+        val isDrawn: Boolean,
+        val drawCount: Int?,
+    )
 }
 
 /** 개찰 분석 화면의 업체 한 줄이다. 사업자번호는 넣지 않는다. */
@@ -62,7 +81,7 @@ data class BidOpeningCompanyResponse(
  * @receiver 회차 하나의 분석 요약
  * @return 계산할 수 없는 부분은 null인 응답
  */
-fun BidOpeningSummaryResult.toResponse() = BidOpeningSummaryResponse(status, competition?.toResponse())
+fun BidOpeningSummaryResult.toResponse() = BidOpeningSummaryResponse(status, competition?.toResponse(), draw?.toResponse())
 
 private fun BidCompetitionResult.toResponse() =
     BidOpeningSummaryResponse.Competition(
@@ -92,7 +111,32 @@ private fun BidCompetitionResult.toResponse() =
         companyCountAboveZones = companyCountAboveZones,
     )
 
-private fun BidOpeningCompanyResult.toResponse() =
+private fun BidReservePriceDrawResult.toResponse() =
+    BidOpeningSummaryResponse.Draw(
+        reservePrices =
+            reservePrices.map {
+                BidOpeningSummaryResponse.ReservePrice(
+                    it.number,
+                    it.price,
+                    it.rate,
+                    it.isDrawn,
+                    it.drawCount,
+                )
+            },
+        averageRate = averageRate,
+        lowerCombinationCount = lowerCombinationCount,
+        sameCombinationCount = sameCombinationCount,
+        lowestRate = lowestRate,
+        highestRate = highestRate,
+    )
+
+/**
+ * 업체 한 곳의 결과를 HTTP 응답으로 옮긴다.
+ *
+ * @receiver 가격으로 겨룬 업체 하나의 계산 결과
+ * @return 사업자번호가 없는 응답
+ */
+fun BidOpeningCompanyResult.toResponse() =
     BidOpeningCompanyResponse(
         openingRank = openingRank,
         companyName = companyName,

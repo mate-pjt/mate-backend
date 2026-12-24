@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.adapter.out.persistence.bidanalysis
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidOpeningSourcePort
+import kr.co.mate.mate_api.application.port.out.bid.analysis.BidOpeningSourceReadModel.ReservePrice
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -40,7 +41,7 @@ class BidOpeningSourcePersistenceAdapterTest {
         insertBaseAmount(noticeId, classificationNo = null, cost = 700)
         insertBaseAmount(noticeId, classificationNo = "1", cost = 800)
         insertBaseAmount(noticeId, classificationNo = "2", cost = 900)
-        insertReservePrice(resultId, number = 2, price = "200.50")
+        insertReservePrice(resultId, number = 2, price = "200.50", isDrawn = true, drawCount = 7)
         insertReservePrice(resultId, number = 1, price = "100")
         insertReservePrice(resultId, number = 3, price = "300", isDeleted = true)
         insertParticipant(resultId, order = 1, rank = "1", name = "가", amount = "95.5", remark = "정상")
@@ -56,7 +57,8 @@ class BidOpeningSourcePersistenceAdapterTest {
         assertThat(source.aValue).isEqualByComparingTo("42")
         assertThat(source.baseConstructionCost).isEqualByComparingTo("800")
         assertThat(source.plannedConstructionCost).isEqualByComparingTo("792")
-        assertThat(source.reservePrices).containsExactly(BigDecimal("100.00"), BigDecimal("200.50"))
+        assertThat(source.reservePrices)
+            .containsExactly(ReservePrice(1, BigDecimal("100.00"), false, null), ReservePrice(2, BigDecimal("200.50"), true, 7))
         assertThat(source.participants.map { Triple(it.openingRank, it.companyName, it.resultRemark) })
             .containsExactly(Triple(1, "가", "정상"), Triple(null, "나", "서류미제출"))
         assertThat(source.participants.map { it.bidAmount }).containsExactly(BigDecimal("95.50"), null)
@@ -176,17 +178,22 @@ class BidOpeningSourcePersistenceAdapterTest {
         resultId: Long,
         number: Int,
         price: String,
+        isDrawn: Boolean? = null,
+        drawCount: Int? = null,
         isDeleted: Boolean = false,
     ) {
         jdbc.update(
             """
             INSERT INTO bid_notice_result_reserve_prices
-                (bid_result_id, sequence_no, candidate_price, last_source_payload_id, last_target_id, source_operation, deleted_at)
-            VALUES (?, ?, ?::numeric, 1, 1, 'GET_OPENG_RESULT_LIST_INFO_CNSTWK_PREPAR_PC_DETAIL', CASE WHEN ? THEN now() END)
+                (bid_result_id, sequence_no, candidate_price, selected, draw_count,
+                 last_source_payload_id, last_target_id, source_operation, deleted_at)
+            VALUES (?, ?, ?::numeric, ?, ?, 1, 1, 'GET_OPENG_RESULT_LIST_INFO_CNSTWK_PREPAR_PC_DETAIL', CASE WHEN ? THEN now() END)
             """,
             resultId,
             number,
             price,
+            isDrawn,
+            drawCount,
             isDeleted,
         )
     }

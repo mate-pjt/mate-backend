@@ -169,7 +169,16 @@ class BidOpeningCalculation(
      * @param price 비교할 가격(원)
      * @return 소수 넷째 자리까지 반올림한 기초금액 대비 비율(%)
      */
-    fun priceRateOf(price: BigDecimal): BigDecimal = price.multiply(HUNDRED).divide(rule.baseAmount, RATE_SCALE, RoundingMode.HALF_UP)
+    fun priceRateOf(price: BigDecimal): BigDecimal = averageRateOf(listOf(price))
+
+    /**
+     * 여러 가격의 평균이 기초금액의 몇 %인지 구한다. 평균을 먼저 반올림하면 기초금액이 작을 때 비율이 달라져 마지막에만 반올림한다.
+     *
+     * @param prices 평균을 낼 가격(원). 하나 이상이어야 한다.
+     * @return 소수 넷째 자리까지 반올림한 기초금액 대비 비율(%)
+     */
+    fun averageRateOf(prices: List<BigDecimal>): BigDecimal =
+        prices.sumOf { it }.multiply(HUNDRED).divide(rule.baseAmount * prices.size.toBigDecimal(), RATE_SCALE, RoundingMode.HALF_UP)
 
     /** 순공사원가 98% 규칙은 예정가격 100억 원 미만 공사에만 있다. 공식 기준대로 순공사원가와 그 98%를 각각 원 단위로 올린다. */
     private fun constructionCostAmountOf(plannedPrice: BigDecimal): BigDecimal? =
