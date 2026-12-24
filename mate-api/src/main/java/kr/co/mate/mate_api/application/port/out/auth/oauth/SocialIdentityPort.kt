@@ -13,17 +13,20 @@ interface SocialIdentityPort {
         subject: SocialSubject,
     ): SocialIdentityRecord?
 
-    /** Account의 특정 provider identity를 가입 신청 화면에 필요한 확인 이메일과 함께 조회한다. */
-    fun findByAccountIdAndProvider(
-        accountId: Long,
-        provider: SocialAuthProvider,
-    ): SocialIdentityRecord?
+    /**
+     * 계정이 회사 초대·소속 신청에 쓰는 이메일 하나를 고른다.
+     * @param accountId 초대를 받거나 소속을 신청한 계정
+     * @return 연결된 제공자 중 [SocialAuthProvider.MEMBERSHIP_EMAIL_PRIORITY]가 가장 앞선 이메일. 저장된 이메일이 없으면 null이다.
+     */
+    fun findMembershipEmail(accountId: Long): Email?
 
-    /** 확인 이메일은 로그인 key가 아니므로 같은 snapshot과 일치하는 identity 전체를 반환한다. */
-    fun findAllByProviderAndVerifiedEmail(
-        provider: SocialAuthProvider,
-        verifiedEmail: Email,
-    ): List<SocialIdentityRecord>
+    /**
+     * 초대받은 이메일을 [findMembershipEmail]로 쓰는 계정을 찾는다.
+     * 같은 이메일로 Google 계정과 네이버 계정을 따로 만들 수 있으므로, 제공자 순서가 앞선 계정이 있으면 뒤의 계정은 뺀다.
+     * @param email 초대받은 이메일
+     * @return 같은 제공자에서 이메일이 일치한 계정 전체. 둘 이상이면 호출자가 한 사람으로 정할 수 없고, 없으면 빈 목록이다.
+     */
+    fun findAccountIdsByMembershipEmail(email: Email): List<Long>
 
     /** 신규 Account와 provider subject 연결을 unique 충돌 시 예외 없이 거부한다. */
     fun insertIfAbsent(command: SocialIdentityInsertCommand): Boolean

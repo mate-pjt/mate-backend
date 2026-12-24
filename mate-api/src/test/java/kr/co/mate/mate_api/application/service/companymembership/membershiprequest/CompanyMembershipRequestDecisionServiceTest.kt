@@ -7,7 +7,6 @@ import kr.co.mate.mate_api.application.port.input.companymembership.membershipre
 import kr.co.mate.mate_api.application.port.out.account.AccountPort
 import kr.co.mate.mate_api.application.port.out.account.result.AccountRecord
 import kr.co.mate.mate_api.application.port.out.auth.oauth.SocialIdentityPort
-import kr.co.mate.mate_api.application.port.out.auth.oauth.SocialIdentityRecord
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipQueryPort
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipTransactionPort
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyPositionPort
@@ -26,8 +25,6 @@ import kr.co.mate.mate_api.application.port.out.notification.AccountNotification
 import kr.co.mate.mate_api.application.service.companymembership.CompanyMembershipActorLoader
 import kr.co.mate.mate_api.application.service.companymembership.membershiprequest.event.CompanyMembershipApprovalMailRequestedEvent
 import kr.co.mate.mate_api.domain.account.enums.AccountStatus
-import kr.co.mate.mate_api.domain.auth.enums.SocialAuthProvider
-import kr.co.mate.mate_api.domain.auth.vo.SocialSubject
 import kr.co.mate.mate_api.domain.common.vo.Email
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipRequestStatus
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipStatus
@@ -156,7 +153,7 @@ class CompanyMembershipRequestDecisionServiceTest {
         assertThat(duplicate.errorCode).isEqualTo(CompanyMembershipRequestErrorCode.STALE_REQUEST_VERSION)
         val event = events.single() as CompanyMembershipApprovalMailRequestedEvent
         assertThat(event.requestId).isEqualTo(REQUEST_ID)
-        assertThat(event.recipient).isEqualTo(GOOGLE_EMAIL).isEqualTo(result.googleVerifiedEmail)
+        assertThat(event.recipient).isEqualTo(LOGIN_EMAIL).isEqualTo(result.googleVerifiedEmail)
         assertThat(event.companyName).isEqualTo(approved.companyName)
         verify(notifications).insert(anyNotificationInsert())
     }
@@ -245,18 +242,7 @@ class CompanyMembershipRequestDecisionServiceTest {
     }
 
     private fun givenVerifiedApplicant() {
-        val identity =
-            SocialIdentityRecord(
-                1L,
-                APPLICANT_ACCOUNT_ID,
-                SocialAuthProvider.GOOGLE,
-                SocialSubject.of("applicant"),
-                NOW,
-                NOW,
-                GOOGLE_EMAIL,
-                NOW,
-            )
-        `when`(identities.findByAccountIdAndProvider(APPLICANT_ACCOUNT_ID, SocialAuthProvider.GOOGLE)).thenReturn(identity)
+        `when`(identities.findMembershipEmail(APPLICANT_ACCOUNT_ID)).thenReturn(LOGIN_EMAIL)
     }
 
     private fun givenLockedApproval(
@@ -416,7 +402,7 @@ class CompanyMembershipRequestDecisionServiceTest {
         const val REQUEST_ID = 50L
         const val ACTOR_MEMBERSHIP_ID = 60L
         const val MEMBERSHIP_ID = 70L
-        val GOOGLE_EMAIL = Email.of("applicant@example.invalid")
+        val LOGIN_EMAIL = Email.of("applicant@example.invalid")
         val NOW: OffsetDateTime = OffsetDateTime.parse("2026-08-26T00:00:00Z")
         val CLOCK: Clock = Clock.fixed(Instant.parse("2026-08-26T00:00:00Z"), ZoneOffset.UTC)
     }

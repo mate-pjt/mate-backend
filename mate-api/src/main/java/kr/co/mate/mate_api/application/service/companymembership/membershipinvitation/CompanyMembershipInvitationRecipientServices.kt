@@ -28,7 +28,6 @@ import kr.co.mate.mate_api.application.port.out.companymembership.membershiprequ
 import kr.co.mate.mate_api.application.port.out.companymembership.result.CompanyPositionRecord
 import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergeAccessQueryPort
 import kr.co.mate.mate_api.domain.account.enums.AccountStatus
-import kr.co.mate.mate_api.domain.auth.enums.SocialAuthProvider
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipInvitationStatus
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermissionPreset
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPositionType
@@ -85,7 +84,7 @@ class CompanyMembershipInvitationPreviewService(
     }
 }
 
-/** 로그인 뒤 이어보기 cookie와 Google 확인 이메일을 다시 검사하고 수락 또는 거절을 한 번에 확정한다. */
+/** 로그인 뒤 이어보기 cookie와 로그인 제공자의 이메일을 다시 검사하고 수락 또는 거절을 한 번에 확정한다. */
 @Service
 class CompanyMembershipInvitationAcceptanceService(
     private val accounts: AccountPort,
@@ -207,8 +206,8 @@ class CompanyMembershipInvitationAcceptanceService(
         }
         if (expectedVersion != null && invitation.version != expectedVersion) stale()
 
-        val identity = identities.findByAccountIdAndProvider(accountId, SocialAuthProvider.GOOGLE)
-        if (identity?.lastVerifiedEmail?.value != invitation.invitedEmail) {
+        // 링크를 가진 사람이 초대받은 이메일의 계정으로 로그인했는지 확인한다. 링크만으로는 수락할 수 없다.
+        if (identities.findMembershipEmail(accountId)?.value != invitation.invitedEmail) {
             throw MateException(CompanyMembershipInvitationErrorCode.GOOGLE_EMAIL_MISMATCH)
         }
         return LockedInvitationHandoff(invitation, handoff)

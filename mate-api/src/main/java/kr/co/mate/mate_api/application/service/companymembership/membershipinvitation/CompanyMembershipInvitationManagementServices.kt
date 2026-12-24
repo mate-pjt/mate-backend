@@ -32,7 +32,6 @@ import kr.co.mate.mate_api.application.port.out.notification.AccountNotification
 import kr.co.mate.mate_api.application.service.companymembership.CompanyMembershipActorLoader
 import kr.co.mate.mate_api.application.service.companymembership.membershipinvitation.event.CompanyMembershipInvitationMailRequestedEvent
 import kr.co.mate.mate_api.domain.account.enums.AccountStatus
-import kr.co.mate.mate_api.domain.auth.enums.SocialAuthProvider
 import kr.co.mate.mate_api.domain.common.vo.Email
 import kr.co.mate.mate_api.domain.companymembership.entity.CompanyMembershipInvitationDraft
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipChangeDecision
@@ -363,9 +362,9 @@ class CompanyMembershipInvitationManagementService(
         }
 
     private fun resolveInvitedAccount(email: Email): AccountRecord? {
-        val matched = identities.findAllByProviderAndVerifiedEmail(SocialAuthProvider.GOOGLE, email)
+        val matched = identities.findAccountIdsByMembershipEmail(email)
         if (matched.size > 1) throw MateException(CompanyMembershipInvitationErrorCode.INVITED_ACCOUNT_AMBIGUOUS)
-        return matched.singleOrNull()?.let { requireActiveAccount(accounts.findById(it.accountId)) }
+        return matched.singleOrNull()?.let { requireActiveAccount(accounts.findById(it)) }
     }
 
     private fun expireSameEmailIfDue(

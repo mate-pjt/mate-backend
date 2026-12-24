@@ -1,9 +1,9 @@
 package kr.co.mate.mate_api.adapter.out.persistence.account
 
+import kr.co.mate.mate_api.adapter.out.persistence.auth.oauth.membershipEmailOf
 import kr.co.mate.mate_api.application.port.out.account.AccountWithdrawalPort
 import kr.co.mate.mate_api.domain.account.enums.AccountStatus
 import kr.co.mate.mate_api.domain.auth.enums.AccountLoginSessionRevokeReason
-import kr.co.mate.mate_api.domain.auth.enums.SocialAuthProvider
 import kr.co.mate.mate_api.domain.businessidentity.BusinessIdentityStatus
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipInvitationMailStatus
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipInvitationStatus
@@ -191,19 +191,12 @@ class AccountWithdrawalPersistenceAdapter(
         accountId: Long,
         now: OffsetDateTime,
     ) {
-        val identities = ACCOUNT_SOCIAL_IDENTITIES
-        val googleEmail =
-            dsl
-                .select(identities.LAST_VERIFIED_EMAIL)
-                .from(identities)
-                .where(identities.ACCOUNT_ID.eq(accountId))
-                .and(identities.PROVIDER.eq(SocialAuthProvider.GOOGLE.name))
         val invitations = COMPANY_MEMBERSHIP_INVITATIONS
         // 연락처 이메일은 타인의 주소일 수 있다. 계정이 아직 지정되지 않은 초대만 인증 이메일로 찾는다.
         val recipient =
             invitations.INVITED_ACCOUNT_ID
                 .eq(accountId)
-                .or(invitations.INVITED_ACCOUNT_ID.isNull.and(invitations.INVITED_EMAIL.eq(googleEmail)))
+                .or(invitations.INVITED_ACCOUNT_ID.isNull.and(invitations.INVITED_EMAIL.eq(membershipEmailOf(DSL.value(accountId)))))
         dsl
             .update(invitations)
             .set(invitations.STATUS, CompanyMembershipInvitationStatus.CANCELED.name)
