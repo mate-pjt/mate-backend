@@ -285,9 +285,14 @@ class CompanyMembershipInvitationManagementServicesTest {
 
     @Test
     fun `계정을 잠그는 사이 로그인 이메일이 바뀌면 이전 이메일과 계정을 묶어 초대하지 않는다`() {
-        givenRegisteredRecipient(inviteeAccount())
-        `when`(identities.findAccountIdsByMembershipEmail(Email.of("invitee@example.com")))
-            .thenReturn(listOf(INVITEE_ACCOUNT_ID), emptyList())
+        // 잠금을 기다리는 동안 로그인이 끝난 상황이다. 잠그기 전에 다시 확인하면 바뀐 이메일을 볼 수 없다.
+        var matched = listOf(INVITEE_ACCOUNT_ID)
+        `when`(identities.findAccountIdsByMembershipEmail(Email.of("invitee@example.com"))).thenAnswer { matched }
+        `when`(accounts.findById(INVITEE_ACCOUNT_ID)).thenReturn(inviteeAccount())
+        `when`(accounts.findByIdForUpdate(INVITEE_ACCOUNT_ID)).thenAnswer {
+            matched = emptyList()
+            inviteeAccount()
+        }
         `when`(membershipTransactions.lockCompany(COMPANY_ID)).thenReturn(true)
         `when`(actors.loadActive(ACTOR_ID)).thenReturn(actor(admin()))
         `when`(positions.findActiveById(COMPANY_ID, POSITION_ID)).thenReturn(customPosition())
