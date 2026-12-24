@@ -35,9 +35,9 @@ class CompanyMembershipActorLoader(
     }
 
     /**
-     * 본인이 회사를 나갈 수 있는 활성 계정·소속인지 확인한다. 구성원 검토 중인 기존 구성원도 나갈 수 있다.
+     * 본인이 회사를 나갈 수 있는 활성 계정·소속인지 확인한다. 구성원 검토 중이면 최초 인증자가 아닌 구성원만 나갈 수 있다.
      * @param accountId 나가기를 요청한 로그인 계정
-     * @throws MateException 계정이 없거나 비활성, 활성 소속이 없거나 다른 회사와 합치는 검토로 나가기가 잠긴 경우
+     * @throws MateException 계정이 없거나 비활성, 활성 소속이 없거나 진행 중인 검토로 나가기가 잠긴 경우
      */
     fun requireCanLeave(accountId: Long) {
         val membership = loadActiveMembership(accountId)
@@ -64,12 +64,17 @@ class CompanyMembershipActorLoader(
         return CompanyMembershipReadActor(membership, state, canLeave(accountId, companyId, state))
     }
 
-    /** 회사 변경이 막힌 구성원은 같은 회사의 구성원 검토일 때만 나갈 수 있다. */
+    /** 구성원 검토는 최초 인증자만 끝낼 수 있어 끝내기 전에는 나갈 수 없고, 회사 변경이 막힌 구성원은 같은 회사의 구성원 검토일 때만 나갈 수 있다. */
     private fun canLeave(
         accountId: Long,
         companyId: Long,
         state: CompanyMergeAccessState,
-    ): Boolean = state != CompanyMergeAccessState.READ_ONLY_MEMBER || mergeAccess.canLeaveDuringMemberReview(accountId, companyId)
+    ): Boolean =
+        when (state) {
+            CompanyMergeAccessState.NORMAL -> true
+            CompanyMergeAccessState.INITIATOR -> false
+            CompanyMergeAccessState.READ_ONLY_MEMBER -> mergeAccess.canLeaveDuringMemberReview(accountId, companyId)
+        }
 
     /** 계정 활성 여부를 먼저 검사한 뒤 종료되지 않은 현재 소속을 읽는다. 없으면 소속 권한 오류로 거절한다. */
     private fun loadActiveMembership(accountId: Long): CompanyMembershipRecord {
