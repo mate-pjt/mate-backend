@@ -1,0 +1,44 @@
+package kr.co.mate.mate_api.application.port.out.bid.analysis
+
+import java.math.BigDecimal
+
+/** 개찰 분석에 필요한 공고 조건, 예비가격, 참여업체를 한 회차만큼 읽는다. */
+fun interface BidOpeningSourcePort {
+    /**
+     * 저장된 값을 고치거나 추정하지 않고 그대로 돌려준다.
+     *
+     * @param bidNoticeId 회차를 소유한 공고 ID
+     * @param bidResultId 분석할 개찰 결과 회차 ID
+     * @return 회차의 저장값. 공고나 회차가 없거나 지워졌거나, 그 공고의 회차가 아니면 null
+     */
+    fun find(
+        bidNoticeId: Long,
+        bidResultId: Long,
+    ): BidOpeningSourceReadModel?
+}
+
+/** 나라장터에서 모은 개찰 회차 하나의 값이다. 아직 받지 못했거나 나라장터가 주지 않은 값은 null이다. */
+data class BidOpeningSourceReadModel(
+    val lowerLimitRate: BigDecimal?,
+    val baseAmount: BigDecimal?,
+    val plannedPrice: BigDecimal?,
+    /** 하한율을 곱하지 않는 공사 보험료 등의 합계. A값이 없는 공고는 0, 있는지 아직 확인하지 못한 공고는 null이다. */
+    val aValue: BigDecimal?,
+    /** 기초금액에 든 순공사원가 */
+    val baseConstructionCost: BigDecimal?,
+    /** 개찰 뒤 공개된, 예정가격에 든 순공사원가 */
+    val plannedConstructionCost: BigDecimal?,
+    /** 예비가격 번호 순서대로 놓은 가격 */
+    val reservePrices: List<BigDecimal>,
+    val participants: List<Participant>,
+) {
+    data class Participant(
+        /** 나라장터 개찰 순위. 탈락했거나 순위가 없는 업체는 null이다. */
+        val openingRank: Int?,
+        val companyName: String?,
+        val ceoName: String?,
+        val bidAmount: BigDecimal?,
+        /** 나라장터가 붙인 판정. 예: 정상, 낙찰하한선 미달, 서류미제출 */
+        val resultRemark: String?,
+    )
+}
