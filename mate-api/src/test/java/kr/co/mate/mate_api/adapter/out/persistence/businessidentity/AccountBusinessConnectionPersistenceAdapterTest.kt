@@ -32,9 +32,13 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
 import java.time.Duration
 import java.time.OffsetDateTime
 import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -48,6 +52,9 @@ class AccountBusinessConnectionPersistenceAdapterTest {
 
     @Autowired
     private lateinit var jdbcTemplate: JdbcTemplate
+
+    @Autowired
+    private lateinit var transactionManager: PlatformTransactionManager
 
     @Autowired
     private lateinit var createUseCase: CreateAccountBusinessConnectionUseCase
@@ -172,6 +179,40 @@ class AccountBusinessConnectionPersistenceAdapterTest {
 
         assertThat(create(insertAccount("closed@example.com"), UUID.randomUUID()))
             .isInstanceOf(AccountBusinessConnectionCreationOutcome.Accepted::class.java)
+    }
+
+    @Test
+    fun `같은 번호의 회사 등록이 끝나기를 기다린 연결 요청은 그 회사를 보고 거절된다`() {
+        val accountId = insertAccount("waiting@example.com")
+        jdbcTemplate.update(
+            "INSERT INTO business_identities(business_number,status,created_at,updated_at) VALUES (?,'UNVERIFIED',?,?)",
+            BUSINESS_NUMBER.value,
+            NOW,
+            NOW,
+        )
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val connection =
+                requireNotNull(
+                    TransactionTemplate(transactionManager).execute {
+                        jdbcTemplate.queryForList(
+                            "SELECT status FROM business_identities WHERE business_number=? FOR UPDATE",
+                            BUSINESS_NUMBER.value,
+                        )
+                        val waiting =
+                            executor.submit<AccountBusinessConnectionCreationOutcome> { create(accountId, UUID.randomUUID()) }
+                        awaitBlockedByCurrentTransaction()
+                        insertCompany(BUSINESS_NUMBER.value)
+                        waiting
+                    },
+                )
+
+            assertThat(connection.get(10, TimeUnit.SECONDS))
+                .isEqualTo(AccountBusinessConnectionCreationOutcome.BusinessAlreadyVerified)
+        } finally {
+            executor.shutdownNow()
+        }
+        assertThat(count("account_business_connections")).isZero()
     }
 
     @Test
@@ -528,6 +569,20 @@ class AccountBusinessConnectionPersistenceAdapterTest {
                 connectedAt = NOW,
             ),
         )
+
+    /** 다른 연결이 지금 transaction의 잠금을 기다리기 시작할 때까지 확인한다. */
+    private fun awaitBlockedByCurrentTransaction() {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (
+            jdbcTemplate.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))",
+                Boolean::class.java,
+            ) != true
+        ) {
+            check(System.nanoTime() < deadline) { "잠금을 기다리는 연결이 없습니다." }
+            Thread.sleep(20)
+        }
+    }
 
     private fun stepIds() = CompanyProfileEnrichmentPolicy.STEP_ORDER.associateWith { UUID.randomUUID() }
 

@@ -102,7 +102,8 @@ class AccountBusinessConnectionPersistenceAdapter(
                         .forUpdate()
                         .fetchOne(BUSINESS_IDENTITIES.STATUS)
                         ?: persistenceError("사업자 identity를 잠글 수 없습니다.")
-                if (identityStatus != BusinessIdentityStatus.UNVERIFIED.name) {
+                // 앞의 확인 뒤 잠금을 기다리는 동안 같은 번호의 회사가 등록됐을 수 있어 잠근 상태에서 다시 확인한다.
+                if (identityStatus != BusinessIdentityStatus.UNVERIFIED.name || tx.hasActiveCompany(command.businessNumber.value)) {
                     return@transactionResult AccountBusinessConnectionCreationOutcome.BusinessAlreadyVerified
                 }
 
