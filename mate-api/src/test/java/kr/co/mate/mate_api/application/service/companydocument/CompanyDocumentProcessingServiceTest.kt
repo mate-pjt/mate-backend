@@ -39,6 +39,22 @@ class CompanyDocumentProcessingServiceTest {
     }
 
     @Test
+    fun `진행 중인 서류를 찾으면 문서 조회와 같은 처리 상태를 돌려주고 없거나 그 사이 삭제됐으면 null이다`() {
+        assertThat(service.getInProgress(ACCOUNT_ID)).isNull()
+        assertThat(persistence.findCommand).isNull()
+
+        persistence.inProgressDocumentId = DOCUMENT_ID
+        assertThat(service.getInProgress(ACCOUNT_ID)).isNull()
+
+        persistence.snapshot = snapshot(CompanyDocumentVersionStatus.OCR_FAILED, NOW.plusHours(1), "ENGINE_UNAVAILABLE")
+        val result = requireNotNull(service.getInProgress(ACCOUNT_ID))
+        assertThat(result.documentId).isEqualTo(DOCUMENT_ID)
+        assertThat(result.canRetry).isTrue()
+        assertThat(persistence.findCommand).isEqualTo(FindCompanyDocumentProcessingCommand(ACCOUNT_ID, DOCUMENT_ID))
+        assertThat(service.getInProgress(ACCOUNT_ID + 1)).isNull()
+    }
+
+    @Test
     fun `발급일 재업로드 실패는 사용자용 코드를 유지하고 같은 object 재시도를 열지 않는다`() {
         persistence.snapshot =
             snapshot(
@@ -287,6 +303,9 @@ class CompanyDocumentProcessingServiceTest {
         var retryOutcome: CompanyDocumentOcrRetryOutcome = CompanyDocumentOcrRetryOutcome.InvalidState
         var findCommand: FindCompanyDocumentProcessingCommand? = null
         var retryCommand: RequestCompanyDocumentOcrRetryPersistenceCommand? = null
+        var inProgressDocumentId: UUID? = null
+
+        override fun findInProgressDocumentId(ownerAccountId: Long): UUID? = inProgressDocumentId.takeIf { ownerAccountId == ACCOUNT_ID }
 
         override fun findCurrentProcessing(command: FindCompanyDocumentProcessingCommand): CompanyDocumentProcessingSnapshot? {
             findCommand = command

@@ -36,6 +36,22 @@ class CompanyDocumentProcessingPersistenceAdapter(
             persistenceError("회사 문서 처리 상태를 조회할 수 없습니다.")
         }
 
+    /** 회사 연결 전 ACTIVE 서류는 계정·종류마다 하나다(uq_company_documents_active_owner_type). */
+    override fun findInProgressDocumentId(ownerAccountId: Long): UUID? =
+        try {
+            dsl
+                .select(COMPANY_DOCUMENTS.ID)
+                .from(COMPANY_DOCUMENTS)
+                .where(COMPANY_DOCUMENTS.OWNER_ACCOUNT_ID.eq(ownerAccountId))
+                .and(COMPANY_DOCUMENTS.DOCUMENT_TYPE.eq(CompanyDocumentType.BUSINESS_REGISTRATION.name))
+                .and(COMPANY_DOCUMENTS.COMPANY_ID.isNull)
+                .and(COMPANY_DOCUMENTS.STATUS.eq(ACTIVE_DOCUMENT_STATUS))
+                .and(COMPANY_DOCUMENTS.DELETED_AT.isNull)
+                .fetchOne(COMPANY_DOCUMENTS.ID)
+        } catch (_: DataAccessException) {
+            persistenceError("진행 중인 회사 문서를 조회할 수 없습니다.")
+        }
+
     override fun requestManualRetry(command: RequestCompanyDocumentOcrRetryPersistenceCommand): CompanyDocumentOcrRetryOutcome =
         try {
             dsl.transactionResult { configuration ->

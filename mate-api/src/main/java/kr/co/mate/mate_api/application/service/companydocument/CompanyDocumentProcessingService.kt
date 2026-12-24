@@ -4,6 +4,7 @@ import kr.co.mate.mate_api.application.port.input.companydocument.BusinessRegist
 import kr.co.mate.mate_api.application.port.input.companydocument.CompanyDocumentProcessingResult
 import kr.co.mate.mate_api.application.port.input.companydocument.GetCompanyDocumentProcessingCommand
 import kr.co.mate.mate_api.application.port.input.companydocument.GetCompanyDocumentProcessingUseCase
+import kr.co.mate.mate_api.application.port.input.companydocument.GetInProgressCompanyDocumentUseCase
 import kr.co.mate.mate_api.application.port.input.companydocument.RetryCompanyDocumentOcrCommand
 import kr.co.mate.mate_api.application.port.input.companydocument.RetryCompanyDocumentOcrResult
 import kr.co.mate.mate_api.application.port.input.companydocument.RetryCompanyDocumentOcrUseCase
@@ -26,6 +27,7 @@ class CompanyDocumentProcessingService(
     private val persistencePort: CompanyDocumentProcessingPersistencePort,
     private val clock: Clock,
 ) : GetCompanyDocumentProcessingUseCase,
+    GetInProgressCompanyDocumentUseCase,
     RetryCompanyDocumentOcrUseCase {
     override fun get(command: GetCompanyDocumentProcessingCommand): CompanyDocumentProcessingResult {
         val snapshot =
@@ -34,6 +36,13 @@ class CompanyDocumentProcessingService(
             ) ?: throw MateException(CompanyDocumentErrorCode.NOT_FOUND)
         return snapshot.toResult(OffsetDateTime.now(clock))
     }
+
+    override fun getInProgress(accountId: Long): CompanyDocumentProcessingResult? =
+        persistencePort
+            .findInProgressDocumentId(accountId)
+            // 두 조회 사이에 다른 기기에서 삭제하면 진행 중인 서류가 없는 것으로 본다.
+            ?.let { persistencePort.findCurrentProcessing(FindCompanyDocumentProcessingCommand(accountId, it)) }
+            ?.toResult(OffsetDateTime.now(clock))
 
     override fun retry(command: RetryCompanyDocumentOcrCommand): RetryCompanyDocumentOcrResult {
         val requestedAt = OffsetDateTime.now(clock)
