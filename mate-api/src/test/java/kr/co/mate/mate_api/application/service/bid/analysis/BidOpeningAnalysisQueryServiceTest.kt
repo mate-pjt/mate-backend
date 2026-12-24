@@ -71,6 +71,22 @@ class BidOpeningAnalysisQueryServiceTest {
     }
 
     @Test
+    fun `기초금액이 작아도 예비가격 평균 비율이 반올림으로 어긋나지 않는다`() {
+        // 합계 15,001원은 평균 1,000.0666…원이라 100.0067%다. 평균을 1,000.07원으로 먼저 반올림하면 100.0070%가 된다.
+        val source =
+            SOURCE.copy(
+                baseAmount = BigDecimal("1000"),
+                plannedPrice = BigDecimal("1000.25"),
+                reservePrices = BidOpeningSample.reservePrices(List(14) { BigDecimal("1000") } + BigDecimal("1001")),
+                participants = listOf(Participant(1, "나", null, BigDecimal("901"), "정상")),
+            )
+
+        val draw = requireNotNull(service(source).getSummary(QUERY).draw)
+
+        assertThat(draw.averageRate).isEqualByComparingTo("100.0067")
+    }
+
+    @Test
     fun `가격이 아닌 이유로 빠진 업체는 경쟁자로 세지 않는다`() {
         val disqualified = Participant(null, "라", null, BigDecimal("90900000"), "적격점수미달")
         val withoutAmount = Participant(null, "마", null, null, "서류미제출")

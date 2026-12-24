@@ -44,7 +44,7 @@ class BidOpeningDetailQueryServiceTest {
     }
 
     @Test
-    fun `구간을 펼치면 예정가격 후보 바로 아래에 그 가격의 1순위 업체가 온다`() {
+    fun `구간을 펼치면 예정가격 후보와 업체를 낮은 금액부터 섞어 돌려준다`() {
         val rows = ladder("101").items
 
         val plannedPrice = (rows[0] as BidOpeningLadderRowResult.PlannedPrice).plannedPrice
@@ -57,6 +57,18 @@ class BidOpeningDetailQueryServiceTest {
         assertThat((rows[1] as BidOpeningLadderRowResult.Company).company.companyName).isEqualTo("나")
         assertThat(rows).hasSize(2)
         assertThat(ladder("100.5").items).isEmpty()
+    }
+
+    @Test
+    fun `1순위 업체가 다음 구간에 있어도 예정가격 후보에 담아 돌려준다`() {
+        // 하한율이 90%라 9,010만 원의 사정률은 100.1111%다. 1억 원이 뽑히면 1순위지만 100.0% 구간에는 없다.
+        val outsideZone = Participant(null, "다음 구간", null, BigDecimal("90100000"), "낙찰하한선 미달")
+        val source = SOURCE.copy(participants = SOURCE.participants.filter { it.companyName != "가" } + outsideZone)
+
+        val plannedPrice = (ladder("100", source).items.single() as BidOpeningLadderRowResult.PlannedPrice).plannedPrice
+
+        assertThat(plannedPrice.firstPlaceAmount).isEqualByComparingTo("90100000")
+        assertThat(plannedPrice.firstPlaceCompanyName).isEqualTo("다음 구간")
     }
 
     @Test
@@ -96,6 +108,7 @@ class BidOpeningDetailQueryServiceTest {
         assertThat(other.price).isEqualByComparingTo("100000000")
         assertThat(other.isActual).isFalse()
         assertThat(other.minimumAmount).isEqualByComparingTo("90000000")
+        assertThat(other.firstPlaceCompanyCount).isEqualTo(1)
         assertThat(other.firstPlaceCompanyName).isEqualTo("가")
         assertThat(actual.isActual).isTrue()
         assertThat(actual.firstPlaceCompanyName).isEqualTo("나")
@@ -109,6 +122,19 @@ class BidOpeningDetailQueryServiceTest {
         val outcome = service(source).getDrawOutcome(BidDrawOutcomeQuery(QUERY, listOf(1, 2, 3, 4)))
 
         assertThat(outcome.firstPlaceAmount).isNull()
+        assertThat(outcome.firstPlaceCompanyCount).isZero()
+        assertThat(outcome.firstPlaceCompanyName).isNull()
+    }
+
+    @Test
+    fun `1순위 금액을 여러 업체가 냈으면 한 곳으로 정하지 않고 업체 수를 알려 준다`() {
+        val sameAmount = Participant(null, "가와 같은 금액", null, BigDecimal("90000000"), "낙찰하한선 미달")
+        val source = SOURCE.copy(participants = SOURCE.participants + sameAmount)
+
+        val outcome = service(source).getDrawOutcome(BidDrawOutcomeQuery(QUERY, listOf(1, 2, 3, 4)))
+
+        assertThat(outcome.firstPlaceAmount).isEqualByComparingTo("90000000")
+        assertThat(outcome.firstPlaceCompanyCount).isEqualTo(2)
         assertThat(outcome.firstPlaceCompanyName).isNull()
     }
 
@@ -145,8 +171,10 @@ class BidOpeningDetailQueryServiceTest {
         size: Int = 20,
     ) = service(SOURCE).getCompanies(BidOpeningCompanyPageQuery(QUERY, sort, page, size))
 
-    private fun ladder(fromRate: String?) =
-        service(SOURCE).getLadder(BidOpeningLadderPageQuery(QUERY, fromRate?.let(::BigDecimal), page = 0, size = 20))
+    private fun ladder(
+        fromRate: String?,
+        source: BidOpeningSourceReadModel = SOURCE,
+    ) = service(source).getLadder(BidOpeningLadderPageQuery(QUERY, fromRate?.let(::BigDecimal), page = 0, size = 20))
 
     private fun amountOutcome(
         amount: String?,

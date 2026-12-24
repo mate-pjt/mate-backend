@@ -107,6 +107,7 @@ class BidOpeningAnalysisControllerTest {
             .perform(get("$PATH/ladder?fromRate=101.0&size=30"))
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.data.rows[0].plannedPrice.isActual").value(true))
+            .andExpect(jsonPath("$.data.rows[0].plannedPrice.firstPlaceCompanyCount").value(1))
             .andExpect(jsonPath("$.data.rows[0].plannedPrice.firstPlaceCompanyName").value("나 업체"))
             .andExpect(jsonPath("$.data.rows[0].company").isEmpty)
             .andExpect(jsonPath("$.data.rows[1].plannedPrice").isEmpty)
@@ -170,6 +171,7 @@ class BidOpeningAnalysisControllerTest {
                 isActual = true,
                 minimumAmount = BigDecimal("90900000"),
                 firstPlaceAmount = BigDecimal("90900000"),
+                firstPlaceCompanyCount = 1,
                 firstPlaceCompanyName = "나 업체",
             )
         val DRAW =

@@ -42,6 +42,7 @@ data class BidPlannedPriceResponse(
     val isActual: Boolean,
     val minimumAmount: BigDecimal,
     val firstPlaceAmount: BigDecimal?,
+    val firstPlaceCompanyCount: Int,
     val firstPlaceCompanyName: String?,
 )
 
@@ -96,10 +97,19 @@ fun BidOpeningPageResult<BidOpeningLadderRowResult>.toLadderPageResponse() =
  * 예정가격 하나의 결과를 HTTP 응답으로 옮긴다.
  *
  * @receiver 추첨으로 나올 수 있는 예정가격과 그때의 1순위
- * @return 1순위가 없으면 금액과 업체명이 null인 응답
+ * @return 1순위가 없으면 금액과 업체명이 null이고, 같은 금액을 낸 업체가 여러 곳이면 업체명만 null인 응답
  */
 fun BidPlannedPriceResult.toResponse() =
-    BidPlannedPriceResponse(price, rate, combinationCount, isActual, minimumAmount, firstPlaceAmount, firstPlaceCompanyName)
+    BidPlannedPriceResponse(
+        price = price,
+        rate = rate,
+        combinationCount = combinationCount,
+        isActual = isActual,
+        minimumAmount = minimumAmount,
+        firstPlaceAmount = firstPlaceAmount,
+        firstPlaceCompanyCount = firstPlaceCompanyCount,
+        firstPlaceCompanyName = firstPlaceCompanyName,
+    )
 
 /**
  * 금액을 바꿔 본 결과를 HTTP 응답으로 옮긴다.

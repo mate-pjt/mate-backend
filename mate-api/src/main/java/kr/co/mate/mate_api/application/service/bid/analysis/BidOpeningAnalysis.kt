@@ -37,6 +37,7 @@ internal class BidOpeningAnalysis(
     private val draw = ReservePriceDraw(reservePrices.map { it.price })
     private val calculation = BidOpeningCalculation(rule, draw, competitors.mapNotNull { it.bidAmount })
     private val minimumAmount = calculation.minimumAmountOf(plannedPrice)
+    private val actualCandidate = draw.actualCandidateOf(plannedPrice, reservePrices.filter { it.isDrawn }.map { it.price })
 
     /** 개찰 순위 순서로 세운 업체. 순위가 없는 업체는 탈락선에 가까운 순서로 뒤에 온다. */
     private val companiesByRank: List<BidOpeningCompanyResult> = rankCompanies()
@@ -98,7 +99,7 @@ internal class BidOpeningAnalysis(
 
     /** @return 예비가격 15개와, 나올 수 있던 가격들 사이에서 실제 예정가격이 놓인 자리 */
     fun reservePriceDraw(): BidReservePriceDrawResult {
-        val position = draw.positionOf(plannedPrice)
+        val actualPrice = actualCandidate?.price ?: plannedPrice
         return BidReservePriceDrawResult(
             reservePrices =
                 reservePrices.map {
@@ -110,12 +111,9 @@ internal class BidOpeningAnalysis(
                         it.drawCount,
                     )
                 },
-            averageRate =
-                calculation.priceRateOf(
-                    reservePrices.sumOf { it.price }.divide(reservePrices.size.toBigDecimal(), 2, RoundingMode.HALF_UP),
-                ),
-            lowerCombinationCount = position.lowerCombinationCount,
-            sameCombinationCount = position.sameCombinationCount,
+            averageRate = calculation.averageRateOf(reservePrices.map { it.price }),
+            lowerCombinationCount = draw.candidates.filter { it.price < actualPrice }.sumOf { it.combinationCount },
+            sameCombinationCount = actualCandidate?.combinationCount ?: 0,
             lowestRate = calculation.priceRateOf(draw.candidates.first().price),
             highestRate = calculation.priceRateOf(draw.candidates.last().price),
         )
@@ -199,19 +197,19 @@ internal class BidOpeningAnalysis(
         return resultOf(calculation.outcomes.first { it.candidate.price == price })
     }
 
-    private fun resultOf(outcome: PlannedPriceOutcome) =
-        BidPlannedPriceResult(
+    private fun resultOf(outcome: PlannedPriceOutcome): BidPlannedPriceResult {
+        val firstPlaceCompanies = companiesByRank.filter { outcome.firstPlaceAmount?.compareTo(it.bidAmount) == 0 }
+        return BidPlannedPriceResult(
             price = outcome.candidate.price,
             rate = calculation.priceRateOf(outcome.candidate.price),
             combinationCount = outcome.candidate.combinationCount,
-            isActual = outcome.candidate.isSamePrice(plannedPrice),
+            isActual = outcome.candidate == actualCandidate,
             minimumAmount = outcome.minimumAmount,
             firstPlaceAmount = outcome.firstPlaceAmount,
-            firstPlaceCompanyName =
-                outcome.firstPlaceAmount?.let { amount ->
-                    companiesByRank.first { it.bidAmount.compareTo(amount) == 0 }.companyName
-                },
+            firstPlaceCompanyCount = firstPlaceCompanies.size,
+            firstPlaceCompanyName = firstPlaceCompanies.singleOrNull()?.companyName,
         )
+    }
 
     private fun rankCompanies(): List<BidOpeningCompanyResult> {
         val companies = competitors.map { it.toCompany() }

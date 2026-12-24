@@ -21,7 +21,8 @@ interface BidOpeningDetailQueryUseCase {
     /**
      * 사정률 0.1%p 구간 하나에 든 예정가격 후보와 업체를 낮은 금액부터 한 쪽씩 돌려준다.
      *
-     * 예정가격 후보는 그 가격의 탈락선 자리에 놓는다. 그래서 후보 줄 아래에서 처음 만나는 업체가 그 가격이 뽑혔을 때의 1순위다.
+     * 예정가격 후보는 그 가격의 탈락선 자리에 놓는다. 그 가격이 뽑혔을 때의 1순위는 줄 순서가 아니라 후보에 담긴 1순위 금액과 업체로
+     * 판단한다. 1순위 업체가 다음 구간에 있어 이 목록에 없을 수 있기 때문이다.
      *
      * @param query 회차, 구간의 시작 비율, 쪽
      * @return 구간 한 쪽. 후보도 업체도 없는 구간은 비어 있다.
@@ -120,7 +121,9 @@ data class BidPlannedPriceResult(
     val minimumAmount: BigDecimal,
     /** 이 가격일 때의 1순위 금액. 탈락선과 예정가격 사이에 아무도 없으면 null이다. */
     val firstPlaceAmount: BigDecimal?,
-    /** 1순위 금액을 낸 업체. 여러 곳이면 실제 개찰 순위가 앞선 업체다. */
+    /** 1순위 금액을 낸 업체 수. 2 이상이면 나라장터가 추첨으로 한 곳을 고르고, 1순위가 없으면 0이다. */
+    val firstPlaceCompanyCount: Int,
+    /** 1순위 금액을 낸 업체가 한 곳일 때 그 이름. 여러 곳이면 누가 1순위인지 정해지지 않아 null이다. */
     val firstPlaceCompanyName: String?,
 )
 

@@ -26,16 +26,22 @@ class ReservePriceDrawTest {
     }
 
     @Test
-    fun `실제 예정가격보다 낮은 조합과 같은 조합을 센다`() {
-        val draw = ReservePriceDraw(List(14) { BigDecimal("100") } + BigDecimal("104"))
+    fun `공개된 예정가격과 똑같은 후보가 있으면 0_01원 옆의 후보는 실제로 뽑힌 후보가 아니다`() {
+        val draw = ReservePriceDraw(List(14) { BigDecimal("100.00") } + BigDecimal("100.01"))
 
-        assertThat(
-            draw.positionOf(BigDecimal("101")),
-        ).isEqualTo(PlannedPricePosition(lowerCombinationCount = 1001, sameCombinationCount = 364))
-        // 공개된 예비가격이 반올림돼 0.01원 어긋나도 같은 가격으로 본다.
-        assertThat(
-            draw.positionOf(BigDecimal("100.01")),
-        ).isEqualTo(PlannedPricePosition(lowerCombinationCount = 0, sameCombinationCount = 1001))
+        assertThat(draw.actualCandidateOf(BigDecimal("100"), drawnPrices = emptyList())).isEqualTo(draw.candidates.first())
+        assertThat(draw.actualCandidateOf(BigDecimal("100.01"), drawnPrices = emptyList())).isEqualTo(draw.candidates.last())
+    }
+
+    @Test
+    fun `똑같은 후보가 없으면 뽑힌 네 예비가격의 평균에서 0_01원까지 어긋난 것을 받아들인다`() {
+        val prices = List(14) { BigDecimal("100") } + BigDecimal("104")
+        val drawn = prices.takeLast(4)
+        val draw = ReservePriceDraw(prices)
+
+        assertThat(draw.actualCandidateOf(BigDecimal("101.01"), drawn)).isEqualTo(PlannedPriceCandidate(BigDecimal("101.00"), 364))
+        assertThat(draw.actualCandidateOf(BigDecimal("101.02"), drawn)).isNull()
+        assertThat(draw.actualCandidateOf(BigDecimal("101.01"), drawn.take(2))).isNull()
     }
 
     @Test

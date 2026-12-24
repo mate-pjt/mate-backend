@@ -9,26 +9,6 @@ data class PlannedPriceCandidate(
     val price: BigDecimal,
     /** 1,365개 조합 중 이 가격이 되는 조합 수 */
     val combinationCount: Int,
-) {
-    /**
-     * 나라장터가 공개한 예정가격이 이 후보인지 본다.
-     *
-     * 나라장터가 더 긴 소수를 줄여 공개한 예비가격은 평균이 예정가격과 0.01원 어긋날 수 있어, 그 차이까지는 같은 가격으로 본다.
-     *
-     * @param plannedPrice 공개된 예정가격(원)
-     * @return 같은 가격이면 true
-     */
-    fun isSamePrice(plannedPrice: BigDecimal): Boolean = (price - plannedPrice).abs() <= PRICE_UNIT
-
-    private companion object {
-        private val PRICE_UNIT = BigDecimal("0.01")
-    }
-}
-
-/** 실제 예정가격이 1,365개 조합에서 놓인 자리다. 나머지 조합은 모두 실제보다 높은 가격이 된다. */
-data class PlannedPricePosition(
-    val lowerCombinationCount: Int,
-    val sameCombinationCount: Int,
 )
 
 /**
@@ -54,18 +34,24 @@ class ReservePriceDraw(
     }
 
     /**
-     * 실제 예정가격보다 낮은 조합과 똑같은 조합을 센다.
+     * 실제로 뽑힌 후보를 찾는다.
+     *
+     * 공개된 예정가격과 똑같은 후보가 먼저다. 나라장터가 더 긴 소수를 줄여 공개한 예비가격은 평균이 예정가격과 0.01원 어긋날 수
+     * 있어, 똑같은 후보가 없을 때만 뽑힌 네 예비가격의 평균으로 찾는다.
      *
      * @param plannedPrice 나라장터가 공개한 예정가격(원)
-     * @return 실제보다 낮은 조합 수와 똑같은 조합 수
+     * @param drawnPrices 뽑혔다고 공개된 예비가격
+     * @return 실제로 뽑힌 후보. 뽑힌 예비가격이 네 개가 아니거나 평균이 0.01원보다 크게 어긋나면 null이다.
      */
-    fun positionOf(plannedPrice: BigDecimal): PlannedPricePosition {
-        val (same, different) = candidates.partition { it.isSamePrice(plannedPrice) }
-        return PlannedPricePosition(
-            lowerCombinationCount = different.filter { it.price < plannedPrice }.sumOf { it.combinationCount },
-            sameCombinationCount = same.sumOf { it.combinationCount },
-        )
-    }
+    fun actualCandidateOf(
+        plannedPrice: BigDecimal,
+        drawnPrices: List<BigDecimal>,
+    ): PlannedPriceCandidate? =
+        candidates.find { it.price.compareTo(plannedPrice) == 0 }
+            ?: drawnPrices
+                .takeIf { it.size == DRAWN_COUNT }
+                ?.let { drawn -> candidates.find { it.price == plannedPriceOf(drawn) } }
+                ?.takeIf { (it.price - plannedPrice).abs() <= PRICE_UNIT }
 
     companion object {
         /** 예비가격 수 */
@@ -78,6 +64,7 @@ class ReservePriceDraw(
         const val COMBINATION_COUNT = 1365
 
         private const val PRICE_SCALE = 2
+        private val PRICE_UNIT = BigDecimal("0.01")
 
         /**
          * 뽑힌 예비가격 네 개의 평균을 나라장터처럼 0.01원 단위로 올린다.
