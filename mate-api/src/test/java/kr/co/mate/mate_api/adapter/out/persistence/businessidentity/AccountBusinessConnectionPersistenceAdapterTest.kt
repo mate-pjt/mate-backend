@@ -166,6 +166,15 @@ class AccountBusinessConnectionPersistenceAdapterTest {
     }
 
     @Test
+    fun `탈퇴로 닫힌 회사의 사업자번호는 다시 연결할 수 있다`() {
+        val companyId = insertCompany("1234567891")
+        jdbcTemplate.update("UPDATE companies SET deleted_at=now() WHERE id=?", companyId)
+
+        assertThat(create(insertAccount("closed@example.com"), UUID.randomUUID()))
+            .isInstanceOf(AccountBusinessConnectionCreationOutcome.Accepted::class.java)
+    }
+
+    @Test
     fun `뒤 등록순 representative가 앞 등록순 non-representative보다 주력업종으로 우선한다`() {
         val firstIndustry = insertIndustry("1440", "앞 일반 업종")
         val representativeIndustry = insertIndustry("4991", "뒤 대표 업종")
