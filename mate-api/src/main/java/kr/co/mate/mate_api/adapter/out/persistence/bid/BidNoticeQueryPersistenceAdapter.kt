@@ -11,6 +11,7 @@ import kr.co.mate.mate_api.adapter.out.persistence.bid.publiclist.PublicBidNotic
 import kr.co.mate.mate_api.adapter.out.persistence.bid.publiclist.PublicBidNoticeLatestResultRowSource
 import kr.co.mate.mate_api.adapter.out.persistence.bid.publiclist.PublicBidNoticeLatestResultRows
 import kr.co.mate.mate_api.adapter.out.persistence.bid.publiclist.PublicBidNoticeListRowQuerySpecFactory
+import kr.co.mate.mate_api.adapter.out.persistence.bid.publiclist.PublicBidNoticeResultCandidates
 import kr.co.mate.mate_api.adapter.out.persistence.bid.restriction.BidNoticeParticipationRegionCurrentPublicationReader
 import kr.co.mate.mate_api.adapter.out.persistence.bid.restriction.toParticipationRegionDisplayName
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListView
@@ -48,6 +49,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_SOURCE_PA
 import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_COLLECTION_RUN_NOTICES
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
+import org.jooq.Condition
 import org.jooq.DSLContext
 import org.jooq.Field
 import org.jooq.Record
@@ -226,20 +228,16 @@ class BidNoticeQueryPersistenceAdapter(
         if (query.view == BidNoticeListView.ALL) {
             return findAllPage(query)
         }
+        if (query.view == BidNoticeListView.RESULT) {
+            return findResultPage(query)
+        }
         val classificationRows = classificationRowSource.create()
-        val latestResultRows =
-            if (query.view == BidNoticeListView.RESULT) {
-                publicLatestResultRowSource.create()
-            } else {
-                null
-            }
-        val displayRows = publicDisplayRows(classificationRows, latestResultRows)
-        val condition = publicRowQuerySpecFactory.condition(query, classificationRows, latestResultRows)
+        val condition = publicRowQuerySpecFactory.condition(query, classificationRows)
         val totalElements =
             dsl
                 .selectCount()
                 .from(BID_NOTICES)
-                .join(displayRows)
+                .join(classificationRows.table)
                 .on(classificationRows.bidNoticeId.eq(BID_NOTICES.ID))
                 .where(condition)
                 .fetchOne(0, Long::class.java) ?: 0L
@@ -247,17 +245,16 @@ class BidNoticeQueryPersistenceAdapter(
             dsl
                 .select(
                     readFields() +
-                        buildList {
-                            add(classificationRows.bidClsfcNo)
-                            add(classificationRows.knownClassificationCount)
-                            add(classificationRows.baseAmount)
-                            latestResultRows?.let { addAll(it.readFields()) }
-                        },
+                        listOf(
+                            classificationRows.bidClsfcNo,
+                            classificationRows.knownClassificationCount,
+                            classificationRows.baseAmount,
+                        ),
                 ).from(noticesWithAmounts())
-                .join(displayRows)
+                .join(classificationRows.table)
                 .on(classificationRows.bidNoticeId.eq(BID_NOTICES.ID))
                 .where(condition)
-                .orderBy(publicRowQuerySpecFactory.orderFields(query, classificationRows, latestResultRows))
+                .orderBy(publicRowQuerySpecFactory.orderFields(query, classificationRows))
                 .limit(query.noticeQuery.size)
                 .offset(query.noticeQuery.offset)
                 .fetch()
@@ -268,9 +265,73 @@ class BidNoticeQueryPersistenceAdapter(
             classificationRows.bidClsfcNo,
             classificationRows.knownClassificationCount,
             classificationRows.baseAmount,
+            null,
+        )
+    }
+
+    /** 결과 목록은 페이지에 들어갈 결과를 먼저 정하고, 그 결과에만 공고 본문과 분류, 1순위 업체를 연결한다. */
+    private fun findResultPage(query: PublicBidNoticeListRowPageQuery): PublicBidNoticeListRowPageReadModel {
+        val noticeQuery = query.noticeQuery
+        val candidates =
+            publicLatestResultRowSource.candidates(
+                publicRowQuerySpecFactory.resultNoticeCondition(query),
+                publicRowQuerySpecFactory.resultNoticeKeywordCondition(query),
+            )
+        val condition = publicRowQuerySpecFactory.resultCondition(query, candidates)
+        // 후보를 두 번 만들지 않도록 전체 건수를 페이지와 함께 센다.
+        val total = DSL.count().over()
+        val page =
+            dsl
+                .select(candidates.bidNoticeId, candidates.bidResultId, total)
+                .from(candidates.table)
+                .where(condition)
+                .orderBy(
+                    publicRowQuerySpecFactory.resultOrderFields(candidates.openAt, candidates.bidNoticeId, candidates.displayRowKey),
+                ).limit(noticeQuery.size)
+                .offset(noticeQuery.offset)
+                .fetch()
+        if (page.isEmpty()) {
+            // 마지막 페이지를 넘긴 요청은 함께 센 건수를 돌려받을 행이 없어 따로 센다.
+            val totalElements = if (noticeQuery.offset == 0) 0L else countResultRows(candidates, condition)
+            return PublicBidNoticeListRowPageReadModel(emptyList(), noticeQuery.page, noticeQuery.size, totalElements)
+        }
+        val classificationRows = classificationRowSource.create(page.mapTo(linkedSetOf()) { it[candidates.bidNoticeId] })
+        val latestResultRows = publicLatestResultRowSource.create(page.mapTo(linkedSetOf()) { it[candidates.bidResultId] })
+        val rows =
+            dsl
+                .select(
+                    readFields() +
+                        listOf(
+                            classificationRows.bidClsfcNo,
+                            classificationRows.knownClassificationCount,
+                            classificationRows.baseAmount,
+                        ) + latestResultRows.readFields(),
+                ).from(noticesWithAmounts())
+                .join(resultDisplayRows(classificationRows, latestResultRows))
+                .on(classificationRows.bidNoticeId.eq(BID_NOTICES.ID))
+                .orderBy(
+                    publicRowQuerySpecFactory.resultOrderFields(latestResultRows.openAt, BID_NOTICES.ID, classificationRows.bidClsfcNo),
+                ).fetch()
+        return publicPage(
+            query,
+            rows,
+            page.first()[total].toLong(),
+            classificationRows.bidClsfcNo,
+            classificationRows.knownClassificationCount,
+            classificationRows.baseAmount,
             latestResultRows,
         )
     }
+
+    private fun countResultRows(
+        candidates: PublicBidNoticeResultCandidates,
+        condition: Condition,
+    ): Long =
+        dsl
+            .selectCount()
+            .from(candidates.table)
+            .where(condition)
+            .fetchOne(0, Long::class.java) ?: 0L
 
     /** 전체 목록은 표시할 분류 행을 먼저 확정해 해당 페이지에만 공고 본문과 추가 정보를 연결한다. */
     private fun findAllPage(query: PublicBidNoticeListRowPageQuery): PublicBidNoticeListRowPageReadModel {
@@ -384,27 +445,25 @@ class BidNoticeQueryPersistenceAdapter(
             ).leftJoin(BID_NOTICE_A_VALUES)
             .on(BID_NOTICE_A_VALUES.BID_NOTICE_ID.eq(BID_NOTICES.ID))
 
-    /** RESULT일 때만 분류 행과 최신 결과 행을 먼저 결합해 count와 page가 같은 집합을 보게 한다. */
-    private fun publicDisplayRows(
+    /** 분류 행마다 같은 공고, 같은 분류의 최신 결과를 연결한다. 공사처럼 분류가 없는 행은 공고 단위 결과와 연결한다. */
+    private fun resultDisplayRows(
         classificationRows: BidNoticeClassificationRows,
-        latestResultRows: PublicBidNoticeLatestResultRows?,
+        latestResultRows: PublicBidNoticeLatestResultRows,
     ): Table<out Record> =
-        latestResultRows?.let { result ->
-            classificationRows.table
-                .join(result.table)
-                .on(
-                    result.bidNoticeId
-                        .eq(classificationRows.bidNoticeId)
-                        .and(
-                            result.displayRowKey.eq(
-                                DSL.coalesce(
-                                    classificationRows.bidClsfcNo,
-                                    DSL.inline(PublicBidNoticeLatestResultRowSource.NOTICE_ROW_KEY),
-                                ),
+        classificationRows.table
+            .join(latestResultRows.table)
+            .on(
+                latestResultRows.bidNoticeId
+                    .eq(classificationRows.bidNoticeId)
+                    .and(
+                        latestResultRows.displayRowKey.eq(
+                            DSL.coalesce(
+                                classificationRows.bidClsfcNo,
+                                DSL.inline(PublicBidNoticeLatestResultRowSource.NOTICE_ROW_KEY),
                             ),
                         ),
-                )
-        } ?: classificationRows.table
+                    ),
+            )
 
     private fun PublicBidNoticeLatestResultRows.readFields() =
         listOf(

@@ -83,18 +83,6 @@ fun BidNoticeListSourcePayloadIngestCommand.positivePageNoOrNull(): Int? {
     return pageNoText.takeIf(POSITIVE_PAGE_NO_PATTERN::matches)?.toInt()
 }
 
-/** 원문 JSON의 item 모양을 해석하지 않고 전달받은 item 개수만 계산한다. */
-fun BidNoticeListSourcePayloadIngestCommand.calculateItemCount(): Int {
-    val items = payloadJson.path("response").path("body").path("items")
-    val item = items.path("item")
-    return when {
-        item.isArray -> item.size()
-        item.isObject -> 1
-        items.isArray -> items.size()
-        else -> 0
-    }
-}
-
 /** 저장된 원문 ID와 공통 Job 상태를 기존 HTTP 응답 계약으로 변환한다. */
 fun BidNoticeListSourcePayloadResult.toIngestResult(job: NaraSourcePayloadJobInsertResult): BidNoticeListSourcePayloadIngestResult =
     BidNoticeListSourcePayloadIngestResult(
