@@ -114,6 +114,32 @@ class BrowserSessionTransactionServiceTest {
     }
 
     @Test
+    fun `직전 토큰이 겹쳐 오면 세션을 끊지 않고 이미 발급한 새 토큰을 다시 돌려준다`() {
+        `when`(sessions.findByIdForUpdate(SESSION_ID))
+            .thenReturn(session(digest = REPLACEMENT_DIGEST, lastRefreshedAt = NOW.minusSeconds(30)))
+        `when`(secrets.matchesRefreshTokenDigest(REPLACEMENT_DIGEST, REPLACEMENT_DIGEST)).thenReturn(true)
+        `when`(issuer.issue(anyAccessIssue())).thenReturn(IssuedAccessToken(ACCESS_TOKEN, NOW.plusMinutes(30)))
+
+        val outcome = service.refresh(preparedRefresh())
+
+        assertThat(outcome).isInstanceOf(BrowserRefreshOutcome.Succeeded::class.java)
+        assertThat((outcome as BrowserRefreshOutcome.Succeeded).result.refreshToken.value).isEqualTo(RAW_REPLACEMENT)
+        verify(sessions, never()).update(anyUpdate())
+    }
+
+    @Test
+    fun `30초가 지난 뒤 다시 온 직전 토큰은 재사용으로 보고 세션을 끊는다`() {
+        `when`(sessions.findByIdForUpdate(SESSION_ID))
+            .thenReturn(session(digest = REPLACEMENT_DIGEST, lastRefreshedAt = NOW.minusSeconds(31)))
+        `when`(secrets.matchesRefreshTokenDigest(REPLACEMENT_DIGEST, REPLACEMENT_DIGEST)).thenReturn(true)
+
+        assertThat(service.refresh(preparedRefresh())).isEqualTo(BrowserRefreshOutcome.RefreshTokenMismatch)
+
+        assertThat(captureUpdate().revokeReason).isEqualTo(AccountLoginSessionRevokeReason.REFRESH_TOKEN_MISMATCH)
+        verifyNoInteractions(issuer, memberships)
+    }
+
+    @Test
     fun `replaced session returns replaced outcome without comparing digest`() {
         `when`(sessions.findByIdForUpdate(SESSION_ID))
             .thenReturn(
@@ -260,6 +286,7 @@ class BrowserSessionTransactionServiceTest {
         accountId: Long = ACCOUNT_ID,
         digest: String? = STORED_DIGEST,
         refreshExpiresAt: OffsetDateTime = ABSOLUTE_EXPIRY,
+        lastRefreshedAt: OffsetDateTime = NOW.minusMinutes(1),
         revokedAt: OffsetDateTime? = null,
         reason: AccountLoginSessionRevokeReason? = null,
         replacedBy: UUID? = null,
@@ -270,7 +297,7 @@ class BrowserSessionTransactionServiceTest {
             clientType = AuthClientType.WEB,
             refreshTokenDigest = digest,
             refreshExpiresAt = refreshExpiresAt,
-            lastRefreshedAt = NOW.minusMinutes(1),
+            lastRefreshedAt = lastRefreshedAt,
             revokedAt = revokedAt,
             revokeReason = reason,
             replacedBySessionId = replacedBy,
