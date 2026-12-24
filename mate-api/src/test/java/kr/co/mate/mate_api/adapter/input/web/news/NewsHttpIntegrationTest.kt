@@ -380,6 +380,21 @@ class NewsHttpIntegrationTest {
     }
 
     @Test
+    fun publicationOlderThanOneDayIsNotAnnounced() {
+        publish(draft("NOTICE", "하루 지난 소식"))
+        clock.current.set(clock.instant().plusSeconds(24 * 60 * 60))
+        val recent = draft("NOTICE", "방금 발행한 소식")
+        publish(recent)
+
+        assertThat(newsAlerts.processNext()).isTrue()
+        assertThat(newsAlerts.processNext()).isFalse()
+
+        assertThat(countDispatches()).isEqualTo(1)
+        assertThat(jdbc.queryForObject("SELECT article_id FROM mate_news_notification_outbox WHERE state = 'ACCEPTED'", Long::class.java))
+            .isEqualTo(recent)
+    }
+
+    @Test
     fun transientDispatchFailureWaitsTenSecondsAndConflictingReplayStopsProcessing() {
         val id = draft("NOTICE", "재시도 검증")
         publish(id)

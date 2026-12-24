@@ -15,7 +15,14 @@ import kr.co.mate.mate_api.application.port.out.businessverification.FailBusines
 import kr.co.mate.mate_api.application.port.out.businessverification.FailExhaustedBusinessVerificationLeaseCommand
 import kr.co.mate.mate_api.application.port.out.businessverification.RecoverOrphanedBusinessVerificationCommand
 import kr.co.mate.mate_api.application.port.out.businessverification.ScheduleBusinessVerificationRetryCommand
+import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentDeletionOutcome
+import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentDeletionPersistencePort
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentProcessingPersistencePort
+import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentReplacementOutcome
+import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentReplacementPersistencePort
+import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentReplacementSaveCommand
+import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentStorageLocation
+import kr.co.mate.mate_api.application.port.out.companydocument.DeleteCompanyDocumentPersistenceCommand
 import kr.co.mate.mate_api.application.port.out.companydocument.FindCompanyDocumentProcessingCommand
 import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegistrationProposalQueryPort
 import kr.co.mate.mate_api.application.port.out.companyregistration.FindOwnedCompanyRegistrationProposalQuery
@@ -27,6 +34,7 @@ import kr.co.mate.mate_api.domain.businessverification.NaraCompanyProposal
 import kr.co.mate.mate_api.domain.businessverification.NaraIndustryCandidate
 import kr.co.mate.mate_api.domain.businessverification.NtsBusinessStatusEvidence
 import kr.co.mate.mate_api.domain.businessverification.NtsValidationEvidence
+import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentUpload
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalReadState
 import kr.co.mate.mate_api.support.companymembership.insertCompanyMembershipFixture
 import org.assertj.core.api.Assertions.assertThat
@@ -62,6 +70,12 @@ class BusinessRegistrationVerificationPersistenceAdapterTest {
 
     @Autowired
     private lateinit var processingPort: CompanyDocumentProcessingPersistencePort
+
+    @Autowired
+    private lateinit var replacementPort: CompanyDocumentReplacementPersistencePort
+
+    @Autowired
+    private lateinit var deletionPort: CompanyDocumentDeletionPersistencePort
 
     @Autowired
     private lateinit var proposalQueryPort: CompanyRegistrationProposalQueryPort
@@ -370,6 +384,44 @@ class BusinessRegistrationVerificationPersistenceAdapterTest {
                 FIRST_INDUSTRY_CODE,
             ),
         ).isEqualTo("금속·창호·지붕·건축물조립공사업")
+    }
+
+    @Test
+    fun `회사 확인을 기다리는 서류도 소유자만 id 없이 찾고 교체하거나 삭제해 다시 시작할 수 있다`() {
+        completeAccepted(registeredProposal())
+        assertThat(versionStatus()).isEqualTo("COMPANY_CONFIRMATION_REQUIRED")
+
+        assertThat(processingPort.findInProgressProcessing(fixture.accountId)?.documentId).isEqualTo(fixture.documentId)
+        assertThat(processingPort.findInProgressProcessing(fixture.accountId)?.proposalId).isEqualTo(RESULT_ID)
+        assertThat(processingPort.findInProgressProcessing(fixture.accountId + 1)).isNull()
+        val versionId = UUID.randomUUID()
+        val now = OffsetDateTime.now()
+        val replacement =
+            replacementPort.createOrFindCandidate(
+                CompanyDocumentReplacementSaveCommand(
+                    documentId = fixture.documentId,
+                    versionId = versionId,
+                    replacesVersionId = fixture.versionId,
+                    uploaderAccountId = fixture.accountId,
+                    idempotencyKey = UUID.randomUUID(),
+                    upload = CompanyDocumentUpload.of("BUSINESS_REGISTRATION", "next.pdf", "application/pdf", 1024, SHA256),
+                    storageLocation =
+                        CompanyDocumentStorageLocation(
+                            "private-bucket",
+                            "quarantine/company-documents/2020/08/${fixture.documentId}/$versionId",
+                        ),
+                    uploadUrlIssuedAt = now,
+                    uploadUrlExpiresAt = now.plusMinutes(10),
+                    uploadSessionExpiresAt = now.plusMinutes(30),
+                    createdAt = now,
+                ),
+            )
+        assertThat(replacement).isInstanceOf(CompanyDocumentReplacementOutcome.Accepted::class.java)
+        assertThat(processingPort.findInProgressProcessing(fixture.accountId)?.documentId).isEqualTo(fixture.documentId)
+
+        assertThat(deletionPort.delete(DeleteCompanyDocumentPersistenceCommand(fixture.accountId, fixture.documentId)))
+            .isInstanceOf(CompanyDocumentDeletionOutcome.Deleted::class.java)
+        assertThat(processingPort.findInProgressProcessing(fixture.accountId)).isNull()
     }
 
     @Test

@@ -86,6 +86,7 @@ class S3CompanyDocumentStorageAdapterTest {
                 CHECKSUM_BASE64,
                 Duration.ofMinutes(10),
                 CREATED_AT.plusMinutes(10),
+                1024L,
             )
         val ticket =
             CompanyDocumentUploadTicket(
@@ -321,12 +322,13 @@ class S3CompanyDocumentStorageAdapterTest {
                         CHECKSUM_BASE64,
                         Duration.ofMinutes(10),
                         CREATED_AT.plusMinutes(10),
+                        1024L,
                     ),
                 )
 
             val signedHeaders = queryParameter(ticket.url, "X-Amz-SignedHeaders")
             assertThat(location.key).isEqualTo("quarantine/company-documents/2026/08/$DOCUMENT_ID/$VERSION_ID")
-            assertThat(signedHeaders).contains("content-type", "x-amz-checksum-sha256", "x-amz-server-side-encryption")
+            assertThat(signedHeaders).contains("content-type", "content-length", "x-amz-checksum-sha256", "x-amz-server-side-encryption")
             assertThat(ticket.headers).containsEntry("Content-Type", "application/pdf")
             assertThat(ticket.headers).containsEntry("x-amz-checksum-sha256", CHECKSUM_BASE64)
             assertThat(ticket.headers).containsEntry("x-amz-server-side-encryption", "AES256")
@@ -350,6 +352,7 @@ class S3CompanyDocumentStorageAdapterTest {
                         CHECKSUM_BASE64,
                         Duration.ofMinutes(10),
                         CREATED_AT.plusMinutes(10),
+                        1024L,
                     ),
                 )
 

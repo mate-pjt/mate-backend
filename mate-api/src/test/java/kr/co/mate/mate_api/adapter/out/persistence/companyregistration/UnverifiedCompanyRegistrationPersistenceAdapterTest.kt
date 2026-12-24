@@ -607,6 +607,21 @@ class UnverifiedCompanyRegistrationPersistenceAdapterTest {
     }
 
     @Test
+    fun `탈퇴로 닫힌 회사의 사업자번호는 새 회사로 다시 등록할 수 있다`() {
+        val previous = insertFixture("closed@example.com", BUSINESS_NUMBER, "테스트 회사")
+        port.register(command(previous))
+        jdbcTemplate.update("UPDATE business_identities SET unverified_company_id=NULL WHERE business_number=?", BUSINESS_NUMBER)
+        jdbcTemplate.update("UPDATE companies SET deleted_at=now() WHERE business_number=?", BUSINESS_NUMBER)
+        val next = insertFixture("next@example.com", BUSINESS_NUMBER, "테스트 회사")
+
+        val outcome = port.register(command(next))
+
+        assertThat(outcome).isInstanceOf(UnverifiedCompanyRegistrationPersistenceOutcome.Registered::class.java)
+        assertThat(count("companies WHERE deleted_at IS NULL")).isEqualTo(1)
+        assertThat(count("companies")).isEqualTo(2)
+    }
+
+    @Test
     fun `이미 다른 회사에 ACTIVE 소속인 계정은 connection과 identity를 변경하지 않는다`() {
         val fixture = insertFixture("member@example.com", BUSINESS_NUMBER, "새 회사")
         insertExistingMembership(fixture.accountId)

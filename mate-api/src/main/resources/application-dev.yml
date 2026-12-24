@@ -53,7 +53,7 @@ mate:
       enabled: false
   runtime:
     scheduling-enabled: false
-    # 회사 등록 비동기 작업(서류 판독·국세청 확인·번호 연결 보강·회사 정보 수집)만 따로 돌리는 실행기.
+    # 회사 등록 비동기 작업(서류 판독·국세청 확인·회사 정보 수집)만 따로 돌리는 실행기.
     # Mac 개발 서버도 dev 프로필로 같은 테스트 DB에 붙으므로 기본은 끄고, 테스트 VM 실행 환경변수
     # MATE_RUNTIME_COMPANY_REGISTRATION_WORKERS_ENABLED=true로만 켠다.
     company-registration-workers-enabled: false

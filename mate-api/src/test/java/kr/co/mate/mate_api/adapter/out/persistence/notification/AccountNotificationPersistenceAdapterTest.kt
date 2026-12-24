@@ -48,6 +48,13 @@ class AccountNotificationPersistenceAdapterTest {
     }
 
     @Test
+    fun `아주 큰 페이지 번호는 오류 없이 빈 목록을 반환한다`() {
+        val page = port.findPage(AccountNotificationPageReadQuery(accountId, Int.MAX_VALUE, 100, false, VISIBLE_AT))
+
+        assertThat(page.content).isEmpty()
+    }
+
+    @Test
     fun `unread count preserves a PostgreSQL bigint result beyond the Int range`() {
         val expected = Int.MAX_VALUE.toLong() + 1L
         val executedSql = AtomicReference<String>()

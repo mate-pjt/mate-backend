@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.adapter.input.web.auth.socialsignup
 import io.swagger.v3.oas.annotations.media.Schema
 import kr.co.mate.mate_api.application.port.input.auth.socialsignup.AgreementAcceptanceCommand
 import kr.co.mate.mate_api.application.port.input.auth.socialsignup.CompleteSocialSignupCommand
+import kr.co.mate.mate_api.application.port.input.auth.socialsignup.RequiredAgreementResult
 import kr.co.mate.mate_api.application.port.input.auth.socialsignup.SocialSignupAttemptCommand
 import kr.co.mate.mate_api.application.port.input.auth.socialsignup.SocialSignupCurrentResult
 import kr.co.mate.mate_api.domain.auth.enums.AgreementCode
@@ -47,6 +48,7 @@ class SocialSignupCurrentResponse(
     val requiredAgreements: List<RequiredAgreementResponse>,
 )
 
+/** 가입 화면과 공개 약관 화면에 보여 줄 현재 필수 약관 하나다. */
 data class RequiredAgreementResponse(
     val code: AgreementCode,
     val version: String,
@@ -62,6 +64,12 @@ fun SocialSignupCurrentResult.toResponse(): SocialSignupCurrentResponse =
         suggestedName = suggestedName,
         profileImageUrl = profileImageUrl,
         expiresAt = expiresAt,
-        requiredAgreements =
-            requiredAgreements.map { RequiredAgreementResponse(it.code, it.version, it.title, it.content) },
+        requiredAgreements = requiredAgreements.map { it.toResponse() },
     )
+
+/**
+ * 약관 하나를 가입 화면과 공개 약관 화면이 함께 쓰는 응답 모양으로 바꾼다.
+ * @receiver 현재 필수 약관
+ * @return 코드·버전·제목·전문. 전문이 아직 등록되지 않았으면 content가 null이다.
+ */
+fun RequiredAgreementResult.toResponse(): RequiredAgreementResponse = RequiredAgreementResponse(code, version, title, content)

@@ -26,6 +26,7 @@ import kr.co.mate.mate_api.application.port.input.companydocument.GetCompanyDocu
 import kr.co.mate.mate_api.application.port.input.companydocument.GetCompanyDocumentProcessingUseCase
 import kr.co.mate.mate_api.application.port.input.companydocument.GetCompanyDocumentVersionsCommand
 import kr.co.mate.mate_api.application.port.input.companydocument.GetCompanyDocumentVersionsUseCase
+import kr.co.mate.mate_api.application.port.input.companydocument.GetInProgressCompanyDocumentUseCase
 import kr.co.mate.mate_api.application.port.input.companydocument.IssueCompanyDocumentAccessTicketCommand
 import kr.co.mate.mate_api.application.port.input.companydocument.IssueCompanyDocumentAccessTicketUseCase
 import kr.co.mate.mate_api.application.port.input.companydocument.RetryCompanyDocumentOcrCommand
@@ -55,6 +56,7 @@ class CompanyDocumentController(
     private val createVersionUseCase: CreateCompanyDocumentVersionUseCase,
     private val completeUploadUseCase: CompleteCompanyDocumentUploadUseCase,
     private val getProcessingUseCase: GetCompanyDocumentProcessingUseCase,
+    private val getInProgressUseCase: GetInProgressCompanyDocumentUseCase,
     private val getVersionsUseCase: GetCompanyDocumentVersionsUseCase,
     private val issueAccessTicketUseCase: IssueCompanyDocumentAccessTicketUseCase,
     private val retryOcrUseCase: RetryCompanyDocumentOcrUseCase,
@@ -127,6 +129,15 @@ class CompanyDocumentController(
                 CompleteCompanyDocumentUploadCommand(principal.accountId, documentId, versionId),
             )
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(CommonResponse.success(result.toResponse()))
+    }
+
+    /** 서류 ID를 잃은 계정이 자기의 회사 연결 전 서류를 찾는다. 없으면 본문 없는 204로 반환한다. */
+    @GetMapping("/in-progress", produces = [MediaType.APPLICATION_JSON_VALUE])
+    fun getInProgress(
+        @AuthenticationPrincipal principal: AccountPrincipal,
+    ): ResponseEntity<CommonResponse<CompanyDocumentProcessingResponse>> {
+        val result = getInProgressUseCase.getInProgress(principal.accountId) ?: return ResponseEntity.noContent().build()
+        return ResponseEntity.ok(CommonResponse.success(result.toResponse()))
     }
 
     /** 미귀속 owner 또는 귀속 회사 ACTIVE member가 current version 상태와 허용된 metadata를 조회한다. */
