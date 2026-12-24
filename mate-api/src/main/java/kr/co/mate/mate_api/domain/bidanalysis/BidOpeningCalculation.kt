@@ -187,8 +187,8 @@ class BidOpeningCalculation(
         const val PERCENT_DIGITS = 2
         const val RATE_SCALE = 4
         const val DIVISION_SCALE = 10
-        val HUNDRED = BigDecimal(100)
-        val COST_FLOOR_RATE = BigDecimal("0.98")
-        val COST_RULE_LIMIT = BigDecimal("10000000000")
+        private val HUNDRED = BigDecimal(100)
+        private val COST_FLOOR_RATE = BigDecimal("0.98")
+        private val COST_RULE_LIMIT = BigDecimal("10000000000")
     }
 }
