@@ -154,7 +154,7 @@ class MinioPresignedPutIntegrationTest {
         assertThat(remaining.versions().map { it.key() }).contains(siblingKey)
     }
 
-    /** 잘못된 서명 checksum header와 실제 body checksum을 MinIO가 각각 거부하는지 확인한다. */
+    /** 잘못된 서명 checksum header, 실제 body checksum, 알린 것과 다른 크기를 MinIO가 각각 거부하는지 확인한다. */
     private fun assertSignedChecksumRejections(
         adapter: CompanyDocumentS3Gateway,
         createdAt: OffsetDateTime,
@@ -171,7 +171,11 @@ class MinioPresignedPutIntegrationTest {
         assertThat(wrongHeaderResponse.statusCode()).isEqualTo(403)
 
         val wrongBodyTicket = createTicket(adapter, randomLocation(adapter, createdAt), createdAt, BODY)
-        assertThat(put(wrongBodyTicket.url, wrongBodyTicket.headers, "changed".toByteArray())).isEqualTo(400)
+        assertThat(put(wrongBodyTicket.url, wrongBodyTicket.headers, "%PDF-1.7\nother".toByteArray())).isEqualTo(400)
+
+        // 요청 때 알린 크기와 다른 파일은 checksum을 계산하기 전에 서명 불일치로 거부한다.
+        val wrongSizeTicket = createTicket(adapter, randomLocation(adapter, createdAt), createdAt, BODY)
+        assertThat(put(wrongSizeTicket.url, wrongSizeTicket.headers, BODY + BODY)).isEqualTo(403)
     }
 
     /** 주어진 위치와 body checksum 계약을 가진 검증용 PUT 티켓을 만든다. */
@@ -187,6 +191,7 @@ class MinioPresignedPutIntegrationTest {
             checksum(body),
             Duration.ofMinutes(10),
             createdAt.plusMinutes(10),
+            body.size.toLong(),
         ),
     )
 

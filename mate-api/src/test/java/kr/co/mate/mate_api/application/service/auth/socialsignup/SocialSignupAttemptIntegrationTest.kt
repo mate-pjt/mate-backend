@@ -96,6 +96,7 @@ class SocialSignupAttemptIntegrationTest {
         )
         val content = "테스트 첫 줄\n테스트 둘째 줄"
         jdbc.update("UPDATE agreement_terms SET content = ? WHERE code = 'TERMS_OF_SERVICE' AND is_current", content)
+        jdbc.update("UPDATE agreement_terms SET content = NULL WHERE code = 'PRIVACY_POLICY' AND is_current")
 
         val terms = current.getCurrent(attempt).requiredAgreements.associateBy { it.code }
 

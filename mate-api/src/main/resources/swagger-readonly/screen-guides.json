@@ -281,17 +281,22 @@
     },
     {
       "group": "로그인·가입",
-      "path": "/auth/legal/[document]",
+      "path": "/legal/[document]",
       "title": "약관 및 정책",
-      "description": "문서 식별자에 맞는 약관을 표시해요.",
+      "description": "로그인 없이 이용약관(terms)이나 개인정보 처리방침(privacy) 전문을 표시해요.",
       "stages": [
         {
           "title": "처음 열 때",
-          "note": "페이지 전용 Mate API 요청 없이 약관 화면을 렌더링해요.",
-          "calls": []
+          "note": "서버에서 현재 필수 약관을 읽고 문서에 맞는 code의 제목·버전·전문을 보여줘요.",
+          "calls": [
+            [
+              "get",
+              "/api/v1/agreement-terms"
+            ]
+          ]
         }
       ],
-      "source": "src/app/auth/legal/[document]/page.tsx"
+      "source": "src/app/legal/[document]/page.tsx"
     },
     {
       "group": "회사 등록·소속",
