@@ -304,7 +304,8 @@ class IndustryMasterPersistenceAdapterTest {
 
         val allCodes = all.items.map { it.code }
         assertThat(allCodes)
-            .contains(PRIMARY_INDUSTRY_CODE, SECONDARY_INDUSTRY_CODE, THIRD_INDUSTRY_CODE)
+            .containsSubsequence(PRIMARY_INDUSTRY_CODE, SECONDARY_INDUSTRY_CODE, THIRD_INDUSTRY_CODE)
+            .doesNotHaveDuplicates()
             .doesNotContain(FOURTH_INDUSTRY_CODE, FIFTH_INDUSTRY_CODE)
         assertThat(all.totalCount).isEqualTo(countActiveIndustries())
         assertThat(general.items.map { it.code }).containsExactly(SECONDARY_INDUSTRY_CODE, THIRD_INDUSTRY_CODE)
