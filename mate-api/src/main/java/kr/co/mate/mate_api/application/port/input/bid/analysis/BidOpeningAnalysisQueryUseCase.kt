@@ -37,7 +37,7 @@ enum class BidOpeningAnalysisStatus {
     /** 공사의 A값을 확인하지 못했다. A값 없이 계산하면 열에 아홉은 실제 1순위와 달라 계산하지 않는다. */
     A_VALUE_UNKNOWN,
 
-    /** 계산한 1순위가 나라장터 개찰 결과와 다르다. 우리가 모르는 규칙이 적용된 개찰이라 다른 숫자도 믿을 수 없다. */
+    /** 계산한 1순위가 나라장터 개찰 결과와 다르거나 발표된 1순위가 없어 맞춰 볼 수 없다. 다른 숫자도 믿을 수 없다. */
     RESULT_MISMATCH,
 }
 
@@ -60,10 +60,10 @@ data class BidCompetitionResult(
     val minimumAmount: BidMinimumAmount,
     val companyCount: Int,
     val belowMinimumCompanyCount: Int,
-    /** 탈락선과 예정가격 사이에 아무도 없으면 null이다. */
+    /** 나라장터 발표와 금액이 같다고 확인한 1순위 업체. 탈락선과 예정가격 사이에 아무도 없으면 null이다. */
     val firstPlace: BidOpeningCompanyResult?,
-    /** 1순위 조합이 가장 많았던 업체 */
-    val mostCombinations: BidOpeningCompanyResult,
+    /** 1순위 확률이 가장 높았던 업체. 같은 금액을 낸 업체끼리는 조합을 나눠 가지므로 조합 수가 가장 많은 업체와 다를 수 있다. */
+    val mostFavorable: BidOpeningCompanyResult,
     /** 예정가격 후보가 있는 범위를 0.1%p씩 나눈 분포. 낮은 구간부터 온다. */
     val rateZones: List<BidRateZoneResult>,
     val companyCountBelowZones: Int,

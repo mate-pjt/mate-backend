@@ -50,13 +50,14 @@ class BidOpeningSourcePersistenceAdapter(
                 .and(BID_NOTICE_RESULTS.DELETED_AT.isNull)
                 .and(BID_NOTICES.DELETED_AT.isNull)
                 .fetchOne() ?: return null
+        val isConstruction = opening[BID_NOTICES.BID_TYPE] == BidType.CONSTRUCTION.name
         return BidOpeningSourceReadModel(
             lowerLimitRate = opening[BID_NOTICES.LOWER_BOUND_RATE],
             baseAmount = opening[BID_NOTICE_RESULTS.BASE_AMOUNT],
             plannedPrice = opening[BID_NOTICE_RESULTS.PLANNED_PRICE],
-            aValue = opening.toAValue(includedAValue),
-            baseConstructionCost = opening[baseConstructionCost]?.let(BigDecimal::valueOf),
-            plannedConstructionCost = opening[BID_NOTICE_RESULTS.PLANNED_PRICE_PURE_CONSTRUCTION_COST],
+            aValue = if (isConstruction) opening.toAValue(includedAValue) else BigDecimal.ZERO,
+            baseConstructionCost = opening[baseConstructionCost]?.takeIf { isConstruction }?.let(BigDecimal::valueOf),
+            plannedConstructionCost = opening[BID_NOTICE_RESULTS.PLANNED_PRICE_PURE_CONSTRUCTION_COST]?.takeIf { isConstruction },
             reservePrices = findReservePrices(bidResultId),
             participants = findParticipants(bidResultId),
         )
@@ -87,16 +88,12 @@ class BidOpeningSourcePersistenceAdapter(
                 .and(BID_NOTICE_A_VALUE_COMPONENTS.INCLUDED.isTrue),
         )
 
-    /** A값 제도는 공사에만 있다. 공사는 나라장터가 적용 여부와 금액을 공개한 뒤에만 값을 안다. */
+    /** 공사의 A값은 나라장터가 적용 여부와 금액을 공개한 뒤에만 안다. */
     private fun Record.toAValue(includedAValue: Field<BigDecimal?>): BigDecimal? =
-        if (this[BID_NOTICES.BID_TYPE] != BidType.CONSTRUCTION.name) {
-            BigDecimal.ZERO
-        } else {
-            when (this[BID_NOTICE_A_VALUES.ACQUISITION_STATUS]) {
-                BidNoticeAValueAcquisitionStatus.NOT_APPLICABLE.name -> BigDecimal.ZERO
-                BidNoticeAValueAcquisitionStatus.PUBLISHED.name -> this[includedAValue] ?: BigDecimal.ZERO
-                else -> null
-            }
+        when (this[BID_NOTICE_A_VALUES.ACQUISITION_STATUS]) {
+            BidNoticeAValueAcquisitionStatus.NOT_APPLICABLE.name -> BigDecimal.ZERO
+            BidNoticeAValueAcquisitionStatus.PUBLISHED.name -> this[includedAValue] ?: BigDecimal.ZERO
+            else -> null
         }
 
     private fun findReservePrices(bidResultId: Long): List<BigDecimal> =

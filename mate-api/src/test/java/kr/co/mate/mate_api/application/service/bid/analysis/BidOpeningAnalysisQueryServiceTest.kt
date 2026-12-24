@@ -23,7 +23,7 @@ import java.math.BigDecimal
 
 class BidOpeningAnalysisQueryServiceTest {
     @Test
-    fun `탈락선과 1순위, 조합이 가장 많은 업체와 구간 분포를 함께 돌려준다`() {
+    fun `탈락선과 1순위, 가장 유리했던 업체와 구간 분포를 함께 돌려준다`() {
         val result = service(SOURCE).getSummary(QUERY)
 
         assertThat(result.status).isEqualTo(BidOpeningAnalysisStatus.AVAILABLE)
@@ -37,7 +37,7 @@ class BidOpeningAnalysisQueryServiceTest {
         assertThat(requireNotNull(competition.firstPlace).companyName).isEqualTo("나")
         assertThat(requireNotNull(competition.firstPlace).combinationCount).isEqualTo(364)
 
-        val best = competition.mostCombinations
+        val best = competition.mostFavorable
         assertThat(best.companyName).isEqualTo("가")
         assertThat(best.position).isEqualTo(BidAmountPosition.BELOW_MINIMUM)
         assertThat(best.belowMinimumOrder).isEqualTo(1)
@@ -70,18 +70,34 @@ class BidOpeningAnalysisQueryServiceTest {
     }
 
     @Test
-    fun `기초금액의 순공사원가가 없으면 개찰 뒤 공개된 예정가격 순공사원가로 탈락선을 정한다`() {
+    fun `같은 금액을 여러 업체가 내 조합을 나누면 조합이 더 적은 금액이 가장 유리할 수 있다`() {
+        // 1,001가지를 세 업체가 나누면 24.4%씩이라 364가지를 혼자 가진 나 업체의 26.7%보다 낮다.
+        val sameAmount = List(2) { Participant(null, "가와 같은 금액", null, BigDecimal("90000000"), "낙찰하한선 미달") }
+        val source = SOURCE.copy(participants = SOURCE.participants + sameAmount)
+
+        val competition = requireNotNull(service(source).getSummary(QUERY).competition)
+
+        assertThat(competition.mostFavorable.companyName).isEqualTo("나")
+        assertThat(competition.mostFavorable.firstPlaceProbability).isEqualByComparingTo("0.266667")
+    }
+
+    @Test
+    fun `기초금액의 순공사원가가 없으면 공개된 예정가격 순공사원가에서 원 단위 원가를 되돌려 구한다`() {
+        // 원래 순공사원가는 95,000,001원이다. 1억 원이 뽑혔을 때의 98%는 93,100,001원이라 가 업체가 딱 맞게 살아남는다.
         val participants =
             listOf(
-                Participant(null, "나", "대표", BigDecimal("90900000"), "순공사원가98%미만"),
-                Participant(1, "다", "대표", BigDecimal("95000000"), "정상"),
+                Participant(null, "가", "대표", BigDecimal("93100001"), "순공사원가98%미만"),
+                Participant(1, "나", "대표", BigDecimal("94031002"), "정상"),
             )
-        val source = SOURCE.copy(plannedConstructionCost = BigDecimal("95000000"), participants = participants)
+        val source = SOURCE.copy(plannedConstructionCost = BigDecimal("95950002"), participants = participants)
 
-        val minimum = requireNotNull(service(source).getSummary(QUERY).competition).minimumAmount
+        val competition = requireNotNull(service(source).getSummary(QUERY).competition)
 
-        assertThat(minimum.amount).isEqualByComparingTo("93100000")
-        assertThat(minimum.basis).isEqualTo(BidMinimumAmountBasis.PURE_CONSTRUCTION_COST)
+        assertThat(competition.minimumAmount.amount).isEqualByComparingTo("94031002")
+        assertThat(competition.minimumAmount.basis).isEqualTo(BidMinimumAmountBasis.PURE_CONSTRUCTION_COST)
+        assertThat(requireNotNull(competition.firstPlace).combinationCount).isEqualTo(364)
+        assertThat(competition.mostFavorable.companyName).isEqualTo("가")
+        assertThat(competition.mostFavorable.combinationCount).isEqualTo(1001)
     }
 
     @ParameterizedTest
@@ -96,13 +112,23 @@ class BidOpeningAnalysisQueryServiceTest {
         assertThat(result.competition).isNull()
     }
 
-    @Test
-    fun `발표된 1순위와 계산한 1순위가 다르면 숫자를 보여 주지 않는다`() {
-        // 90,900,000원이 탈락선을 넘으므로 계산으로는 나 업체가 1순위인데, 나라장터는 더 높은 금액을 1순위로 발표했다.
+    @ParameterizedTest(name = "{0}")
+    @CsvSource(
+        "더 높은 금액이 발표된 1순위인 경우, 1, 91000000, 정상",
+        "발표된 1순위가 가격 말고 다른 이유로 빠진 경우, 1, 90900000, 서류미제출",
+        "발표된 1순위가 없는 경우, , 95000000, 정상",
+    )
+    fun `계산한 1순위가 발표된 1순위와 같다고 확인하지 못하면 숫자를 보여 주지 않는다`(
+        case: String,
+        rank: Int?,
+        amount: BigDecimal,
+        remark: String,
+    ) {
+        // 순위가 없는 나 업체의 90,950,000원이 탈락선 바로 위라 계산으로는 언제나 이 업체가 1순위다.
         val participants =
             listOf(
-                Participant(null, "나", "대표", BigDecimal("90900000"), "정상"),
-                Participant(1, "발표된 1순위", null, BigDecimal("91000000"), "정상"),
+                Participant(rank, case, null, amount, remark),
+                Participant(null, "나", "대표", BigDecimal("90950000"), "정상"),
             )
 
         val result = service(SOURCE.copy(participants = participants)).getSummary(QUERY)

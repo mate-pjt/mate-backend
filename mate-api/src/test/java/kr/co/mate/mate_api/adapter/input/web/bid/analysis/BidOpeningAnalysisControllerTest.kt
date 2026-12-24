@@ -52,6 +52,7 @@ class BidOpeningAnalysisControllerTest {
             .andExpect(jsonPath("$.data.competition.firstPlace.companyName").value("나 업체"))
             .andExpect(jsonPath("$.data.competition.firstPlace.position").value("ELIGIBLE"))
             .andExpect(jsonPath("$.data.competition.firstPlace.combinationCount").value(364))
+            .andExpect(jsonPath("$.data.competition.mostFavorable.firstPlaceProbability").value(0.266667))
             .andExpect(jsonPath("$.data.competition.rateZones[0].fromRate").value(101.0))
             .andExpect(jsonPath("$.data.competition.rateZones[0].firstPlaceCombinationCount").value(364))
     }
@@ -99,7 +100,7 @@ class BidOpeningAnalysisControllerTest {
                 companyCount = 4,
                 belowMinimumCompanyCount = 2,
                 firstPlace = FIRST_PLACE,
-                mostCombinations = FIRST_PLACE,
+                mostFavorable = FIRST_PLACE,
                 rateZones = listOf(BidRateZoneResult(BigDecimal("101.0"), 364, 1, 364)),
                 companyCountBelowZones = 1,
                 companyCountAboveZones = 1,

@@ -34,7 +34,7 @@ class BidOpeningAnalysisQueryService(
         val source = load(query)
         source.missingReason()?.let { return BidOpeningSummaryResult(status = it, competition = null) }
         val analysis = source.toAnalysis()
-        return if (analysis.matchesOpeningResult()) {
+        return if (analysis.matchesOpeningResult(announced = source.participants.filter { it.openingRank == 1 })) {
             BidOpeningSummaryResult(BidOpeningAnalysisStatus.AVAILABLE, analysis.competition())
         } else {
             BidOpeningSummaryResult(BidOpeningAnalysisStatus.RESULT_MISMATCH, competition = null)
@@ -78,10 +78,15 @@ class BidOpeningAnalysisQueryService(
             competitors = competitors(),
         )
 
-    /** 기초금액의 순공사원가가 없으면 개찰 뒤 공개된 예정가격 순공사원가를 예정가격 비율로 되돌려 구한다. */
+    /**
+     * 기초금액의 순공사원가가 없으면 개찰 뒤 공개된 예정가격 순공사원가에서 되돌려 구한다.
+     *
+     * 공개된 값은 `순공사원가 × 예정가격 ÷ 기초금액`을 원 단위로 올린 값이고 순공사원가는 정수다. 그 값이 나오는 정수 중 가장 큰 것을
+     * 쓴다. 정수가 둘이라 하나로 정할 수 없을 때도 실제보다 1원까지만 높다.
+     */
     private fun BidOpeningSourceReadModel.constructionCostInBaseAmount(): BigDecimal? =
         baseConstructionCost.takeIf { it.isPositive() }
-            ?: plannedConstructionCost.takeIf { it.isPositive() }?.multiply(baseAmount)?.divide(plannedPrice, 2, RoundingMode.DOWN)
+            ?: plannedConstructionCost.takeIf { it.isPositive() }?.multiply(baseAmount)?.divide(plannedPrice, 0, RoundingMode.DOWN)
 
     private fun BigDecimal?.isPositive(): Boolean = this != null && signum() > 0
 

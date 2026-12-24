@@ -31,21 +31,24 @@ internal class BidOpeningAnalysis(
     /** 개찰 순위 순서로 세운 업체. 순위가 없는 업체는 탈락선에 가까운 순서로 뒤에 온다. */
     private val companiesByRank: List<BidOpeningCompanyResult> = rankCompanies(competitors)
 
+    /** 계산한 1순위. 탈락선 이상, 예정가격 이하에서 가장 낮은 금액을 냈다. 같은 금액이면 개찰 순위가 앞선 업체다. */
+    private val firstPlace = companiesByRank.filter { it.position == BidAmountPosition.ELIGIBLE }.minByOrNull { it.bidAmount }
+
     /**
      * 계산한 1순위 금액이 나라장터가 발표한 1순위 금액과 같은지 확인한다.
      *
-     * @return 같거나, 발표된 1순위가 없어 비교할 수 없으면 true
+     * @param announced 나라장터가 1순위로 발표한 업체. 같은 금액을 냈으면 여러 곳일 수 있다.
+     * @return 금액이 같거나 양쪽 모두 1순위가 없으면 true. 한쪽에만 1순위가 있으면 false
      */
-    fun matchesOpeningResult(): Boolean {
-        val announced = companiesByRank.firstOrNull { it.openingRank == 1 } ?: return true
-        val calculated = companiesByRank.filter { it.position == BidAmountPosition.ELIGIBLE }.minOfOrNull { it.bidAmount }
-        return calculated != null && calculated.compareTo(announced.bidAmount) == 0
+    fun matchesOpeningResult(announced: List<Participant>): Boolean {
+        val calculated = firstPlace?.bidAmount ?: return announced.isEmpty()
+        return announced.isNotEmpty() && announced.all { it.bidAmount?.compareTo(calculated) == 0 }
     }
 
     /**
      * 업체 전체의 결과를 한데 모은다.
      *
-     * @return 탈락선, 1순위 업체, 조합이 가장 많은 업체와 사정률 구간별 분포
+     * @return 탈락선, 1순위 업체, 1순위 확률이 가장 높은 업체와 사정률 구간별 분포
      */
     fun competition(): BidCompetitionResult {
         val plannedZones = calculation.outcomes.groupBy { calculation.priceRateOf(it.candidate.price).zone() }
@@ -64,8 +67,8 @@ internal class BidOpeningAnalysis(
             minimumAmount = minimumAmount,
             companyCount = companiesByRank.size,
             belowMinimumCompanyCount = companiesByRank.count { it.position == BidAmountPosition.BELOW_MINIMUM },
-            firstPlace = companiesByRank.firstOrNull { it.position == BidAmountPosition.ELIGIBLE },
-            mostCombinations = companiesByRank.maxBy { it.combinationCount },
+            firstPlace = firstPlace,
+            mostFavorable = companiesByRank.maxBy { it.firstPlaceProbability },
             rateZones =
                 zones.map { zone ->
                     BidRateZoneResult(

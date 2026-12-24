@@ -26,7 +26,7 @@ data class BidOpeningSummaryResponse(
         val companyCount: Int,
         val belowMinimumCompanyCount: Int,
         val firstPlace: BidOpeningCompanyResponse?,
-        val mostCombinations: BidOpeningCompanyResponse,
+        val mostFavorable: BidOpeningCompanyResponse,
         val rateZones: List<RateZone>,
         val companyCountBelowZones: Int,
         val companyCountAboveZones: Int,
@@ -78,7 +78,7 @@ private fun BidCompetitionResult.toResponse() =
         companyCount = companyCount,
         belowMinimumCompanyCount = belowMinimumCompanyCount,
         firstPlace = firstPlace?.toResponse(),
-        mostCombinations = mostCombinations.toResponse(),
+        mostFavorable = mostFavorable.toResponse(),
         rateZones =
             rateZones.map {
                 BidOpeningSummaryResponse.RateZone(

@@ -83,6 +83,18 @@ class BidOpeningSourcePersistenceAdapterTest {
     }
 
     @Test
+    fun `공사가 아니면 순공사원가가 저장돼 있어도 쓰지 않는다`() {
+        val noticeId = insertNotice("GOODS")
+        val resultId = insertResult(noticeId)
+        insertBaseAmount(noticeId, classificationNo = null, cost = 700)
+
+        val source = requireNotNull(port.find(noticeId, resultId))
+
+        assertThat(source.baseConstructionCost).isNull()
+        assertThat(source.plannedConstructionCost).isNull()
+    }
+
+    @Test
     fun `다른 공고의 회차와 지운 공고나 회차는 찾지 않는다`() {
         val noticeId = insertNotice("GOODS")
         val resultId = insertResult(noticeId)
