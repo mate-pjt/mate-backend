@@ -20,6 +20,7 @@ import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.OffsetDateTime
 import java.util.UUID
@@ -224,6 +225,28 @@ class BidNoticeBaseAmountCollectionRecoveryPersistenceAdapterTest {
         assertThat(baseDate()).isEqualTo(openAt.toInstant())
         jdbcTemplate.update("UPDATE bid_notices SET open_date = NULL WHERE id = ?", bidNoticeId)
         assertThat(baseDate()).isNull()
+    }
+
+    @DisplayName("재개하는 동안에는 다른 처리가 공고 날짜를 정정할 수 없다")
+    @Test
+    fun findResumeTargetForUpdate_locksNotice() {
+        val bidNoticeId = insertBidNotice()
+        val correction =
+            TransactionTemplate(transactionManager).apply {
+                propagationBehavior =
+                    TransactionDefinition.PROPAGATION_REQUIRES_NEW
+            }
+
+        TransactionTemplate(transactionManager).executeWithoutResult {
+            port.findResumeTargetForUpdate(bidNoticeId, BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT)
+
+            assertThatThrownBy {
+                correction.executeWithoutResult {
+                    jdbcTemplate.execute("SET LOCAL lock_timeout = '200ms'")
+                    jdbcTemplate.update("UPDATE bid_notices SET open_date = now() WHERE id = ?", bidNoticeId)
+                }
+            }.hasStackTraceContaining("lock timeout")
+        }
     }
 
     @DisplayName("같은 공고의 BASE_AMOUNT와 A_VALUE 실패 상태는 실제 DB에서도 서로 독립적이다")

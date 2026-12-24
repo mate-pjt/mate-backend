@@ -1183,10 +1183,9 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
     }
 
     @Test
-    @DisplayName("기초금액과 A 재조회가 동시에 도래하면 서로 다른 대상 유형으로 모두 반환한다")
+    @DisplayName("기초금액 첫 확인과 A 재조회가 동시에 도래하면 첫 확인을 앞에 두고 서로 다른 대상 유형으로 모두 반환한다")
     fun findTargets_dueBaseAmountAndAValue_returnsBothTargetTypes() {
-        val bidNoticeId = insertBidNotice()
-        insertInitialStates(bidNoticeId)
+        val bidNoticeId = insertDueNotice("000", nextCheckAt = SAVED_AT, firstOutcome = null)
         jdbcTemplate.update(
             """
             UPDATE bid_notice_a_values
@@ -1203,7 +1202,7 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
             )
 
         assertThat(result.items.map { it.targetType.name })
-            .containsExactly("A_VALUE", "BASE_AMOUNT")
+            .containsExactly("BASE_AMOUNT", "A_VALUE")
     }
 
     @Test

@@ -168,13 +168,14 @@ class BidNoticeBaseAmountCollectionRecoveryPersistenceAdapter(
                 .and(BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.TARGET_TYPE.eq(targetType.name))
                 .forUpdate()
                 .fetchOne()
-        // 잠금을 기다리는 동안 날짜가 정정될 수 있어 잠근 뒤에 읽는다.
+        // 재개가 끝날 때까지 날짜가 정정되지 않도록 공고도 잠근다. 실패 기록과 공개 처리처럼 상태를 먼저, 공고를 나중에 잠근다.
         val notice =
             dsl
                 .select(BID_NOTICES.BID_END_DATE, BID_NOTICES.OPEN_DATE)
                 .from(BID_NOTICES)
                 .where(BID_NOTICES.ID.eq(bidNoticeId))
                 .and(BID_NOTICES.DELETED_AT.isNull)
+                .forShare()
                 .fetchOne()
                 ?: return null
         return BidNoticeBaseAmountTechnicalStateResumeLockResult(
