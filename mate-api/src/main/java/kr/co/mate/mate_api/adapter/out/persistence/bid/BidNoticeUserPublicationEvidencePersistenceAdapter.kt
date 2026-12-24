@@ -101,6 +101,7 @@ class BidNoticeUserPublicationEvidencePersistenceAdapter(
             ),
             purchase_target_jobs AS (
                 -- 공고별 요청에 연결된 원문 수와 그중 수집 실행·업무 유형·원문 종류·처리 완료가 모두 맞는 수를 따로 센다.
+                -- 공고 1건씩 받은 원문은 그 대상을 직접 가리키고, 기간 묶음 원문은 여러 공고가 함께 쓰므로 대상을 가리키지 않는다.
                 SELECT
                     target.id AS target_id,
                     COUNT(*) AS payload_count,
@@ -116,7 +117,10 @@ class BidNoticeUserPublicationEvidencePersistenceAdapter(
                           AND payload.collection_run_id = target.collection_run_id
                           AND payload.collection_operation = 'PURCHASE_ITEM'
                           AND payload.business_type = target.business_type
-                          AND payload.collection_target_id = target.id
+                          AND (
+                              payload.collection_target_id = target.id
+                              OR (payload.query_type = 'REGISTERED_AT' AND target.expected_direct_payload_count IS NULL)
+                          )
                     ) AS terminal_payload_count,
                     COUNT(*) FILTER (
                         WHERE job.status IN ('PROCESSED', 'PARTIALLY_PROCESSED')
@@ -130,7 +134,10 @@ class BidNoticeUserPublicationEvidencePersistenceAdapter(
                           AND payload.collection_run_id = target.collection_run_id
                           AND payload.collection_operation = 'PURCHASE_ITEM'
                           AND payload.business_type = target.business_type
-                          AND payload.collection_target_id = target.id
+                          AND (
+                              payload.collection_target_id = target.id
+                              OR (payload.query_type = 'REGISTERED_AT' AND target.expected_direct_payload_count IS NULL)
+                          )
                     ) AS successful_terminal_payload_count,
                     MAX(job.processed_at) AS last_job_processed_at
                 FROM requested
@@ -173,6 +180,29 @@ class BidNoticeUserPublicationEvidencePersistenceAdapter(
                   AND payload.source_operation = 'BASE_AMOUNT'
                   AND payload.deleted_at IS NULL
                 GROUP BY payload.collection_run_id, payload.business_type
+            ),
+            window_notices AS (
+                -- 공고 목록과 함께 돈 실행은 그 실행의 공고 전체를, 기초금액만 받은 실행은 실제 값이 저장된 공고를 대상으로 한다.
+                -- 기초금액만 받은 실행에서 값이 없는 공고는 0건으로 단정하지 않고 공고별 재확인에 맡긴다.
+                SELECT run_notice.collection_run_id, run_notice.bid_notice_id
+                FROM requested
+                JOIN nara_collection_run_notices run_notice
+                  ON run_notice.collection_run_id = requested.collection_run_id
+                 AND run_notice.deleted_at IS NULL
+                WHERE requested.operation = 'BASE_AMOUNT'
+
+                UNION
+
+                SELECT payload.collection_run_id, value.bid_notice_id
+                FROM requested
+                JOIN bid_notice_base_amount_source_payloads payload
+                  ON payload.collection_run_id = requested.collection_run_id
+                 AND payload.request_scope = 'WINDOW'
+                 AND payload.deleted_at IS NULL
+                JOIN bid_notice_base_amounts value
+                  ON value.source_payload_id = payload.id
+                 AND value.deleted_at IS NULL
+                WHERE requested.operation = 'BASE_AMOUNT'
             ),
             candidates AS (
                 -- 업종·지역의 현재 상태가 같은 수집 실행의 공고와 종료된 작업을 모두 가리킬 때만 사용한다.
@@ -236,7 +266,8 @@ class BidNoticeUserPublicationEvidencePersistenceAdapter(
 
                 UNION ALL
 
-                -- 구매품목 적용 완료는 현재 결과와 예상한 모든 원문의 정상 처리 완료 기록이 일치해야 한다.
+                -- 구매품목 적용 완료는 현재 결과와 연결된 모든 원문의 정상 처리 완료 기록이 일치해야 한다.
+                -- 기간 묶음으로 끝난 대상은 예상 원문 수가 없으므로 연결된 원문이 모두 끝났는지만 확인한다.
                 SELECT
                     target.bid_notice_id,
                     'PURCHASE_ITEM',
@@ -268,13 +299,12 @@ class BidNoticeUserPublicationEvidencePersistenceAdapter(
                   AND target.apply_result = 'APPLIED'
                   AND section.status IN ('HAS_ROWS', 'NO_ROWS', 'FETCH_FAILED')
                   AND section.last_attempted_at IS NOT NULL
-                  AND target.expected_direct_payload_count IS NOT NULL
-                  AND target_jobs.payload_count = target.expected_direct_payload_count
+                  AND target_jobs.payload_count = COALESCE(target.expected_direct_payload_count, target_jobs.payload_count)
                   AND target_jobs.successful_terminal_payload_count = target_jobs.payload_count
 
                 UNION ALL
 
-                -- 이전 결과를 유지한 처리 실패는 예상한 모든 원문에 실제 처리 완료 기록이 있을 때만 확정한다.
+                -- 이전 결과를 유지한 처리 실패는 연결된 모든 원문에 실제 처리 완료 기록이 있을 때만 확정한다.
                 SELECT
                     target.bid_notice_id,
                     'PURCHASE_ITEM',
@@ -300,8 +330,7 @@ class BidNoticeUserPublicationEvidencePersistenceAdapter(
                   AND target.outcome = 'SOURCE_RECEIVED'
                   AND target.resolved_at IS NOT NULL
                   AND target.apply_result = 'FAILED_RETAINED'
-                  AND target.expected_direct_payload_count IS NOT NULL
-                  AND target_jobs.payload_count = target.expected_direct_payload_count
+                  AND target_jobs.payload_count = COALESCE(target.expected_direct_payload_count, target_jobs.payload_count)
                   AND target_jobs.terminal_payload_count = target_jobs.payload_count
 
                 UNION ALL
@@ -502,7 +531,7 @@ class BidNoticeUserPublicationEvidencePersistenceAdapter(
 
                 -- 기간 단위 결과는 수집 대상 공고와 업무 유형별로 처리가 끝난 실제 원문 전체를 함께 사용한다.
                 SELECT
-                    run_notice.bid_notice_id,
+                    window_notice.bid_notice_id,
                     'BASE_AMOUNT',
                     operation.completed_at,
                     CASE
@@ -513,9 +542,9 @@ class BidNoticeUserPublicationEvidencePersistenceAdapter(
                               ON value_payload.id = value.source_payload_id
                              AND value_payload.deleted_at IS NULL
                              AND value_payload.request_scope = 'WINDOW'
-                             AND value_payload.collection_run_id = run_notice.collection_run_id
+                             AND value_payload.collection_run_id = window_notice.collection_run_id
                              AND value_payload.business_type = notice.bid_type
-                            WHERE value.bid_notice_id = run_notice.bid_notice_id
+                            WHERE value.bid_notice_id = window_notice.bid_notice_id
                               AND value.deleted_at IS NULL
                         ) THEN 'HAS_ROWS'
                         WHEN operation.status = 'COMPLETED'
@@ -525,21 +554,20 @@ class BidNoticeUserPublicationEvidencePersistenceAdapter(
                         ELSE 'UNKNOWN'
                     END,
                     'SOURCE_PAYLOAD_JOB',
-                    run_notice.collection_run_id,
+                    window_notice.collection_run_id,
                     34,
                     operation.id
                 FROM requested
                 JOIN terminal_operation operation
                   ON operation.collection_run_id = requested.collection_run_id
                  AND operation.operation = 'BASE_AMOUNT'
-                JOIN nara_collection_run_notices run_notice
-                  ON run_notice.collection_run_id = requested.collection_run_id
-                 AND run_notice.deleted_at IS NULL
+                JOIN window_notices window_notice
+                  ON window_notice.collection_run_id = requested.collection_run_id
                 JOIN bid_notices notice
-                  ON notice.id = run_notice.bid_notice_id
+                  ON notice.id = window_notice.bid_notice_id
                  AND notice.deleted_at IS NULL
                 JOIN window_job_evidence window_jobs
-                  ON window_jobs.collection_run_id = run_notice.collection_run_id
+                  ON window_jobs.collection_run_id = window_notice.collection_run_id
                  AND window_jobs.business_type = notice.bid_type
                 WHERE requested.operation = 'BASE_AMOUNT'
                   AND window_jobs.job_count > 0
