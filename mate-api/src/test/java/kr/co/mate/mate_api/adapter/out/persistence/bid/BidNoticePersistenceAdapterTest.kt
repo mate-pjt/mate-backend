@@ -3,9 +3,12 @@ package kr.co.mate.mate_api.adapter.out.persistence.bid
 import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeBusinessTypeConflictException
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticePersistencePort
+import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeQueryPort
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeReannouncementHistoryConflictException
 import kr.co.mate.mate_api.application.port.out.bid.notice.command.BidNoticeUpsertCommand
 import kr.co.mate.mate_api.application.port.out.bid.notice.model.BidNoticeSourceKey
+import kr.co.mate.mate_api.application.port.out.bid.notice.query.BidNoticeDetailQuery
+import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeDetailReadModel
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeUpsertResult
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListPayloadParser
 import kr.co.mate.mate_api.application.service.bid.toUpsertCommand
@@ -73,6 +76,9 @@ class BidNoticePersistenceAdapterTest {
     private lateinit var bidNoticePersistencePort: BidNoticePersistencePort
 
     @Autowired
+    private lateinit var bidNoticeQueryPort: BidNoticeQueryPort
+
+    @Autowired
     private lateinit var jdbcTemplate: JdbcTemplate
 
     @Autowired
@@ -98,7 +104,7 @@ class BidNoticePersistenceAdapterTest {
     @ParameterizedTest
     @NullSource
     @ValueSource(strings = ["0", "99.999", "100", "100.0", "100.000", "100.0000", "87.745000"])
-    @DisplayName("하한율 경계값은 실제 insert와 최신 update 뒤 DB와 조회 도메인에 그대로 남는다")
+    @DisplayName("하한율 경계값은 실제 insert와 최신 update 뒤 DB와 상세 조회에 그대로 남는다")
     fun upsertAll_lowerBoundRate_roundTripsInsertAndUpdate(raw: String?) {
         val expected = raw?.toBigDecimal()
         val inserted = command(bidNtceNo = "MAT278-INSERT").copy(lowerBoundRate = expected)
@@ -116,7 +122,7 @@ class BidNoticePersistenceAdapterTest {
         input: BidNoticeUpsertCommand,
         expected: BigDecimal?,
     ) {
-        val found = bidNoticePersistencePort.findByBidNtceNoAndBidNtceOrd(input.bidNtceNo, input.bidNtceOrd)!!
+        val found = findDetail(input)
         val stored = findRow(input.bidNtceNo, input.bidNtceOrd)["lower_bound_rate"] as BigDecimal?
         if (expected == null) {
             assertThat(found.lowerBoundRate).isNull()
@@ -129,23 +135,19 @@ class BidNoticePersistenceAdapterTest {
 
     @ParameterizedTest
     @ValueSource(ints = [1, 2, 3, 4, 5, 6, 7])
-    @DisplayName("제한경쟁 등급과 공백 포함 원문을 DB에 저장하고 도메인으로 읽는다")
+    @DisplayName("제한경쟁 등급과 공백 포함 원문을 그대로 DB에 저장한다")
     fun upsertAll_gradedContract_roundTrips(grade: Int) {
         val raw = "  제한경쟁(${grade}등급)  "
         val input = detailCommand(grade, raw)
         val result = bidNoticePersistencePort.upsertAll(listOf(input))
-        val found = bidNoticePersistencePort.findByBidNtceNoAndBidNtceOrd(input.bidNtceNo, input.bidNtceOrd)!!
 
         assertThat(result.insertedCount).isEqualTo(1)
-        assertThat(found.contractMethod).isEqualTo(ContractMethod.LIMITED)
-        assertThat(found.contractMethodGrade).isEqualTo(grade)
-        assertThat(found.contractMethodRaw).isEqualTo(raw)
-        assertThat(findRow(input.bidNtceNo, input.bidNtceOrd)["contract_method_raw"]).isEqualTo(raw)
+        assertStoredContract(input, ContractMethod.LIMITED, grade, raw)
     }
 
     @ParameterizedTest
     @ValueSource(strings = ["  제한경쟁(7등급)  ", "협상계약"])
-    @DisplayName("실제 parser와 mapper를 거친 등급과 협상계약 원문이 DB와 조회 도메인까지 보존된다")
+    @DisplayName("실제 parser와 mapper를 거친 등급과 협상계약 원문이 DB까지 보존된다")
     fun upsertAll_parsedContract_preservesDetailsAcrossRealBoundaries(raw: String) {
         val payload =
             JsonMapper.builder().build().readTree(
@@ -165,12 +167,12 @@ class BidNoticePersistenceAdapterTest {
         val item = parsed.parsedItems.single()
         val input = item.toUpsertCommand().copy(contractMethodDetailSourcePayloadId = insertDetailPayload(payload.toString()))
         assertThat(bidNoticePersistencePort.upsertAll(listOf(input)).insertedCount).isEqualTo(1)
-        val found = bidNoticePersistencePort.findByBidNtceNoAndBidNtceOrd(input.bidNtceNo, input.bidNtceOrd)!!
-        assertThat(found.contractMethod).isEqualTo(if (raw == "협상계약") ContractMethod.NEGOTIATED else ContractMethod.LIMITED)
-        assertThat(found.contractMethodGrade).isEqualTo(if (raw == "협상계약") null else 7)
-        assertThat(found.contractMethodRaw).isEqualTo(raw)
-        assertThat(item.rawItemJson.path("cntrctCnclsMthdNm").stringValue()).isEqualTo(found.contractMethodRaw)
-        assertThat(findRow(input.bidNtceNo, input.bidNtceOrd)["contract_method_raw"]).isEqualTo(found.contractMethodRaw)
+        if (raw == "협상계약") {
+            assertStoredContract(input, ContractMethod.NEGOTIATED, null, raw)
+        } else {
+            assertStoredContract(input, ContractMethod.LIMITED, 7, raw)
+        }
+        assertThat(item.rawItemJson.path("cntrctCnclsMthdNm").stringValue()).isEqualTo(raw)
         assertThat(input.siteExplanationAt).isEqualTo(OffsetDateTime.parse("2026-06-25T09:30:00+09:00"))
         assertThat(input.siteExplanationSourceYn).isTrue()
         assertThat(input.isSiteExplanationRequired).isTrue()
@@ -251,12 +253,9 @@ class BidNoticePersistenceAdapterTest {
                     ),
                 ),
             )
-        val found = bidNoticePersistencePort.findByBidNtceNoAndBidNtceOrd(original.bidNtceNo, original.bidNtceOrd)!!
 
         assertThat(result.updatedCount).isEqualTo(1)
-        assertThat(found.contractMethod).isEqualTo(ContractMethod.LIMITED)
-        assertThat(found.contractMethodGrade).isNull()
-        assertThat(found.contractMethodRaw).isEqualTo(" 제한경쟁 ")
+        assertStoredContract(original, ContractMethod.LIMITED, null, " 제한경쟁 ")
     }
 
     @ParameterizedTest
@@ -275,11 +274,9 @@ class BidNoticePersistenceAdapterTest {
                     ),
                 ),
             )
-        val found = bidNoticePersistencePort.findByBidNtceNoAndBidNtceOrd(original.bidNtceNo, original.bidNtceOrd)!!
 
         assertThat(result.unchangedCount).isEqualTo(1)
-        assertThat(found.contractMethodGrade).isEqualTo(7)
-        assertThat(found.contractMethodRaw).isEqualTo(" 제한경쟁(7등급) ")
+        assertStoredContract(original, ContractMethod.LIMITED, 7, " 제한경쟁(7등급) ")
     }
 
     @ParameterizedTest
@@ -828,7 +825,6 @@ class BidNoticePersistenceAdapterTest {
         }.isInstanceOf(BidNoticeBusinessTypeConflictException::class.java)
 
         assertThat(countRows()).isEqualTo(1)
-        assertThat(bidNoticePersistencePort.findByBidNtceNoAndBidNtceOrd("NEW-BEFORE-CONFLICT", "00")).isNull()
         assertThat(findRow("CONFLICT", "00")["bid_type"]).isEqualTo(BidType.CONSTRUCTION.name)
     }
 
@@ -1186,54 +1182,6 @@ class BidNoticePersistenceAdapterTest {
     }
 
     @Test
-    @DisplayName("복수 차수 공고는 공고번호와 차수로 정확히 단건 조회된다")
-    fun findByBidNtceNoAndBidNtceOrd_multipleOrders_returnsExactOrder() {
-        bidNoticePersistencePort.upsertAll(
-            listOf(
-                command(bidNtceOrd = "00", noticeName = "최초 공고"),
-                command(bidNtceOrd = "01", noticeName = "변경 공고"),
-            ),
-        )
-
-        val found = bidNoticePersistencePort.findByBidNtceNoAndBidNtceOrd("2024001", "01")
-
-        assertThat(found?.bidNtceOrd).isEqualTo("01")
-        assertThat(found?.noticeName).isEqualTo("변경 공고")
-    }
-
-    @Test
-    @DisplayName("같은 공고번호의 다른 차수가 있어도 존재하지 않는 차수는 null을 반환한다")
-    fun findByBidNtceNoAndBidNtceOrd_missingOrder_returnsNull() {
-        bidNoticePersistencePort.upsertAll(listOf(command(bidNtceOrd = "00")))
-
-        val found = bidNoticePersistencePort.findByBidNtceNoAndBidNtceOrd("2024001", "99")
-
-        assertThat(found).isNull()
-    }
-
-    @Test
-    @DisplayName("요청한 차수가 soft-delete되면 같은 번호의 active 차수로 대체하지 않는다")
-    fun findByBidNtceNoAndBidNtceOrd_softDeletedOrder_returnsNullWithoutSubstitution() {
-        bidNoticePersistencePort.upsertAll(
-            listOf(
-                command(bidNtceOrd = "00", noticeName = "active 공고"),
-                command(bidNtceOrd = "01", noticeName = "삭제 공고"),
-            ),
-        )
-        jdbcTemplate.update(
-            "UPDATE bid_notices SET deleted_at = CURRENT_TIMESTAMP WHERE bid_ntce_no = ? AND bid_ntce_ord = ?",
-            "2024001",
-            "01",
-        )
-
-        val deletedOrder = bidNoticePersistencePort.findByBidNtceNoAndBidNtceOrd("2024001", "01")
-        val activeOrder = bidNoticePersistencePort.findByBidNtceNoAndBidNtceOrd("2024001", "00")
-
-        assertThat(deletedOrder).isNull()
-        assertThat(activeOrder?.noticeName).isEqualTo("active 공고")
-    }
-
-    @Test
     @DisplayName("빈 command 목록은 DB를 변경하지 않고 빈 결과를 반환한다")
     fun upsertAll_emptyCommands_returnsEmptyResultWithoutRows() {
         val result = bidNoticePersistencePort.upsertAll(emptyList())
@@ -1334,19 +1282,13 @@ class BidNoticePersistenceAdapterTest {
     }
 
     @Test
-    @DisplayName("전체 공고 필드는 insert와 domain 조회에서 보존된다")
+    @DisplayName("전체 공고 필드는 insert와 상세 조회에서 보존된다")
     fun upsertAll_completeCommand_roundTripsAllFields() {
         val completeCommand = completeCommand()
 
         bidNoticePersistencePort.upsertAll(listOf(completeCommand))
 
-        val found =
-            requireNotNull(
-                bidNoticePersistencePort.findByBidNtceNoAndBidNtceOrd(
-                    completeCommand.bidNtceNo,
-                    completeCommand.bidNtceOrd,
-                ),
-            )
+        val found = findDetail(completeCommand)
         assertThat(found.bidNtceOrd).isEqualTo(completeCommand.bidNtceOrd)
         assertThat(found.noticeName).isEqualTo(completeCommand.noticeName)
         assertThat(found.bidType).isEqualTo(BidType.SERVICE)
@@ -1356,10 +1298,10 @@ class BidNoticePersistenceAdapterTest {
             .isEqualTo(completeCommand.bidQualificationRegistrationDeadlineAt?.toLocalDateTime())
         assertThat(found.noticeChangedAt).isEqualTo(completeCommand.noticeChangedAt?.toLocalDateTime())
         assertThat(found.changeReason).isEqualTo(completeCommand.changeReason)
-        assertThat(found.bidBeginDate).isEqualTo(completeCommand.bidBeginDate)
-        assertThat(found.bidEndDate).isEqualTo(completeCommand.bidEndDate)
-        assertThat(found.openDate).isEqualTo(completeCommand.openDate)
-        assertThat(found.orderAgencyName).isEqualTo(completeCommand.orderAgencyName)
+        assertThat(found.bidBeginAt).isEqualTo(completeCommand.bidBeginDate)
+        assertThat(found.bidCloseAt).isEqualTo(completeCommand.bidEndDate)
+        assertThat(found.openAt).isEqualTo(completeCommand.openDate)
+        assertThat(found.noticeAgencyName).isEqualTo(completeCommand.orderAgencyName)
         assertThat(found.demandAgencyName).isEqualTo(completeCommand.demandAgencyName)
         assertThat(found.orderingRegionName).isEqualTo(completeCommand.orderingRegionName)
         assertThat(found.amountMetadata).isEqualTo(completeCommand.amountMetadata)
@@ -1428,51 +1370,9 @@ class BidNoticePersistenceAdapterTest {
         assertThat(result.activeNoticeKeys).isEmpty()
         assertThat(row["notice_name"]).isEqualTo("삭제 전 공고")
         assertThat(row["deleted_at"]).isNotNull()
-        assertThat(bidNoticePersistencePort.findByBidNtceNoAndBidNtceOrd("2024001", "00")).isNull()
+        assertThat(bidNoticeQueryPort.findDetail(BidNoticeDetailQuery(findId("2024001", "00")))).isNull()
         assertThat(countStateRows("bid_notice_base_amount_collection_states")).isZero()
         assertThat(countStateRows("bid_notice_a_values")).isZero()
-    }
-
-    @Test
-    @DisplayName("active 조회는 deleted_at이 없는 공고만 반환한다")
-    fun findByBidNtceNoInAndBidNtceOrdIn_excludesSoftDeletedRows() {
-        bidNoticePersistencePort.upsertAll(
-            listOf(
-                command(bidNtceNo = "2024001", bidNtceOrd = "00"),
-                command(bidNtceNo = "2024001", bidNtceOrd = "01"),
-            ),
-        )
-        jdbcTemplate.update(
-            "UPDATE bid_notices SET deleted_at = CURRENT_TIMESTAMP WHERE bid_ntce_no = ? AND bid_ntce_ord = ?",
-            "2024001",
-            "00",
-        )
-
-        val found = bidNoticePersistencePort.findByBidNtceNoInAndBidNtceOrdIn(listOf("2024001"), listOf("00", "01"))
-
-        assertThat(found).hasSize(1)
-        assertThat(found.single().bidNtceOrd).isEqualTo("01")
-    }
-
-    @Test
-    @DisplayName("조회 API는 빈 입력을 빈 결과로 반환하고 soft-delete된 공고를 제외한다")
-    fun findMethods_emptyAndSoftDeletedInput_returnOnlyActiveRows() {
-        bidNoticePersistencePort.upsertAll(
-            listOf(
-                command(bidNtceNo = "ACTIVE", bidNtceOrd = "00"),
-                command(bidNtceNo = "DELETED", bidNtceOrd = "00"),
-            ),
-        )
-        jdbcTemplate.update("UPDATE bid_notices SET deleted_at = CURRENT_TIMESTAMP WHERE bid_ntce_no = ?", "DELETED")
-
-        assertThat(bidNoticePersistencePort.findByBidNtceNoAndBidNtceOrd("ACTIVE", "00")).isNotNull()
-        assertThat(bidNoticePersistencePort.findByBidNtceNoAndBidNtceOrd("DELETED", "00")).isNull()
-        assertThat(bidNoticePersistencePort.findByBidNtceNoIn(emptyList())).isEmpty()
-        assertThat(bidNoticePersistencePort.findByBidNtceNoIn(listOf("ACTIVE", "DELETED")))
-            .extracting<String> { it.bidNtceNo }
-            .containsExactly("ACTIVE")
-        assertThat(bidNoticePersistencePort.findByBidNtceNoInAndBidNtceOrdIn(emptyList(), listOf("00"))).isEmpty()
-        assertThat(bidNoticePersistencePort.findByBidNtceNoInAndBidNtceOrdIn(listOf("ACTIVE"), emptyList())).isEmpty()
     }
 
     @Test
@@ -1727,6 +1627,21 @@ class BidNoticePersistenceAdapterTest {
             jointSupplyMetadata = BidNoticeJointSupplyMetadata(methodName = "공동이행"),
             noticeUrl = "https://example.com/notices/COMPLETE-001",
         )
+
+    private fun assertStoredContract(
+        input: BidNoticeUpsertCommand,
+        method: ContractMethod,
+        grade: Int?,
+        raw: String,
+    ) {
+        val row = findRow(input.bidNtceNo, input.bidNtceOrd)
+        assertThat(row["contract_method"]).isEqualTo(method.name)
+        assertThat(row["contract_method_grade"]).isEqualTo(grade)
+        assertThat(row["contract_method_raw"]).isEqualTo(raw)
+    }
+
+    private fun findDetail(input: BidNoticeUpsertCommand): BidNoticeDetailReadModel =
+        requireNotNull(bidNoticeQueryPort.findDetail(BidNoticeDetailQuery(findId(input.bidNtceNo, input.bidNtceOrd))))
 
     private fun findRow(
         bidNtceNo: String,
