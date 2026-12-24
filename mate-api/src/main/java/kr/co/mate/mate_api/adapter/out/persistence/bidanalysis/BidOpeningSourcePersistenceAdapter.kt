@@ -2,18 +2,15 @@ package kr.co.mate.mate_api.adapter.out.persistence.bidanalysis
 
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidOpeningSourcePort
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidOpeningSourceReadModel
-import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_A_VALUES
-import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_A_VALUE_COMPONENTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RESULTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RESULT_PARTICIPANTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RESULT_RESERVE_PRICES
 import org.jooq.DSLContext
 import org.jooq.Field
-import org.jooq.Record
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
 import java.math.BigDecimal
@@ -79,31 +76,25 @@ class BidOpeningSourcePersistenceAdapter(
                 .limit(1),
         )
 
-    private fun includedAValue(): Field<BigDecimal?> =
-        DSL.field(
-            DSL
-                .select(DSL.sum(BID_NOTICE_A_VALUE_COMPONENTS.AMOUNT))
-                .from(BID_NOTICE_A_VALUE_COMPONENTS)
-                .where(BID_NOTICE_A_VALUE_COMPONENTS.A_VALUE_ID.eq(BID_NOTICE_A_VALUES.ID))
-                .and(BID_NOTICE_A_VALUE_COMPONENTS.INCLUDED.isTrue),
-        )
-
-    /** 공사의 A값은 나라장터가 적용 여부와 금액을 공개한 뒤에만 안다. */
-    private fun Record.toAValue(includedAValue: Field<BigDecimal?>): BigDecimal? =
-        when (this[BID_NOTICE_A_VALUES.ACQUISITION_STATUS]) {
-            BidNoticeAValueAcquisitionStatus.NOT_APPLICABLE.name -> BigDecimal.ZERO
-            BidNoticeAValueAcquisitionStatus.PUBLISHED.name -> this[includedAValue] ?: BigDecimal.ZERO
-            else -> null
-        }
-
-    private fun findReservePrices(bidResultId: Long): List<BigDecimal> =
+    private fun findReservePrices(bidResultId: Long): List<BidOpeningSourceReadModel.ReservePrice> =
         dsl
-            .select(BID_NOTICE_RESULT_RESERVE_PRICES.CANDIDATE_PRICE)
-            .from(BID_NOTICE_RESULT_RESERVE_PRICES)
+            .select(
+                BID_NOTICE_RESULT_RESERVE_PRICES.SEQUENCE_NO,
+                BID_NOTICE_RESULT_RESERVE_PRICES.CANDIDATE_PRICE,
+                BID_NOTICE_RESULT_RESERVE_PRICES.SELECTED,
+                BID_NOTICE_RESULT_RESERVE_PRICES.DRAW_COUNT,
+            ).from(BID_NOTICE_RESULT_RESERVE_PRICES)
             .where(BID_NOTICE_RESULT_RESERVE_PRICES.BID_RESULT_ID.eq(bidResultId))
             .and(BID_NOTICE_RESULT_RESERVE_PRICES.DELETED_AT.isNull)
             .orderBy(BID_NOTICE_RESULT_RESERVE_PRICES.SEQUENCE_NO)
-            .fetch { row -> requireNotNull(row[BID_NOTICE_RESULT_RESERVE_PRICES.CANDIDATE_PRICE]) }
+            .fetch { row ->
+                BidOpeningSourceReadModel.ReservePrice(
+                    number = requireNotNull(row[BID_NOTICE_RESULT_RESERVE_PRICES.SEQUENCE_NO]),
+                    price = requireNotNull(row[BID_NOTICE_RESULT_RESERVE_PRICES.CANDIDATE_PRICE]),
+                    isDrawn = row[BID_NOTICE_RESULT_RESERVE_PRICES.SELECTED] == true,
+                    drawCount = row[BID_NOTICE_RESULT_RESERVE_PRICES.DRAW_COUNT],
+                )
+            }
 
     /** 한 개찰에는 1만 곳 넘게 참여하기도 하므로 계산에 쓰는 칸만 읽는다. */
     private fun findParticipants(bidResultId: Long): List<BidOpeningSourceReadModel.Participant> =
@@ -114,6 +105,7 @@ class BidOpeningSourcePersistenceAdapter(
                 BID_NOTICE_RESULT_PARTICIPANTS.PARTICIPANT_CEO_NAME,
                 BID_NOTICE_RESULT_PARTICIPANTS.BID_AMOUNT,
                 BID_NOTICE_RESULT_PARTICIPANTS.RESULT_REMARK,
+                BID_NOTICE_RESULT_PARTICIPANTS.PARTICIPANT_BUSINESS_NO,
             ).from(BID_NOTICE_RESULT_PARTICIPANTS)
             .where(BID_NOTICE_RESULT_PARTICIPANTS.BID_RESULT_ID.eq(bidResultId))
             .and(BID_NOTICE_RESULT_PARTICIPANTS.DELETED_AT.isNull)
@@ -125,6 +117,7 @@ class BidOpeningSourcePersistenceAdapter(
                     ceoName = row[BID_NOTICE_RESULT_PARTICIPANTS.PARTICIPANT_CEO_NAME],
                     bidAmount = row[BID_NOTICE_RESULT_PARTICIPANTS.BID_AMOUNT],
                     resultRemark = row[BID_NOTICE_RESULT_PARTICIPANTS.RESULT_REMARK],
+                    businessNumber = row[BID_NOTICE_RESULT_PARTICIPANTS.PARTICIPANT_BUSINESS_NO]?.replace("-", ""),
                 )
             }
 }
