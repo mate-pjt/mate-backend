@@ -28,14 +28,12 @@ class BidForecastOutcomePersistenceAdapter(
                 BID_NOTICE_RATE_FORECASTS.RECOMMENDED_RATE,
             ).from(BID_OPENING_ANALYSES)
             .join(BID_NOTICE_RATE_FORECASTS)
-            .on(BID_NOTICE_RATE_FORECASTS.BID_NOTICE_ID.eq(BID_OPENING_ANALYSES.BID_NOTICE_ID))
+            .on(isForecastBeforeOpening())
             .leftJoin(BID_OPENING_FORECAST_OUTCOMES)
             .on(isCurrentForecastOutcome())
             .where(isCalculated())
             .and(BID_NOTICE_RATE_FORECASTS.RESERVE_PRICE_RANGE.eq(BID_OPENING_ANALYSES.RESERVE_PRICE_RANGE))
             .and(BID_NOTICE_RATE_FORECASTS.SIMILAR_OPENING_COUNT.ge(RateForecast.MINIMUM_SIMILAR_OPENINGS))
-            // 재입찰의 예측은 첫 개찰 뒤의 자료까지 배웠을 수 있어, 그때는 첫 개찰에 넣어 보지 않는다.
-            .and(BID_NOTICE_RATE_FORECASTS.LEARNED_UNTIL.le(BID_OPENING_ANALYSES.OPENED_AT))
             .and(BID_OPENING_FORECAST_OUTCOMES.BID_RESULT_ID.isNull)
             .orderBy(BID_OPENING_ANALYSES.OPENED_AT.desc(), BID_OPENING_ANALYSES.BID_RESULT_ID.desc())
             .limit(limit)

@@ -6,6 +6,7 @@ import kr.co.mate.mate_api.application.port.out.bid.analysis.BidOpeningFilter
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidStandingReadModel
 import kr.co.mate.mate_api.application.port.out.bid.analysis.ForecastOutcomeReadModel
 import kr.co.mate.mate_api.domain.bidanalysis.ReservePriceDraw
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RATE_FORECASTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_OPENING_ANALYSES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_OPENING_FORECAST_OUTCOMES
 import org.jooq.Condition
@@ -46,6 +47,12 @@ internal fun isCurrentForecastOutcome(): Condition =
     BID_OPENING_FORECAST_OUTCOMES.BID_RESULT_ID
         .eq(BID_OPENING_ANALYSES.BID_RESULT_ID)
         .and(BID_OPENING_FORECAST_OUTCOMES.EVALUATED_AT.eq(BID_OPENING_ANALYSES.ANALYZED_AT))
+
+/** 개찰에 넣어 볼 예측이다. 재입찰의 예측은 첫 개찰 뒤의 자료까지 배웠을 수 있어, 그때는 첫 개찰과 잇지 않는다. */
+internal fun isForecastBeforeOpening(): Condition =
+    BID_NOTICE_RATE_FORECASTS.BID_NOTICE_ID
+        .eq(BID_OPENING_ANALYSES.BID_NOTICE_ID)
+        .and(BID_NOTICE_RATE_FORECASTS.LEARNED_UNTIL.le(BID_OPENING_ANALYSES.OPENED_AT))
 
 /**
  * 고른 개찰에 참여한 모든 업체의 투찰을 사정률 구간마다 센다.
