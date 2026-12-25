@@ -26,7 +26,9 @@ import org.jooq.Record2
 import org.jooq.Table
 import org.jooq.TableField
 import org.jooq.impl.DSL
+import org.jooq.types.DayToSecond
 import org.springframework.stereotype.Repository
+import java.time.Duration
 import java.time.OffsetDateTime
 
 /**
@@ -104,8 +106,13 @@ class BidOpeningAnalysisStorePersistenceAdapter(
             .on(BID_OPENING_ANALYSES.BID_RESULT_ID.eq(BID_NOTICE_RESULTS.ID))
             .where(isOpened(now))
             .and(agencyName.isNotNull)
-            .and(BID_OPENING_ANALYSES.BID_RESULT_ID.isNull.or(BID_OPENING_ANALYSES.SOURCE_UPDATED_AT.lt(sourceUpdatedAt)))
-            .orderBy(OPENED_AT.desc(), BID_NOTICE_RESULTS.ID.desc())
+            .and(
+                DSL.or(
+                    BID_OPENING_ANALYSES.BID_RESULT_ID.isNull,
+                    BID_OPENING_ANALYSES.SOURCE_UPDATED_AT.lt(sourceUpdatedAt),
+                    mayHaveMissedSource(sourceUpdatedAt, now),
+                ),
+            ).orderBy(OPENED_AT.desc(), BID_NOTICE_RESULTS.ID.desc())
             .limit(limit)
             .fetch { row ->
                 DueBidOpeningReadModel(
@@ -119,6 +126,20 @@ class BidOpeningAnalysisStorePersistenceAdapter(
                 )
             }
     }
+
+    /**
+     * 마지막 자료가 들어온 지 [COLLECTION_SETTLED]가 되기 전에 계산했고, 이제 그 시간이 지난 회차다.
+     *
+     * 수집은 작업을 시작한 시각을 자료에 적고 나중에 저장한다. 계산한 뒤에 저장된 자료의 시각이 이미 본 자료보다 앞서면 바뀐 것으로
+     * 보이지 않으므로, 그 무렵의 수집이 모두 끝난 뒤에 한 번 더 계산한다.
+     */
+    private fun mayHaveMissedSource(
+        sourceUpdatedAt: Field<OffsetDateTime?>,
+        now: OffsetDateTime,
+    ): Condition =
+        sourceUpdatedAt
+            .le(now.minus(COLLECTION_SETTLED))
+            .and(BID_OPENING_ANALYSES.ANALYZED_AT.lt(sourceUpdatedAt.add(DayToSecond.valueOf(COLLECTION_SETTLED))))
 
     /** 원본 표에서 [key]가 같은 행 중 가장 최근에 바뀐 시각을 고른다. */
     private fun latestUpdates(
@@ -244,6 +265,9 @@ class BidOpeningAnalysisStorePersistenceAdapter(
     private companion object {
         /** 재입찰이 정해지면 다음 회차를 이 상태로 미리 만든다. */
         const val NOT_PUBLISHED = "NOT_PUBLISHED"
+
+        /** 수집 작업은 5분 안에 끝나지 않으면 다시 시작한다. 그보다 넉넉히 기다린다. */
+        private val COLLECTION_SETTLED = Duration.ofHours(1)
         private val BUSINESS_NUMBER = Regex("[0-9]{10}")
         private val OPENED_AT =
             DSL.coalesce(BID_NOTICE_RESULTS.ACTUAL_OPEN_AT, BID_NOTICE_RESULTS.PLANNED_OPEN_AT, BID_NOTICES.OPEN_DATE)
