@@ -250,6 +250,7 @@ internal class BidOpeningAnalysis(
         val outcome = calculation.outcomeOf(amount)
         return BidOpeningCompanyResult(
             openingRank = openingRank,
+            bidderId = bidderId,
             companyName = companyName,
             ceoName = ceoName,
             bidAmount = amount,

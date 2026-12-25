@@ -9,6 +9,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOU
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RESULTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RESULT_PARTICIPANTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RESULT_RESERVE_PRICES
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_OPENING_BIDDERS
 import org.jooq.DSLContext
 import org.jooq.Field
 import org.jooq.impl.DSL
@@ -97,16 +98,20 @@ class BidOpeningSourcePersistenceAdapter(
             }
 
     /** 한 개찰에는 1만 곳 넘게 참여하기도 하므로 계산에 쓰는 칸만 읽는다. */
-    private fun findParticipants(bidResultId: Long): List<BidOpeningSourceReadModel.Participant> =
-        dsl
+    private fun findParticipants(bidResultId: Long): List<BidOpeningSourceReadModel.Participant> {
+        val businessNumber = DSL.replace(BID_NOTICE_RESULT_PARTICIPANTS.PARTICIPANT_BUSINESS_NO, "-", "")
+        return dsl
             .select(
                 BID_NOTICE_RESULT_PARTICIPANTS.OPENING_RANK,
                 BID_NOTICE_RESULT_PARTICIPANTS.PARTICIPANT_NAME,
                 BID_NOTICE_RESULT_PARTICIPANTS.PARTICIPANT_CEO_NAME,
                 BID_NOTICE_RESULT_PARTICIPANTS.BID_AMOUNT,
                 BID_NOTICE_RESULT_PARTICIPANTS.RESULT_REMARK,
-                BID_NOTICE_RESULT_PARTICIPANTS.PARTICIPANT_BUSINESS_NO,
+                businessNumber,
+                BID_OPENING_BIDDERS.ID,
             ).from(BID_NOTICE_RESULT_PARTICIPANTS)
+            .leftJoin(BID_OPENING_BIDDERS)
+            .on(BID_OPENING_BIDDERS.BUSINESS_NUMBER.eq(businessNumber))
             .where(BID_NOTICE_RESULT_PARTICIPANTS.BID_RESULT_ID.eq(bidResultId))
             .and(BID_NOTICE_RESULT_PARTICIPANTS.DELETED_AT.isNull)
             .orderBy(BID_NOTICE_RESULT_PARTICIPANTS.SOURCE_ROW_ORDER, BID_NOTICE_RESULT_PARTICIPANTS.ID)
@@ -117,7 +122,9 @@ class BidOpeningSourcePersistenceAdapter(
                     ceoName = row[BID_NOTICE_RESULT_PARTICIPANTS.PARTICIPANT_CEO_NAME],
                     bidAmount = row[BID_NOTICE_RESULT_PARTICIPANTS.BID_AMOUNT],
                     resultRemark = row[BID_NOTICE_RESULT_PARTICIPANTS.RESULT_REMARK],
-                    businessNumber = row[BID_NOTICE_RESULT_PARTICIPANTS.PARTICIPANT_BUSINESS_NO]?.replace("-", ""),
+                    businessNumber = row[businessNumber],
+                    bidderId = row[BID_OPENING_BIDDERS.ID],
                 )
             }
+    }
 }

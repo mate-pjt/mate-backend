@@ -33,6 +33,7 @@ class BidOpeningAnalysisQueryServiceTest {
         assertThat(competition.companyCount).isEqualTo(4)
         assertThat(competition.belowMinimumCompanyCount).isEqualTo(2)
         assertThat(requireNotNull(competition.firstPlace).companyName).isEqualTo("나")
+        assertThat(listOf(competition.firstPlace?.bidderId, competition.mostFavorable.bidderId)).containsExactly(11, null)
         assertThat(requireNotNull(competition.firstPlace).combinationCount).isEqualTo(364)
 
         val best = competition.mostFavorable

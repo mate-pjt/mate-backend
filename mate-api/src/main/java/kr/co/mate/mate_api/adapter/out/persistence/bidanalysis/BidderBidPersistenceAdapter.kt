@@ -28,6 +28,41 @@ class BidderBidPersistenceAdapter(
     override fun findBidderByBusinessNumber(businessNumber: String): BidderReadModel? =
         selectBidders().where(BID_OPENING_BIDDERS.BUSINESS_NUMBER.eq(businessNumber)).fetchOne { it.toBidder() }
 
+    override fun findBiddersByName(
+        name: String,
+        limit: Int,
+    ): List<BidderReadModel> =
+        selectBidders()
+            .where(BID_OPENING_BIDDERS.COMPANY_NAME.containsIgnoreCase(name))
+            .orderBy(
+                BID_OPENING_BIDDERS.COMPANY_NAME.equalIgnoreCase(name).desc(),
+                BID_OPENING_BIDDERS.COMPANY_NAME.startsWithIgnoreCase(name).desc(),
+                BID_OPENING_BIDDERS.NAME_OPENED_AT.desc(),
+                BID_OPENING_BIDDERS.ID,
+            ).limit(limit)
+            .fetch { it.toBidder() }
+
+    override fun countBids(
+        bidderIds: Collection<Int>,
+        filter: BidOpeningFilter,
+    ): Map<Int, Int> {
+        if (bidderIds.isEmpty()) return emptyMap()
+        val bidders = DSL.unnest(bidderIds.toTypedArray()).asTable("bidders", "id")
+        val bidderId = requireNotNull(bidders.field("id", Int::class.java))
+        val isBid = BID_OPENING_ANALYSES.BIDDER_IDS.contains(DSL.array(bidderId))
+        val bids =
+            DSL
+                .selectCount()
+                .from(BID_OPENING_ANALYSES)
+                .where(isBid)
+                .and(filter.toCondition())
+        return dsl
+            .select(bidderId, DSL.field(bids))
+            .from(bidders)
+            .fetch()
+            .associate { it.value1() to it.value2() }
+    }
+
     private fun selectBidders() = dsl.select(STORED_BIDDER_FIELDS).from(BID_OPENING_BIDDERS)
 
     override fun findPeriod(filter: BidOpeningFilter): BidOpeningPeriodReadModel? {

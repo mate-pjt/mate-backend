@@ -124,6 +124,8 @@ enum class BidAmountPosition {
 data class BidOpeningCompanyResult(
     /** 나라장터 개찰 순위. 탈락한 업체는 null이다. */
     val openingRank: Int?,
+    /** 이 업체의 투찰 성적을 볼 때 쓰는 ID. 사업자번호가 없거나 아직 개찰 분석을 저장하지 않은 업체는 null이다. */
+    val bidderId: Int?,
     val companyName: String?,
     val ceoName: String?,
     val bidAmount: BigDecimal,

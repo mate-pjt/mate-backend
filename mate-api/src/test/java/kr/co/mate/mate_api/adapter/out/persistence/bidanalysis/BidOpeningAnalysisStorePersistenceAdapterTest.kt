@@ -447,6 +447,7 @@ class BidOpeningAnalysisStorePersistenceAdapterTest {
             combinationCount: Int,
         ) = BidOpeningCompanyResult(
             openingRank = openingRank,
+            bidderId = null,
             companyName = null,
             ceoName = null,
             bidAmount = BigDecimal.ONE,

@@ -62,6 +62,7 @@ data class BidOpeningSummaryResponse(
 /** 개찰 분석 화면의 업체 한 줄이다. 사업자번호는 넣지 않는다. */
 data class BidOpeningCompanyResponse(
     val openingRank: Int?,
+    val bidderId: Int?,
     val companyName: String?,
     val ceoName: String?,
     val bidAmount: BigDecimal,
@@ -139,6 +140,7 @@ private fun BidReservePriceDrawResult.toResponse() =
 fun BidOpeningCompanyResult.toResponse() =
     BidOpeningCompanyResponse(
         openingRank = openingRank,
+        bidderId = bidderId,
         companyName = companyName,
         ceoName = ceoName,
         bidAmount = bidAmount,
