@@ -488,6 +488,48 @@ class BidNoticeQueryPersistenceAdapterTest {
     }
 
     @Test
+    @DisplayName("전체 목록은 검색할 때만 아직 마감되지 않은 취소 공고를 취소 상태로 함께 보여 준다")
+    fun findPublicRowPage_searchIncludesCancelledBeforeClosing() {
+        fun insert(
+            id: Long,
+            number: String,
+            round: String = "001",
+            closesAt: String = "2026-06-23T09:00:00+09:00",
+            status: BidNoticeStatus = BidNoticeStatus.CANCELLED,
+            published: Boolean = true,
+        ) = insertNotice(
+            id = id,
+            bidNtceNo = number,
+            bidNtceOrd = round,
+            status = status,
+            bidBeginDate = closeAt("2026-06-20T09:00:00+09:00"),
+            bidEndDate = closeAt(closesAt),
+            userPublished = published,
+        )
+        insert(1L, "ROAD-1", round = "000", status = BidNoticeStatus.NORMAL)
+        insert(2L, "ROAD-2", round = "000", status = BidNoticeStatus.NORMAL)
+        insert(3L, "ROAD-2")
+        insert(4L, "ROAD-3", closesAt = "2026-06-21T09:00:00+09:00")
+        insert(5L, "ROAD-4", published = false)
+        insert(6L, "BRIDGE")
+        // 마감 전이라도 결과가 발표된 공고는 검색해도 나오지 않는다.
+        insert(7L, "ROAD-5", round = "000", status = BidNoticeStatus.NORMAL)
+        insertResult(7L, 701L, "1", status = BidNoticeResultStatus.OPENED, actualOpenAt = closeAt("2026-06-21T11:00:00+09:00"))
+
+        fun find(
+            view: BidNoticeListView,
+            keyword: String?,
+        ) = publicBidNoticeListRowQueryPort.findPage(publicRowPageQuery(view = view, keyword = keyword))
+
+        val searched = find(BidNoticeListView.ALL, "road")
+        assertThat(searched.items.associate { it.notice.id to it.notice.progressState })
+            .isEqualTo(mapOf(1L to BidNoticeProgressState.OPEN, 3L to BidNoticeProgressState.CANCELLED))
+        assertThat(searched.totalElements).isEqualTo(2)
+        assertThat(find(BidNoticeListView.ALL, null).items.map { it.notice.id }).containsExactly(1L)
+        assertThat(find(BidNoticeListView.CLOSING_SOON, "road").items.map { it.notice.id }).containsExactly(1L)
+    }
+
+    @Test
     @DisplayName("곧 마감은 한 공고의 분류가 여러 페이지에 걸려도 마감 순서·건수·분류 수를 유지하고 금액은 분류별로 거른다")
     fun findPublicRowPage_closingSoonKeepsClassificationRowsAcrossPages() {
         val requestedAt = closeAt("2026-06-22T09:00:00+09:00")
@@ -2643,6 +2685,7 @@ class BidNoticeQueryPersistenceAdapterTest {
 
     private fun publicRowPageQuery(
         view: BidNoticeListView = BidNoticeListView.ALL,
+        keyword: String? = null,
         page: Int = 0,
         size: Int = 20,
         bidTypes: Set<BidType> = emptySet(),
@@ -2662,6 +2705,7 @@ class BidNoticeQueryPersistenceAdapterTest {
         PublicBidNoticeListRowPageQuery(
             noticeQuery =
                 pageQuery(
+                    keyword = keyword,
                     bidTypes = bidTypes,
                     regionCodes = regionCodes,
                     industryCodes = industryCodes,
