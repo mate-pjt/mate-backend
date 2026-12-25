@@ -169,7 +169,7 @@ class BidOpeningCalculation(
             (amount - rule.aValue).multiply(HUNDRED).divide(rule.lowerLimitRate, DIVISION_SCALE, RoundingMode.HALF_UP) + rule.aValue
         val atConstructionCost =
             constructionCostUnder(plannedPrice)?.let { cost ->
-                amount.multiply(rule.baseAmount).divide(cost.multiply(COST_FLOOR_RATE), DIVISION_SCALE, RoundingMode.HALF_UP)
+                largestCostWithin(amount).multiply(rule.baseAmount).divide(cost, DIVISION_SCALE, RoundingMode.HALF_UP)
             }
         return priceRateOf(minOf(atLowerLimit, atConstructionCost ?: atLowerLimit))
     }
@@ -201,6 +201,10 @@ class BidOpeningCalculation(
                 .setScale(0, RoundingMode.CEILING)
                 .setScale(AMOUNT_SCALE)
         }
+
+    /** 98%를 원 단위로 올려도 투찰금액을 넘지 않는, 원 단위의 가장 큰 순공사원가다. [constructionCostAmountOf]의 올림을 되돌린다. */
+    private fun largestCostWithin(amount: BigDecimal): BigDecimal =
+        amount.setScale(0, RoundingMode.FLOOR).divide(COST_FLOOR_RATE, 0, RoundingMode.FLOOR)
 
     /** 순공사원가 98% 규칙은 예정가격 100억 원 미만 공사에만 있다. 규칙이 없으면 null이다. */
     private fun constructionCostUnder(plannedPrice: BigDecimal): BigDecimal? =

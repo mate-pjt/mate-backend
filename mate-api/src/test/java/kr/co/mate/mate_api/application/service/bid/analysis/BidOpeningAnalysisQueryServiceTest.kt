@@ -151,6 +151,9 @@ class BidOpeningAnalysisQueryServiceTest {
         assertThat(requireNotNull(competition.firstPlace).bidRate).isEqualTo(BigDecimal("101.0000"))
         assertThat(competition.plannedPriceRate).isEqualTo(BigDecimal("101.0000"))
         assertThat(competition.rateZones.sumOf { it.companyCount }).isEqualTo(2)
+        val firstPlaces = competition.rateZones.filter { it.firstPlaceCombinationCount > 0 }
+        assertThat(firstPlaces.map { it.fromRate to it.firstPlaceCombinationCount })
+            .containsExactly(BigDecimal("100.0") to 1001, BigDecimal("101.0") to 364)
     }
 
     @ParameterizedTest

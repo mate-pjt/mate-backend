@@ -96,7 +96,7 @@ class BidOpeningAnalysisStorePersistenceAdapter(
                 baseAmounts.field(BID_OPENING_ANALYSES.SOURCE_VERSION),
             ).map { DSL.coalesce(it, BigDecimal.ZERO) }
                 .reduce { total, version -> total.plus(version) }
-                .plus(CALCULATION_VERSION)
+                .plus(costCalculationVersion())
         val agencyName = DSL.coalesce(DSL.nullif(BID_NOTICES.DEMAND_AGENCY_NAME, ""), DSL.nullif(BID_NOTICES.ORDER_AGENCY_NAME, ""))
         val regionName = onlyRegionName()
         return dsl
@@ -144,6 +144,14 @@ class BidOpeningAnalysisStorePersistenceAdapter(
      */
     private fun versionOf(updatedAt: Field<OffsetDateTime?>): Field<BigDecimal?> =
         DSL.field("extract(epoch from {0})", BigDecimal::class.java, updatedAt)
+
+    /**
+     * 순공사원가로 탈락선을 구하는 방법을 고칠 때마다 1씩 커지는 값이다. 순공사원가가 없는 개찰은 결과가 그대로라서 다시 고르지 않는다.
+     *
+     * 순공사원가는 예정가격과 함께 공개되므로 개찰 결과에 실린 값만 본다.
+     */
+    private fun costCalculationVersion(): Field<Int> =
+        DSL.`when`(BID_NOTICE_RESULTS.PLANNED_PRICE_PURE_CONSTRUCTION_COST.gt(BigDecimal.ZERO), 1).otherwise(0)
 
     /** 원본 표에서 [key]가 같은 행들의 가장 최근에 바뀐 시각과, 버전을 모두 더한 값을 구한다. */
     private fun latestUpdates(
@@ -268,9 +276,6 @@ class BidOpeningAnalysisStorePersistenceAdapter(
     }
 
     private companion object {
-        /** 계산 방법을 고쳐 이미 저장한 결과가 틀리게 되면 1을 더한다. 자료의 버전에 들어가므로 모든 개찰을 한 번 다시 계산한다. */
-        const val CALCULATION_VERSION = 1
-
         /** 재입찰이 정해지면 다음 회차를 이 상태로 미리 만든다. */
         const val NOT_PUBLISHED = "NOT_PUBLISHED"
 

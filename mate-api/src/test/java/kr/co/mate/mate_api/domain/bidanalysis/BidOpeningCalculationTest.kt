@@ -99,6 +99,20 @@ class BidOpeningCalculationTest {
     }
 
     @Test
+    fun `탈락선에 1원 모자란 투찰의 사정률은 예정가격보다 높지 않다`() {
+        val rule = BidOpeningRule(BigDecimal("11000000"), BigDecimal("90"), BigDecimal.ZERO, BigDecimal("10450000"))
+        val calculation = BidOpeningCalculation(rule, draw, emptyList())
+        val plannedPrice = BigDecimal("10999994")
+
+        // 예정가격 순공사원가 10,449,995원(올림)의 98%는 10,240,995.1원이라 한 번 더 올린다.
+        assertThat(calculation.minimumAmountOf(plannedPrice).amount).isEqualByComparingTo("10240996")
+        assertThat(calculation.priceRateOf(plannedPrice)).isEqualTo(BigDecimal("99.9999"))
+        // 올림을 되돌리지 않고 98%로만 나누면 100.0000%가 되어 살아남은 것처럼 보인다.
+        assertThat(calculation.bidRateOf(BigDecimal("10240995"), plannedPrice)).isEqualTo(BigDecimal("99.9999"))
+        assertThat(calculation.bidRateOf(BigDecimal("10240996"), plannedPrice)).isEqualTo(BigDecimal("100.0000"))
+    }
+
+    @Test
     fun `순공사원가 규칙이 있는 개찰인지는 실제 예정가격이 100억 원 미만인지로 정한다`() {
         val rule = BidOpeningRule(BigDecimal("10000000000"), BigDecimal("90"), BigDecimal.ZERO, BigDecimal("9500000000"))
         val calculation = BidOpeningCalculation(rule, draw, emptyList())

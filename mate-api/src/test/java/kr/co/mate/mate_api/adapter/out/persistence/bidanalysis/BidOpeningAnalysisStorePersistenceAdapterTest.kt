@@ -127,18 +127,32 @@ class BidOpeningAnalysisStorePersistenceAdapterTest {
     }
 
     @Test
-    fun `자료의 버전을 남기기 전이나 계산 방법을 고치기 전에 계산해 둔 개찰은 한 번 다시 고른다`() {
+    fun `자료의 버전을 남기기 전에 계산해 둔 개찰은 한 번 다시 고른다`() {
         insertOpening(openedAt = OPENED_AT)
         saveDue()
-        // 처음에는 버전을 남기지 않았고, 그다음에는 자료가 저장된 시각만 더했다.
-        val sourceTimes =
-            "(SELECT extract(epoch FROM n.updated_at) + extract(epoch FROM r.updated_at) FROM bid_notices n, bid_notice_results r)"
-        for (storedVersion in listOf("NULL", sourceTimes)) {
-            jdbc.update("UPDATE bid_opening_analyses SET source_version = $storedVersion")
+        jdbc.update("UPDATE bid_opening_analyses SET source_version = NULL")
 
-            saveDue()
-            assertThat(findDue()).isEmpty()
-        }
+        saveDue()
+        assertThat(findDue()).isEmpty()
+    }
+
+    @Test
+    fun `순공사원가 계산을 고치기 전에 저장한 개찰은 순공사원가가 있는 것만 한 번 다시 고른다`() {
+        val withCost = insertOpening(openedAt = OPENED_AT)
+        insertOpening(openedAt = OPENED_AT)
+        jdbc.update("UPDATE bid_notice_results SET planned_price_pure_construction_cost = 95000000 WHERE id = ?", withCost.bidResultId)
+        findDue().forEach { port.save(commandOf(it)) }
+        assertThat(findDue()).isEmpty()
+
+        // 고치기 전에는 자료가 저장된 시각만 더했다.
+        jdbc.update(
+            """
+            UPDATE bid_opening_analyses a SET source_version = extract(epoch FROM n.updated_at) + extract(epoch FROM r.updated_at)
+            FROM bid_notice_results r JOIN bid_notices n ON n.id = r.bid_notice_id WHERE r.id = a.bid_result_id
+            """,
+        )
+
+        assertThat(findDue().map { it.bidResultId }).containsExactly(withCost.bidResultId)
     }
 
     @Test
