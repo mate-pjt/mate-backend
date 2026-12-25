@@ -141,6 +141,8 @@ data class BidderBidReadModel(
         /** 예비가격 범위. ±2%면 2, ±3%면 3이고 알 수 없으면 null이다. */
         val reservePriceRange: Int?,
         val mine: BidStandingReadModel,
+        /** 같은 개찰에 AI 투찰가를 한 곳 더 넣었을 때. 채점하지 않았으면 null이다. */
+        val forecast: BidStandingReadModel?,
     )
 }
 

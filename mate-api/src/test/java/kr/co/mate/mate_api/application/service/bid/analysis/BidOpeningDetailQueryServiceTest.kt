@@ -78,14 +78,21 @@ class BidOpeningDetailQueryServiceTest {
 
         assertThat(sameAsCompany.position).isEqualTo(BidAmountPosition.BELOW_MINIMUM)
         assertThat(sameAsCompany.expectedRank).isNull()
+        assertThat(sameAsCompany.belowMinimumOrder).isEqualTo(1)
         assertThat(sameAsCompany.sameAmountCompanyCount).isEqualTo(2)
         assertThat(sameAsCompany.firstPlaceProbability).isEqualByComparingTo("0.366667")
         // 1001 ÷ 1365 ÷ 2곳 × 5곳
         assertThat(sameAsCompany.averageMultiple).isEqualByComparingTo("1.83")
         assertThat(aboveFirstPlace.position).isEqualTo(BidAmountPosition.ELIGIBLE)
         assertThat(aboveFirstPlace.expectedRank).isEqualTo(2)
+        assertThat(aboveFirstPlace.belowMinimumOrder).isNull()
         assertThat(aboveFirstPlace.combinationCount).isZero()
-        assertThat(amountOutcome("101000001", replacedAmount = null).position).isEqualTo(BidAmountPosition.ABOVE_PLANNED_PRICE)
+        // 하한선에 못 미친 업체 가운데 9천만 원이 탈락선에 더 가깝다.
+        assertThat(amountOutcome("89999999", replacedAmount = null).belowMinimumOrder).isEqualTo(2)
+        val tooHigh = amountOutcome("101000001", replacedAmount = null)
+        assertThat(tooHigh.position).isEqualTo(BidAmountPosition.ABOVE_PLANNED_PRICE)
+        assertThat(tooHigh.expectedRank).isNull()
+        assertThat(tooHigh.belowMinimumOrder).isNull()
     }
 
     @Test

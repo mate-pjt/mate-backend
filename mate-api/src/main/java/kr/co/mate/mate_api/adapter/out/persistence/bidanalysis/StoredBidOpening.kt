@@ -4,8 +4,10 @@ import kr.co.mate.mate_api.application.port.input.bid.analysis.BidAmountPosition
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidOpeningAnalysisStatus
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidOpeningFilter
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidStandingReadModel
+import kr.co.mate.mate_api.application.port.out.bid.analysis.ForecastOutcomeReadModel
 import kr.co.mate.mate_api.domain.bidanalysis.ReservePriceDraw
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_OPENING_ANALYSES
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_OPENING_FORECAST_OUTCOMES
 import org.jooq.Condition
 import org.jooq.DSLContext
 import org.jooq.Field
@@ -33,6 +35,12 @@ internal fun BidOpeningFilter.toCondition(): Condition {
 
 /** 계산할 수 있던 개찰이다. */
 internal fun isCalculated(): Condition = BID_OPENING_ANALYSES.STATUS.eq(BidOpeningAnalysisStatus.AVAILABLE.name)
+
+/** 개찰 계산과 함께 읽을 AI 투찰가의 결과다. 개찰을 다시 계산했으면, 다시 넣어 볼 때까지 전의 결과를 읽지 않는다. */
+internal fun isCurrentForecastOutcome(): Condition =
+    BID_OPENING_FORECAST_OUTCOMES.BID_RESULT_ID
+        .eq(BID_OPENING_ANALYSES.BID_RESULT_ID)
+        .and(BID_OPENING_FORECAST_OUTCOMES.EVALUATED_AT.ge(BID_OPENING_ANALYSES.ANALYZED_AT))
 
 /**
  * 고른 개찰에 참여한 모든 업체의 투찰을 사정률 구간마다 센다.
@@ -88,6 +96,9 @@ internal class StoredBidderColumns(
     private val combinationCount = DSL.arrayGet(BID_OPENING_ANALYSES.COMBINATION_COUNTS, place).`as`("bidder_combination_count")
     private val sameAmountCount = DSL.arrayGet(BID_OPENING_ANALYSES.SAME_AMOUNT_COUNTS, place).`as`("bidder_same_amount_count")
 
+    /** 업체가 참여하지 않은 개찰인지. 참여한 개찰을 앞에 놓고 고를 때 쓴다. */
+    val isAbsent: Field<Boolean?> = DSL.field(place.isNull)
+
     /** 함께 읽어야 하는 열 */
     val fields: List<Field<*>> =
         listOf(
@@ -123,3 +134,26 @@ internal class StoredBidderColumns(
         )
     }
 }
+
+/** @return 이 개찰에서 AI 투찰가가 놓였을 자리. 넣어 보지 않았으면 null */
+internal fun Record.toForecastStanding(): BidStandingReadModel? =
+    this[BID_OPENING_FORECAST_OUTCOMES.BID_RATE]?.let { rate ->
+        BidStandingReadModel(
+            rate = rate.toRate(),
+            position = BidAmountPosition.valueOf(requireNotNull(this[BID_OPENING_FORECAST_OUTCOMES.POSITION])),
+            openingRank = this[BID_OPENING_FORECAST_OUTCOMES.OPENING_RANK],
+            belowMinimumOrder = this[BID_OPENING_FORECAST_OUTCOMES.BELOW_MINIMUM_ORDER],
+            combinationCount = requireNotNull(this[BID_OPENING_FORECAST_OUTCOMES.COMBINATION_COUNT]),
+            sameAmountCompanyCount = requireNotNull(this[BID_OPENING_FORECAST_OUTCOMES.SAME_AMOUNT_COUNT]),
+        )
+    }
+
+/** @return 이 개찰에 AI 투찰가를 넣어 본 결과. 넣어 보지 않았으면 null */
+internal fun Record.toForecastOutcome(): ForecastOutcomeReadModel? =
+    toForecastStanding()?.let {
+        ForecastOutcomeReadModel(
+            bidAmount = requireNotNull(this[BID_OPENING_FORECAST_OUTCOMES.BID_AMOUNT]),
+            standing = it,
+            companyCount = requireNotNull(this[BID_OPENING_ANALYSES.COMPANY_COUNT]),
+        )
+    }

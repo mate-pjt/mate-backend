@@ -139,6 +139,8 @@ data class BidAmountOutcomeResult(
     val position: BidAmountPosition,
     /** 실제 예정가격에서 몇 번째로 낮은 유효 금액인지. 탈락하면 null이다. */
     val expectedRank: Int?,
+    /** 하한선 미달 업체 중 탈락선에 몇 번째로 가까운지. 하한선 미달이 아니면 null이다. */
+    val belowMinimumOrder: Int?,
     val combinationCount: Int,
     /** 이 업체를 포함해 같은 금액을 낸 업체 수 */
     val sameAmountCompanyCount: Int,

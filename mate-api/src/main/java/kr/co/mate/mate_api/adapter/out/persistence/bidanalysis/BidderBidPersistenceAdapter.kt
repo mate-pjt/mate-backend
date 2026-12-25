@@ -11,6 +11,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RESULT_PA
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_OPENING_AGENCIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_OPENING_ANALYSES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_OPENING_BIDDERS
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_OPENING_FORECAST_OUTCOMES
 import org.jooq.Condition
 import org.jooq.DSLContext
 import org.jooq.impl.DSL
@@ -94,11 +95,14 @@ class BidderBidPersistenceAdapter(
                 BID_OPENING_ANALYSES.PLANNED_PRICE_RATE,
                 BID_OPENING_ANALYSES.RESERVE_PRICE_RANGE,
             ).select(mine.fields)
+            .select(BID_OPENING_FORECAST_OUTCOMES.fields().toList())
             .from(BID_OPENING_ANALYSES)
             .join(BID_NOTICES)
             .on(BID_NOTICES.ID.eq(BID_OPENING_ANALYSES.BID_NOTICE_ID))
             .join(BID_OPENING_AGENCIES)
             .on(BID_OPENING_AGENCIES.ID.eq(BID_OPENING_ANALYSES.AGENCY_ID))
+            .leftJoin(BID_OPENING_FORECAST_OUTCOMES)
+            .on(isCurrentForecastOutcome())
             .where(isBidBy(bidderId))
             .and(filter.toCondition())
             .orderBy(BID_OPENING_ANALYSES.OPENED_AT, BID_OPENING_ANALYSES.BID_RESULT_ID)
@@ -117,6 +121,7 @@ class BidderBidPersistenceAdapter(
                                 plannedPriceRate = requireNotNull(row[BID_OPENING_ANALYSES.PLANNED_PRICE_RATE]).toRate(),
                                 reservePriceRange = row[BID_OPENING_ANALYSES.RESERVE_PRICE_RANGE]?.toInt(),
                                 mine = standing,
+                                forecast = row.toForecastStanding(),
                             )
                         },
                 )

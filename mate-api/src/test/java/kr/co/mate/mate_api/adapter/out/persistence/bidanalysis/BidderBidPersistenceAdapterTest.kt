@@ -118,6 +118,17 @@ class BidderBidPersistenceAdapterTest {
 
     @Test
     fun `배열에서의 자리로 한 업체의 결과를 되살려 오래된 개찰부터 돌려준다`() {
+        jdbc.update(
+            """
+            INSERT INTO bid_opening_forecast_outcomes
+                (bid_result_id, bid_rate, bid_amount, position, opening_rank, below_minimum_order, combination_count, same_amount_count,
+                 evaluated_at)
+            VALUES (2, 1000500, 1, 'ELIGIBLE', 2, NULL, 273, 1, now()),
+                   -- 개찰을 다시 계산하기 전에 넣어 본 결과다.
+                   (1, 1000500, 1, 'ELIGIBLE', 2, NULL, 273, 1, '2000-01-01T00:00:00Z')
+            """,
+        )
+
         val (missed, first, excluded) = port.findBids(MINE, ALL)
 
         assertThat(missed.bidResultId).isEqualTo(1)
@@ -129,9 +140,11 @@ class BidderBidPersistenceAdapterTest {
         assertThat(missed.calculation?.plannedPriceRate).isEqualTo(BigDecimal("100.2818"))
         assertThat(missed.calculation?.reservePriceRange).isEqualTo(3)
         assertThat(missed.calculation?.mine).isEqualTo(BidStandingReadModel(BigDecimal("98.9999"), BELOW_MINIMUM, null, 1, 1001, 2))
+        assertThat(missed.calculation?.forecast).isNull()
         assertThat(first.agencyId).isEqualTo(2)
         assertThat(first.calculation?.reservePriceRange).isNull()
         assertThat(first.calculation?.mine).isEqualTo(BidStandingReadModel(BigDecimal("100.0000"), ELIGIBLE, 1, null, 364, 1))
+        assertThat(first.calculation?.forecast).isEqualTo(BidStandingReadModel(BigDecimal("100.0500"), ELIGIBLE, 2, null, 273, 1))
         assertThat(excluded.bidResultId).isEqualTo(3)
         assertThat(excluded.calculation).isNull()
         val (above) = port.findBids(OTHER, BidOpeningFilter(FIRST, BidType.GOODS))

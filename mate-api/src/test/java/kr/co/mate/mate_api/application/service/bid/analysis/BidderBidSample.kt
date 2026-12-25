@@ -50,6 +50,7 @@ internal object BidderBidSample {
         companyCount: Int = 4,
         agencyId: Int = 1,
         reservePriceRange: Int? = 3,
+        forecast: BidStandingReadModel? = null,
         openedAt: OffsetDateTime = OPENED_AT.plusDays(id),
     ) = BidderBidReadModel(
         bidResultId = id,
@@ -59,7 +60,7 @@ internal object BidderBidSample {
         agencyName = "기관 $agencyId",
         openedAt = openedAt,
         companyCount = companyCount,
-        calculation = mine?.let { BidderBidReadModel.Calculation(BigDecimal("100.2818"), reservePriceRange, it) },
+        calculation = mine?.let { BidderBidReadModel.Calculation(BigDecimal("100.2818"), reservePriceRange, it, forecast) },
     )
 
     /** 소속 회사와 개찰 참여 기록을 고를 수 있는 우리 회사 찾기다. */

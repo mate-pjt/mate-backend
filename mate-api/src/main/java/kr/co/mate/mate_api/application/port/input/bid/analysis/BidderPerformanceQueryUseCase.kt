@@ -81,6 +81,17 @@ data class BidderPerformanceResult(
         val averageMultiple: BigDecimal,
         val belowMinimumCount: Int,
         val medianCompanyCount: Int,
+        /** 같은 개찰에 AI 투찰가를 넣었을 때. 채점한 개찰이 없으면 null이다. */
+        val forecast: Forecast?,
+    )
+
+    /** AI 투찰가를 채점한 개찰만 모은 값이다. */
+    data class Forecast(
+        val openingCount: Int,
+        val expectedFirstPlaceCount: BigDecimal,
+        val averageMultiple: BigDecimal,
+        /** 같은 개찰에서 이 업체가 넣은 금액의 1순위 확률을 모두 더한 값. AI 투찰가와 똑같은 개찰끼리 견줄 때 쓴다. */
+        val bidderExpectedFirstPlaceCount: BigDecimal,
     )
 
     data class RateZone(
@@ -122,7 +133,7 @@ data class BidderPerformanceResult(
     )
 }
 
-/** 한 업체의 투찰 하나다. */
+/** 한 업체의 투찰 하나와 그 개찰의 AI 투찰가 결과다. */
 data class BidderBidResult(
     val bidNoticeId: Long,
     val openedOn: LocalDate,
@@ -131,4 +142,15 @@ data class BidderBidResult(
     val bidRate: BigDecimal,
     val position: BidAmountPosition,
     val openingRank: Int?,
-)
+    /** AI 투찰가를 채점하지 않은 개찰이면 null이다. */
+    val forecast: Forecast?,
+) {
+    /** 같은 개찰에 AI 투찰가를 한 곳 더 넣었을 때의 결과다. */
+    data class Forecast(
+        val rate: BigDecimal,
+        val position: BidAmountPosition,
+        val openingRank: Int?,
+        /** AI 투찰가를 포함해 같은 금액을 낸 업체 수. 2 이상이면 순위를 함께 받고, 누가 앞설지는 추첨으로 정한다. */
+        val sameAmountCompanyCount: Int,
+    )
+}
