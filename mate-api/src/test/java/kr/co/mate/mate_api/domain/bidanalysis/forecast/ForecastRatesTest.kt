@@ -10,23 +10,29 @@ class ForecastRatesTest {
 
     @Test
     fun `바로 아래 업체는 떨어지고 이 사정률은 살아남는 예정가격이 뽑혀야 1순위다`() {
-        val bidRates = doubleArrayOf(99.0, 100.0, 101.0)
-        val someoneSurvives = distribution.probabilityAtMost(101.0)
-        val betweenTwo = distribution.probabilityAtMost(99.5) - distribution.probabilityAtMost(99.0)
+        val bidRates = doubleArrayOf(99.0, 100.0, 100.0, 101.0)
 
-        assertThat(ForecastRates.firstPlaceChance(99.5, bidRates, distribution)).isCloseTo(betweenTwo / someoneSurvives, NEARLY)
-        assertThat(ForecastRates.firstPlaceChance(98.5, bidRates, distribution))
-            .isCloseTo(distribution.probabilityAtMost(98.5) / someoneSurvives, NEARLY)
-        // 이미 있는 업체와 같은 자리에서는 먼저 낸 업체가 1순위인 것으로 본다.
-        assertThat(ForecastRates.firstPlaceChance(100.0, bidRates, distribution)).isZero()
-        assertThat(ForecastRates.firstPlaceChance(101.1, bidRates, distribution)).isZero()
+        assertThat(chanceAt(98.5, bidRates)).isCloseTo(atMost(98.5), NEARLY)
+        assertThat(chanceAt(99.5, bidRates)).isCloseTo(atMost(99.5) - atMost(99.0), NEARLY)
+        // 다른 업체가 모두 떨어지고 혼자 남는 추첨도 1순위다.
+        assertThat(chanceAt(101.5, bidRates)).isCloseTo(atMost(101.5) - atMost(101.0), NEARLY).isPositive()
     }
 
     @Test
-    fun `모든 업체가 나올 수 없이 낮은 사정률을 냈으면 배울 것이 없다`() {
-        val chances = ForecastRates.firstPlaceChances(doubleArrayOf(90.0, 95.0), PlannedPriceDistribution.of(2))
+    fun `사정률이 같은 업체와는 1순위를 똑같이 나눈다`() {
+        val bidRates = doubleArrayOf(99.0, 100.0, 100.0, 101.0)
 
-        assertThat(chances).hasSize(120).containsOnly(0.0)
+        assertThat(chanceAt(99.0, bidRates)).isCloseTo(atMost(99.0) / 2, NEARLY)
+        assertThat(chanceAt(100.0, bidRates)).isCloseTo((atMost(100.0) - atMost(99.0)) / 3, NEARLY)
+    }
+
+    @Test
+    fun `다른 업체가 모두 떨어질 수밖에 없으면 하한선만 넘겨도 1순위다`() {
+        val chances = ForecastRates.firstPlaceChances(doubleArrayOf(90.0, 95.0), distribution)
+
+        assertThat(chances).hasSize(120)
+        assertThat(chances[60]).isCloseTo(atMost(100.025), within(0.01))
+        assertThat(chances.last()).isCloseTo(1.0, NEARLY)
     }
 
     @Test
@@ -36,11 +42,11 @@ class ForecastRatesTest {
 
         assertThat(ForecastRates.centerOf(60)).isCloseTo(100.025, NEARLY)
         assertThat(chances[60]).isCloseTo(distribution.probabilityAtMost(100.025), within(0.01))
-        // 100% 바로 아래에서 끊기는 확률도 이웃 칸으로 번진다.
+        // 100% 바로 위에서 0에 가깝게 떨어지는 확률도 이웃 칸으로 번진다. 섞는 식을 numpy로 따로 계산한 답이다.
         val cut = ForecastRates.firstPlaceChances(doubleArrayOf(100.0), distribution)
-        assertThat(cut[59]).isBetween(0.4, 0.7)
-        assertThat(cut[60]).isBetween(0.3, 0.5)
-        assertThat(cut[70]).isZero()
+        assertThat(cut[59]).isCloseTo(0.2987, within(1e-3))
+        assertThat(cut[60]).isCloseTo(0.2496, within(1e-3))
+        assertThat(cut[70]).isCloseTo(0.2294, within(1e-3))
     }
 
     @Test
@@ -53,6 +59,13 @@ class ForecastRatesTest {
         assertThat(shares[59]).isCloseTo(0.2, NEARLY)
         assertThat(shares.sum()).isCloseTo(1.0, NEARLY)
     }
+
+    private fun chanceAt(
+        rate: Double,
+        bidRates: DoubleArray,
+    ) = ForecastRates.firstPlaceChance(rate, bidRates, distribution)
+
+    private fun atMost(rate: Double) = distribution.probabilityAtMost(rate)
 
     private companion object {
         private val NEARLY = within(1e-9)

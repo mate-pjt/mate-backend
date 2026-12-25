@@ -29,14 +29,16 @@ class BidForecastRefreshServiceTest {
     @Test
     fun `예측 없이 지나간 개찰을 그 주가 시작하기 전까지의 자료로 채운다`() {
         source.openings += openings(weeks = 3)
+        // 마지막 공고는 재입찰까지 열렸다.
+        source.openings += openingOf(FIRST_NOTICE + 629, ForecastSample.openingTimes(week = 2).last(), bidResultId = 1)
 
         val forecastCount = service().refresh()
 
-        // 앞의 두 주는 앞선 개찰이 모자라고, 셋째 주에 열린 210건 가운데 한 건은 이미 예측이 있다.
+        // 앞의 두 주는 앞선 개찰이 모자라고, 셋째 주에 열린 공고 210건 가운데 한 건은 예측을 채우지 않는다.
         assertThat(forecastCount).isEqualTo(209)
         assertThat(saved.map { it.forecast.learnedUntil }.distinct())
             .containsExactly(ForecastSample.openingTimes(week = 1).last().plusSeconds(1))
-        assertThat(saved.map { it.bidNoticeId }).hasSize(209).doesNotContain(ALREADY_FORECAST).doesNotHaveDuplicates()
+        assertThat(saved.map { it.bidNoticeId }).hasSize(209).doesNotContain(SKIPPED_NOTICE).doesNotHaveDuplicates()
         val forecast = saved.first()
         assertThat(forecast.reservePriceRange).isEqualTo(3)
         assertThat(forecast.generatedAt).isEqualTo(now)
@@ -97,8 +99,9 @@ class BidForecastRefreshServiceTest {
     private fun openingOf(
         noticeId: Long,
         openedAt: Instant,
+        bidResultId: Long = noticeId,
     ) = ForecastOpeningReadModel(
-        bidResultId = noticeId,
+        bidResultId = bidResultId,
         openedAt = openedAt.atOffset(ZoneOffset.UTC),
         notice =
             ForecastNoticeReadModel(
@@ -115,7 +118,7 @@ class BidForecastRefreshServiceTest {
         baseAmount = CASE.baseAmount.toBigDecimal(),
         aValue = BigDecimal.ONE,
         bidRates = ForecastSample.BID_RATES,
-        hasForecast = noticeId == ALREADY_FORECAST,
+        needsForecast = noticeId != SKIPPED_NOTICE,
     )
 
     private inner class FakeSource : BidForecastSourcePort {
@@ -157,7 +160,7 @@ class BidForecastRefreshServiceTest {
         const val FIRST_NOTICE = 10_000L
 
         /** 셋째 주의 첫 개찰 */
-        const val ALREADY_FORECAST = FIRST_NOTICE + 420
+        const val SKIPPED_NOTICE = FIRST_NOTICE + 420
         private val WAITING =
             DueBidOpeningReadModel(
                 bidNoticeId = 1,

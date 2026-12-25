@@ -30,6 +30,18 @@ class CompanyCountModelTest {
     }
 
     @Test
+    fun `앞선 개찰과 업무가 같은 최근 개찰이 모자라면 더 모을 때까지 짐작하지 않는다`() {
+        val goods = CASE.copy(bidType = BidType.GOODS)
+        // 앞선 400건은 모두 공사이고, 맞혀 볼 최근 400건은 모두 물품이다.
+        val history = historyOf(count = 400).apply { repeat(400) { add(goods, 20) } }
+        assertThat(history.toModel()).isNull()
+
+        repeat(400) { history.add(goods, 20) }
+
+        assertThat(requireNotNull(requireNotNull(history.toModel()).predict(goods)).companyCount()).isBetween(16, 24)
+    }
+
+    @Test
     fun `모델을 만든 뒤에 모은 개찰도 다음 모델이 배운다`() {
         val history = historyOf(count = 400)
         val before = requireNotNull(requireNotNull(history.toModel()).predict(CASE)).companyCount()

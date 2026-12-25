@@ -45,6 +45,6 @@ class ForecastOpeningReadModel(
     val aValue: BigDecimal,
     /** 가격으로 겨룬 업체의 투찰 사정률(%). 낮은 값부터다. */
     val bidRates: DoubleArray,
-    /** 이 공고의 예측이 이미 있는지 */
-    val hasForecast: Boolean,
+    /** 투찰이 끝나기 전에 기초금액과 예비가격 범위가 공개되어 예측할 수 있었는데, 아직 예측이 없는 공고인지 */
+    val needsForecast: Boolean,
 )

@@ -50,8 +50,8 @@ class RateForecastTrainer {
         if (openedAt >= nextMonday) {
             calibrate()
             weekModel = toModel()
-            val monday = openedAt.atZone(KOREA).toLocalDate().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-            nextMonday = monday.plusWeeks(1).atStartOfDay(KOREA).toInstant()
+            val monday = openedAt.atZone(KOREA).toLocalDate().with(TemporalAdjusters.next(DayOfWeek.MONDAY))
+            nextMonday = monday.atStartOfDay(KOREA).toInstant()
         }
         val forecast = weekModel?.forecast(case)
         if (forecast != null) score(forecast, case, bidRates)
@@ -82,8 +82,7 @@ class RateForecastTrainer {
 
     /** 끝난 주의 예측이 어긋난 만큼 다음 주의 확률을 고친다. 개찰이 적은 주는 우연이 크므로 그대로 둔다. */
     private fun calibrate() {
-        for ((bidType, score) in scores) {
-            if (score.openingCount < MINIMUM_SCORED_COUNT) continue
+        for ((bidType, score) in scores.filterValues { it.openingCount >= MINIMUM_SCORED_COUNT }) {
             calibrations[bidType] = ((calibrations[bidType] ?: 1.0) * score.actual / score.predicted).coerceIn(LOWEST, HIGHEST)
         }
         scores.clear()

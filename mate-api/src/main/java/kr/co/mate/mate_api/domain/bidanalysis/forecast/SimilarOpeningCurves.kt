@@ -43,10 +43,7 @@ internal class SimilarOpeningCurves private constructor(
         }
     }
 
-    fun copy() =
-        SimilarOpeningCurves(
-            groups.mapValuesTo(HashMap()) { (_, sums) -> sums.map { Sum(it.values.copyOf(), it.count) } },
-        )
+    fun copy() = SimilarOpeningCurves(groups.mapValuesTo(HashMap()) { (_, sums) -> sums.map { Sum(it.values.copyOf(), it.count) } })
 
     /** @return 업무, 예비가격 범위, 낙찰하한율이 같은 지난 개찰 수 */
     fun similarOpeningCount(case: BidForecastCase): Int = groups[case.curveKeys()[1]].orEmpty().sumOf { it.count }

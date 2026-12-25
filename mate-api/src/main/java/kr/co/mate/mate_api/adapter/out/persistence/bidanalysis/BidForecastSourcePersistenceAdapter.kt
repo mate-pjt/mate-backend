@@ -5,16 +5,19 @@ import kr.co.mate.mate_api.application.port.out.bid.analysis.ForecastNoticeReadM
 import kr.co.mate.mate_api.application.port.out.bid.analysis.ForecastOpeningReadModel
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_LICENSE_LIMIT_CURRENT_INDUSTRIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_PARTICIPATION_REGION_CURRENT_ITEMS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RATE_FORECASTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_OPENING_ANALYSES
+import org.jooq.Condition
 import org.jooq.DSLContext
 import org.jooq.Field
 import org.jooq.Record
 import org.jooq.TableField
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
+import java.math.BigDecimal
 import java.time.OffsetDateTime
 
 /** 계산해 둔 개찰을 공고의 조건과 함께 PostgreSQL에서 묶음으로 읽는다. */
@@ -29,6 +32,7 @@ class BidForecastSourcePersistenceAdapter(
     ): List<ForecastOpeningReadModel> {
         val place = DSL.row(BID_OPENING_ANALYSES.OPENED_AT, BID_OPENING_ANALYSES.BID_RESULT_ID)
         val isNext = after?.let { place.gt(it.openedAt, it.bidResultId) } ?: BID_OPENING_ANALYSES.OPENED_AT.ge(openedFrom)
+        val needsForecast = DSL.field(BID_NOTICE_RATE_FORECASTS.BID_NOTICE_ID.isNull.and(isBaseAmountPublishedInTime()))
         return dsl
             .select(
                 BID_OPENING_ANALYSES.BID_RESULT_ID,
@@ -39,7 +43,7 @@ class BidForecastSourcePersistenceAdapter(
                 BID_OPENING_ANALYSES.A_VALUE,
                 BID_OPENING_ANALYSES.BID_RATES,
                 BID_NOTICES.LOWER_BOUND_RATE,
-                BID_NOTICE_RATE_FORECASTS.BID_NOTICE_ID,
+                needsForecast,
             ).select(NOTICE_FIELDS)
             .from(BID_OPENING_ANALYSES)
             .join(BID_NOTICES)
@@ -64,9 +68,25 @@ class BidForecastSourcePersistenceAdapter(
                     baseAmount = requireNotNull(row[BID_OPENING_ANALYSES.BASE_AMOUNT]),
                     aValue = requireNotNull(row[BID_OPENING_ANALYSES.A_VALUE]),
                     bidRates = DoubleArray(bidRates.size) { requireNotNull(bidRates[it]).toRate().toDouble() },
-                    hasForecast = row[BID_NOTICE_RATE_FORECASTS.BID_NOTICE_ID] != null,
+                    needsForecast = row[needsForecast] == true,
                 )
             }
+    }
+
+    /** 이 개찰과 같은 예비가격 범위가 기초금액과 함께 투찰이 끝나기 전에 공개됐다. */
+    private fun isBaseAmountPublishedInTime(): Condition {
+        val range = BID_OPENING_ANALYSES.RESERVE_PRICE_RANGE.cast(BigDecimal::class.java)
+        return DSL.exists(
+            DSL
+                .selectOne()
+                .from(BID_NOTICE_BASE_AMOUNTS)
+                .where(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID.eq(BID_NOTICES.ID))
+                .and(BID_NOTICE_BASE_AMOUNTS.BASE_AMOUNT.gt(0.toBigDecimal()))
+                .and(BID_NOTICE_BASE_AMOUNTS.BASE_AMOUNT_OPENED_AT.le(DSL.coalesce(BID_NOTICES.BID_END_DATE, BID_NOTICES.OPEN_DATE)))
+                .and(BID_NOTICE_BASE_AMOUNTS.RESERVE_PRICE_RANGE_BEGIN_RATE.eq(range.neg()))
+                .and(BID_NOTICE_BASE_AMOUNTS.RESERVE_PRICE_RANGE_END_RATE.eq(range))
+                .and(BID_NOTICE_BASE_AMOUNTS.DELETED_AT.isNull),
+        )
     }
 
     private fun Record.toNotice() =

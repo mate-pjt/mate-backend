@@ -22,8 +22,8 @@ class RateForecastModel internal constructor(
         val companyCount = companyCounts.predict(case) ?: return null
         val curve = curves.average(case, companyCount) ?: return null
         val calibration = calibrations[case.bidType] ?: 1.0
-        val chances = DoubleArray(curve.firstPlaceChances.size) { curve.firstPlaceChances[it] * calibration }
-        val best = chances.indices.maxBy { chances[it] }
+        val best = curve.firstPlaceChances.indices.maxBy { curve.firstPlaceChances[it] }
+        val chances = DoubleArray(curve.firstPlaceChances.size) { (curve.firstPlaceChances[it] * calibration).coerceAtMost(1.0) }
         return RateForecast(
             recommendedRate = ForecastRates.centerOf(best),
             firstPlaceProbability = chances[best],

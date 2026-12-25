@@ -43,16 +43,15 @@ internal class CompanyCountModel private constructor(
 
         /**
          * 최근 개찰을 그보다 앞선 개찰의 평균으로 맞혀 보며 무게를 배운다. 아직 보지 않은 개찰을 맞히는 것과 같은 조건이다.
-         *
          * 최근 개찰은 날짜가 아니라 건수로 고른다. 개찰 결과는 몇 주 늦게 모이기도 해서, 날짜로 고르면 배울 것이 없는 날이 생긴다.
          *
-         * @return 모은 개찰이 모자라면 null
+         * @return 모은 개찰이 모자라거나, 앞선 개찰과 업무가 같은 최근 개찰이 모자라면 null
          */
         fun toModel(): CompanyCountModel? {
             val recentCount = minOf(MAXIMUM_RECENT, (past.size + recent.size) / 2)
             while (recent.size > recentCount) recent.removeFirst().let { past.add(it.case, it.logCount) }
-            if (recentCount < MINIMUM_RECENT) return null
             val answers = recent.mapNotNull { sample -> past.inputsOf(sample.case)?.let { sample to it } }
+            if (answers.size < MINIMUM_RECENT) return null
             val weights = ridgeRegression(answers.map { (sample, inputs) -> inputs to sample.logCount })
             val errors = answers.map { (sample, inputs) -> sample.case.bidType to sample.logCount - inputs.dot(weights) }
             val all = past.copy()

@@ -55,7 +55,6 @@ class BidForecastPersistenceAdapterTest {
         }
         insertRegion(noticeId = 1_002, regionId = null, order = 1)
         insertRegion(noticeId = 1_002, regionId = 12, order = 2)
-        store.saveAll(listOf(forecastOf(noticeId = 1_001)))
 
         val openings = source.findOpenings(openedFrom = NOW.minusDays(2), after = null, limit = 2)
 
@@ -70,12 +69,32 @@ class BidForecastPersistenceAdapterTest {
         assertThat(opening.baseAmount).isEqualByComparingTo("100000000")
         assertThat(opening.aValue).isEqualByComparingTo("0")
         assertThat(opening.bidRates).containsExactly(99.5, 100.25)
-        assertThat(opening.hasForecast).isFalse()
         val rest = source.findOpenings(openedFrom = NOW.minusDays(2), after = openings.last(), limit = 2)
         assertThat(rest.map { it.bidResultId }).containsExactly(1)
-        assertThat(rest.single().hasForecast).isTrue()
         assertThat(rest.single().notice.industries).isNull()
         assertThat(rest.single().notice.regions).isNull()
+    }
+
+    @Test
+    fun `투찰이 끝나기 전에 기초금액과 예비가격 범위가 공개됐는데 예측이 없는 공고만 채우게 한다`() {
+        for (id in 1L..8L) insertOpening(id, openedAt = NOW.minusDays(1))
+        jdbc.update("UPDATE bid_notices SET bid_end_date = ?, open_date = ?", CLOSED_AT, CLOSED_AT.plusHours(1))
+        insertBaseAmount(noticeId = 1_001)
+        insertBaseAmount(noticeId = 1_002)
+        store.saveAll(listOf(forecastOf(noticeId = 1_002)))
+        insertBaseAmount(noticeId = 1_003, publishedAt = CLOSED_AT.plusSeconds(1))
+        insertBaseAmount(noticeId = 1_004, publishedAt = null)
+        insertBaseAmount(noticeId = 1_005, range = 2)
+        insertBaseAmount(noticeId = 1_006)
+        jdbc.update("UPDATE bid_notice_base_amounts SET deleted_at = now() WHERE bid_notice_id = 1006")
+        // 투찰 마감일시가 없는 공고는 개찰일시까지 투찰한다.
+        insertBaseAmount(noticeId = 1_007, publishedAt = CLOSED_AT.plusHours(1))
+        jdbc.update("UPDATE bid_notices SET bid_end_date = NULL WHERE id = 1007")
+
+        val openings = source.findOpenings(openedFrom = NOW.minusDays(2), after = null, limit = 10)
+
+        assertThat(openings).hasSize(8)
+        assertThat(openings.filter { it.needsForecast }.map { it.bidResultId }).containsExactly(1, 7)
     }
 
     @Test
@@ -116,6 +135,25 @@ class BidForecastPersistenceAdapterTest {
             """,
             lowerLimitRate,
             id + 1_000,
+        )
+    }
+
+    private fun insertBaseAmount(
+        noticeId: Long,
+        publishedAt: OffsetDateTime? = CLOSED_AT,
+        range: Int = 3,
+    ) {
+        jdbc.update(
+            """
+            INSERT INTO bid_notice_base_amounts
+                (bid_notice_id, scope, base_amount, base_amount_opened_at, reserve_price_range_begin_rate, reserve_price_range_end_rate,
+                 source_input_at, source_payload_id)
+            VALUES (?, 'NOTICE', 100000000, ?, ?, ?, now(), 1)
+            """,
+            noticeId,
+            publishedAt,
+            -range,
+            range,
         )
     }
 
@@ -194,5 +232,6 @@ class BidForecastPersistenceAdapterTest {
 
     private companion object {
         private val NOW = OffsetDateTime.parse("2026-12-25T00:00:00Z")
+        private val CLOSED_AT = NOW.minusDays(1).minusHours(2)
     }
 }

@@ -43,7 +43,8 @@ class BidForecastRefreshService(
         var forecastCount = 0
         var page = source.findOpenings(now.minusDays(LEARNED_DAYS), after = null, PAGE_SIZE)
         while (page.isNotEmpty()) {
-            val forecasts = page.mapNotNull { trainer.learn(it, now) }
+            // 재입찰까지 열린 공고는 개찰이 여럿이다. 저장할 때처럼 처음 열린 개찰의 예측만 남긴다.
+            val forecasts = page.mapNotNull { trainer.learn(it, now) }.distinctBy { it.bidNoticeId }
             store.saveAll(forecasts)
             forecastCount += forecasts.size
             page = if (page.size < PAGE_SIZE) emptyList() else source.findOpenings(now.minusDays(LEARNED_DAYS), page.last(), PAGE_SIZE)
@@ -51,14 +52,14 @@ class BidForecastRefreshService(
         return forecastCount
     }
 
-    /** @return 아직 예측이 없던 공고면, 이 개찰 전까지의 자료로 만든 예측 */
+    /** @return 예측을 채울 공고면, 이 개찰 전까지의 자료로 만든 예측 */
     private fun RateForecastTrainer.learn(
         opening: ForecastOpeningReadModel,
         now: OffsetDateTime,
     ): BidForecastSaveCommand? {
         val case = opening.toCase()
         val forecast = learn(opening.openedAt.toInstant(), case, opening.bidRates)
-        if (forecast == null || opening.hasForecast) return null
+        if (forecast == null || !opening.needsForecast) return null
         return BidForecastSaveCommand(opening.notice.bidNoticeId, case.reservePriceRange, forecast, now)
     }
 
