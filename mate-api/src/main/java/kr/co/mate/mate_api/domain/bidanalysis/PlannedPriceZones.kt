@@ -7,6 +7,9 @@ import java.math.RoundingMode
 object PlannedPriceZones {
     private const val SCALE = 1
 
+    /** 범위의 끝에 맞닿기만 한 구간이 부동소수점 오차로 들어가지 않게 하는 여유(%p) */
+    private const val TOUCHING = 1e-9
+
     /** 구간이 시작하는 비율(%). ±3%까지의 예정가격이 모두 들어가는 97.0%부터 102.9%까지다. */
     val STARTS: List<BigDecimal> = (970L..1029L).map { BigDecimal.valueOf(it, SCALE) }
 
@@ -20,6 +23,17 @@ object PlannedPriceZones {
      * @return 그 구간이 시작하는 비율
      */
     fun startOf(rate: BigDecimal): BigDecimal = rate.setScale(SCALE, RoundingMode.FLOOR)
+
+    /**
+     * 예정가격이 나올 수 있는 구간을 찾는다. 양 끝에는 확률이 백만분의 일보다 작은 구간도 있다.
+     *
+     * @param reservePriceRange 예비가격 범위(±2%면 2, ±3%면 3)
+     * @return 구간이 시작하는 비율. 낮은 것부터다.
+     */
+    fun possibleStarts(reservePriceRange: Int): List<BigDecimal> {
+        val possible = PlannedPriceDistribution.of(reservePriceRange).possibleRates
+        return STARTS.filter { (it + WIDTH).toDouble() > possible.start + TOUCHING && it.toDouble() < possible.endInclusive - TOUCHING }
+    }
 
     /**
      * 추첨 확률대로라면 예정가격이 구간마다 나올 비율을 구한다.

@@ -26,6 +26,14 @@ class PlannedPriceZonesTest {
     }
 
     @Test
+    fun `예정가격이 나올 수 있는 구간은 확률이 아주 낮아도 모두 찾는다`() {
+        val ends = listOf(2, 3).map { range -> PlannedPriceZones.possibleStarts(range).let { it.first() to it.last() } }
+
+        // ±2%는 98.4~101.6%, ±3%는 97.5625~102.3571% 사이에서만 정해진다.
+        assertThat(ends).containsExactly(BigDecimal("98.4") to BigDecimal("101.5"), BigDecimal("97.5") to BigDecimal("102.3"))
+    }
+
+    @Test
     fun `비율은 시작 값을 포함한 구간에 든다`() {
         assertThat(PlannedPriceZones.startOf(BigDecimal("100.0000"))).isEqualTo(BigDecimal("100.0"))
         assertThat(PlannedPriceZones.startOf(BigDecimal("99.9999"))).isEqualTo(BigDecimal("99.9"))
