@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.application.service.bid.analysis
 
 import kr.co.mate.mate_api.application.port.input.bid.analysis.AgencyAnalysisResult.FirstPlaceGap
 import kr.co.mate.mate_api.application.port.input.bid.analysis.AgencyAnalysisResult.Month
+import kr.co.mate.mate_api.application.port.input.bid.analysis.AgencyAnalysisResult.RateZone
 import kr.co.mate.mate_api.application.port.input.bid.analysis.AgencyAnalysisResult.Regular
 import kr.co.mate.mate_api.application.port.input.bid.analysis.AgencyAnalysisResult.Summary
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidAnalysisPeriodQuery
@@ -28,10 +29,10 @@ class AgencyAnalysisQueryServiceTest {
     fun `예정가격과 참여 업체를 한 줄로 요약한다`() {
         val openings =
             listOf(
-                opening("99.0000", companyCount = 10, firstPlaceBidderId = 1),
-                opening("100.0000", companyCount = 40, firstPlaceBidderId = 1, reservePriceRange = 2),
-                opening("100.5001", companyCount = 30, firstPlaceBidderId = 2),
-                opening("101.0000", companyCount = 20, firstPlaceBidderId = null, reservePriceRange = null),
+                opening("99.0000", companyCount = 10),
+                opening("100.0000", companyCount = 40, reservePriceRange = 2),
+                opening("100.5001", companyCount = 30),
+                opening("101.0000", companyCount = 20, reservePriceRange = null),
             )
 
         val summary = service(openings).getAgency(AGENCY_ID, PERIOD).summary
@@ -81,7 +82,19 @@ class AgencyAnalysisQueryServiceTest {
         // ±3%에서는 예정가격이 97.5625%보다 낮을 수 없다.
         assertThat(zones.first().fromRate).isEqualTo(BigDecimal("97.5"))
         assertThat(zones.sumOf { it.expectedShare }.toDouble()).isBetween(0.9999, 1.0001)
-        assertThat(service(listOf(opening("100", reservePriceRange = null))).getAgency(AGENCY_ID, PERIOD).zones).isEmpty()
+    }
+
+    @Test
+    fun `확률이 아주 낮은 구간이나 범위를 모르는 개찰에서 나온 예정가격도 분포에서 빠지지 않는다`() {
+        // 두 범위를 섞으면 97.5~97.6%의 확률은 0.0000004라 소수 여섯째 자리에서는 0이다.
+        val unlikely = zonesOf(opening("97.5900"), opening("100.0000", reservePriceRange = 2))
+        val outside = zonesOf(opening("98.1000", reservePriceRange = null), opening("100.0000", reservePriceRange = 2))
+
+        assertThat(unlikely.first()).isEqualTo(RateZone(BigDecimal("97.5"), 1, BigDecimal("0.000000"), BigDecimal("0.016129")))
+        // ±2%에서는 98.4%부터 나올 수 있지만 실제로 나온 98.1%부터 끊기지 않고 담는다.
+        assertThat(outside.map { it.fromRate }).isEqualTo((981L..1015L).map { BigDecimal.valueOf(it, 1) })
+        assertThat(listOf(unlikely, outside).map { zones -> zones.sumOf { it.openingCount } }).containsOnly(2)
+        assertThat(zonesOf(opening("100.0000", reservePriceRange = null))).isEmpty()
     }
 
     @Test
@@ -177,6 +190,8 @@ class AgencyAnalysisQueryServiceTest {
         assertThat(service.findAgencies(PERIOD, "가".repeat(50))).hasSize(1)
     }
 
+    private fun zonesOf(vararg openings: AgencyOpeningReadModel) = service(openings.toList()).getAgency(AGENCY_ID, PERIOD).zones
+
     private fun verdictOf(openings: List<AgencyOpeningReadModel>) = service(openings).getAgency(AGENCY_ID, PERIOD).summary?.drawVerdict
 
     private fun service(openings: List<AgencyOpeningReadModel>) = AgencyAnalysisQueryService(FakeAgencies(openings), CLOCK)
@@ -185,7 +200,6 @@ class AgencyAnalysisQueryServiceTest {
         plannedPriceRate: String,
         id: Long = 1,
         companyCount: Int = 30,
-        firstPlaceBidderId: Int? = 1,
         firstPlaceRate: String? = "100.0100",
         reservePriceRange: Int? = 3,
         drawnNumbers: List<Int> = listOf(1, 2, 3, 4),
@@ -198,7 +212,7 @@ class AgencyAnalysisQueryServiceTest {
         plannedPriceRate = rate(plannedPriceRate),
         reservePriceRange = reservePriceRange,
         drawnNumbers = drawnNumbers,
-        firstPlace = firstPlaceRate?.let { AgencyOpeningReadModel.FirstPlace(rate(it), firstPlaceBidderId) },
+        firstPlaceRate = firstPlaceRate?.let(::rate),
     )
 
     private class FakeAgencies(
@@ -228,13 +242,22 @@ class AgencyAnalysisQueryServiceTest {
             agencyId: Int,
             filter: BidOpeningFilter,
             edges: List<BigDecimal>,
-        ): List<Int> = List(edges.size + 1) { 1 }
+        ): List<Int> {
+            check(openings.any { it.reservePriceRange != null }) { "분포를 만들 수 없으면 투찰을 세지 않는다." }
+            return List(edges.size + 1) { 1 }
+        }
 
         override fun findBidders(
             agencyId: Int,
             filter: BidOpeningFilter,
             limit: Int,
-        ) = AgencyBiddersReadModel(30, 40, listOf(AgencyBiddersReadModel.Regular(BIDDER_ID, "합성건설", 12, 3, 0.3, 0.2)))
+        ) = AgencyBiddersReadModel(
+            bidderCount = 30,
+            bidCount = 40,
+            firstPlaceCount = 3,
+            repeatedFirstPlaceCount = 2,
+            regulars = listOf(AgencyBiddersReadModel.Regular(BIDDER_ID, "합성건설", 12, 3, 0.3, 0.2)),
+        )
     }
 
     private companion object {

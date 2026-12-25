@@ -67,7 +67,6 @@ class AgencyOpeningPersistenceAdapter(
         val hasFirstPlace =
             DSL.field(firstPlace.le(BID_OPENING_ANALYSES.COMPANY_COUNT.minus(BID_OPENING_ANALYSES.ABOVE_PLANNED_PRICE_COUNT)))
         val firstPlaceRate = DSL.arrayGet(BID_OPENING_ANALYSES.BID_RATES, firstPlace)
-        val firstPlaceBidderId = DSL.arrayGet(BID_OPENING_ANALYSES.BIDDER_IDS, firstPlace)
         return dsl
             .select(
                 BID_OPENING_ANALYSES.BID_NOTICE_ID,
@@ -79,7 +78,6 @@ class AgencyOpeningPersistenceAdapter(
                 BID_OPENING_ANALYSES.DRAWN_NUMBERS,
                 hasFirstPlace,
                 firstPlaceRate,
-                firstPlaceBidderId,
             ).from(BID_OPENING_ANALYSES)
             .join(BID_NOTICES)
             .on(BID_NOTICES.ID.eq(BID_OPENING_ANALYSES.BID_NOTICE_ID))
@@ -94,12 +92,7 @@ class AgencyOpeningPersistenceAdapter(
                     plannedPriceRate = requireNotNull(row[BID_OPENING_ANALYSES.PLANNED_PRICE_RATE]).toRate(),
                     reservePriceRange = row[BID_OPENING_ANALYSES.RESERVE_PRICE_RANGE]?.toInt(),
                     drawnNumbers = row[BID_OPENING_ANALYSES.DRAWN_NUMBERS]?.filterNotNull().orEmpty(),
-                    firstPlace =
-                        if (row[hasFirstPlace] == true) {
-                            AgencyOpeningReadModel.FirstPlace(requireNotNull(row[firstPlaceRate]).toRate(), row[firstPlaceBidderId])
-                        } else {
-                            null
-                        },
+                    firstPlaceRate = if (row[hasFirstPlace] == true) requireNotNull(row[firstPlaceRate]).toRate() else null,
                 )
             }
     }
@@ -123,7 +116,9 @@ class AgencyOpeningPersistenceAdapter(
                 ), bidders AS (
                     $BIDDER_TOTALS_OF_OPENINGS
                 ), regulars AS (
-                    SELECT bidders.*, count(*) OVER () AS total_bidder_count, sum(bid_count) OVER () AS total_bid_count
+                    SELECT bidders.*, count(*) OVER () AS total_bidder_count, sum(bid_count) OVER () AS total_bid_count,
+                           sum(first_place_count) OVER () AS total_first_place_count,
+                           coalesce(sum(first_place_count) FILTER (WHERE first_place_count > 1) OVER (), 0) AS repeated_first_place_count
                     FROM bidders ORDER BY bid_count DESC, bidder_id LIMIT {1}
                 )
                 SELECT regulars.*, coalesce(bidder.company_name, '$UNKNOWN_COMPANY_NAME') AS company_name
@@ -133,9 +128,13 @@ class AgencyOpeningPersistenceAdapter(
                 isOpenedBy(agencyId, filter),
                 DSL.value(limit),
             )
+
+        fun total(column: String): Int = rows.firstOrNull()?.get(column, Int::class.java) ?: 0
         return AgencyBiddersReadModel(
-            bidderCount = rows.firstOrNull()?.get("total_bidder_count", Int::class.java) ?: 0,
-            bidCount = rows.firstOrNull()?.get("total_bid_count", Int::class.java) ?: 0,
+            bidderCount = total("total_bidder_count"),
+            bidCount = total("total_bid_count"),
+            firstPlaceCount = total("total_first_place_count"),
+            repeatedFirstPlaceCount = total("repeated_first_place_count"),
             regulars =
                 rows.map {
                     AgencyBiddersReadModel.Regular(

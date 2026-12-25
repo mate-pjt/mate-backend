@@ -66,7 +66,7 @@ class AgencyAnalysisQueryService(
         val bidders = agencies.findBidders(agencyId, filter, REGULAR_COUNT)
         return empty.copy(
             summary = statistics.summary(bidders),
-            zones = statistics.zones(agencies.countBidsByRateBand(agencyId, filter, AgencyOpeningStatistics.ZONE_EDGES)),
+            zones = statistics.zones { agencies.countBidsByRateBand(agencyId, filter, AgencyOpeningStatistics.ZONE_EDGES) },
             history = statistics.history(),
             months = statistics.months(),
             numbers = statistics.numbers(),

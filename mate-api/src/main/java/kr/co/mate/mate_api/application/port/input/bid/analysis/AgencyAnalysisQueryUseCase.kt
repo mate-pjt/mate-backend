@@ -51,7 +51,7 @@ data class AgencyAnalysisResult(
     val from: LocalDate,
     val to: LocalDate,
     val summary: Summary?,
-    /** 예정가격이 나올 수 있는 범위만 0.1%p씩 나눈 분포. 낮은 구간부터 온다. 범위 밖에 넣은 투찰도 비율의 분모에는 들어간다. */
+    /** 예정가격이 나올 수 있거나 실제로 나온 범위를 0.1%p씩 나눈 분포. 낮은 구간부터 온다. 범위 밖에 넣은 투찰도 비율의 분모에는 들어간다. */
     val zones: List<RateZone>,
     /** 최근 개찰을 오래된 것부터 최대 100건 */
     val history: List<Opening>,
@@ -77,7 +77,7 @@ data class AgencyAnalysisResult(
         val drawVerdict: PlannedPriceTendency,
         /** 투찰 중에서 업체가 기간 안에 이 기관에 처음 넣은 투찰의 비율 */
         val newcomerShare: BigDecimal,
-        /** 1순위 중에서 두 번 이상 1순위가 된 업체가 가져간 비율 */
+        /** 1순위 중에서 두 번 이상 1순위가 된 업체가 가져간 비율. 공동 1순위는 업체마다 센다. */
         val repeatedWinnerShare: BigDecimal,
     )
 

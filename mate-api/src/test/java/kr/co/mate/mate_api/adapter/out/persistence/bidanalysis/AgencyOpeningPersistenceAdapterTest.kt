@@ -58,7 +58,8 @@ class AgencyOpeningPersistenceAdapterTest {
         assertThat(all.map { it.agencyId to it.openingCount }).containsExactly(1 to 2, 2 to 1, 3 to 1)
         assertThat(agencies.findAgencies(ALL, "합성", limit = 1).map { it.agencyId }).containsExactly(1)
         assertThat(agencies.findAgencies(ALL, "abc", limit = 10).map { it.agencyId }).containsExactly(3)
-        assertThat(agencies.findAgencies(ALL, "100%", limit = 10)).isEmpty()
+        // 검색어의 %는 아무 글자가 아니라 그 글자다.
+        assertThat(agencies.findAgencies(ALL, "합성%", limit = 10)).isEmpty()
         val goods = agencies.findAgencies(ALL.copy(bidType = BidType.GOODS), keyword = null, limit = 10)
         assertThat(goods.map { it.agencyId }).containsExactly(2)
         assertThat(agencies.findAgencyName(2)).isEqualTo("합성시")
@@ -91,13 +92,13 @@ class AgencyOpeningPersistenceAdapterTest {
                 plannedPriceRate = BigDecimal("100.2818"),
                 reservePriceRange = 3,
                 drawnNumbers = listOf(1, 2, 3, 4),
-                firstPlace = AgencyOpeningReadModel.FirstPlace(BigDecimal("100.3000"), bidderId = 2),
+                firstPlaceRate = BigDecimal("100.3000"),
             ),
         )
         assertThat(openings[1].openedAt.toInstant()).isEqualTo(OPENED_AT.toInstant())
-        assertThat(openings[0].firstPlace).isNull()
+        assertThat(openings[0].firstPlaceRate).isNull()
         assertThat(openings[0].drawnNumbers).isEmpty()
-        assertThat(openings[2].firstPlace).isEqualTo(AgencyOpeningReadModel.FirstPlace(BigDecimal("100.0000"), bidderId = null))
+        assertThat(openings[2].firstPlaceRate).isEqualTo(BigDecimal("100.0000"))
         assertThat(openings[2].reservePriceRange).isNull()
     }
 
@@ -118,6 +119,20 @@ class AgencyOpeningPersistenceAdapterTest {
         assertThat(bidders.regulars.first().expectedFirstPlaceCount).isCloseTo(0.1, within(1e-9))
         assertThat(bidders.regulars.first().averageFirstPlaceCount).isCloseTo(5 / 6.0, within(1e-9))
         assertThat(agencies.findBidders(9, ALL, limit = 2).bidCount).isZero()
+    }
+
+    @Test
+    fun `공동 1순위는 업체마다 세고, 두 번 이상 1순위가 된 업체의 횟수를 따로 센다`() {
+        val first = Bid(bidderId = 1, openingRank = 1, sameAmountCount = 2)
+        fixture.insertOpening(1, OPENED_AT, listOf(first, first.copy(bidderId = 2)))
+        fixture.insertOpening(2, OPENED_AT, listOf(Bid(bidderId = 2, openingRank = 1), Bid(bidderId = 3, openingRank = 2)))
+
+        // 돌려줄 업체 수를 줄여도 합계는 모든 업체로 구한다.
+        val bidders = agencies.findBidders(1, ALL, limit = 1)
+
+        assertThat(bidders.regulars.single().firstPlaceCount).isEqualTo(2)
+        assertThat(bidders.firstPlaceCount).isEqualTo(3)
+        assertThat(bidders.repeatedFirstPlaceCount).isEqualTo(2)
     }
 
     @Test

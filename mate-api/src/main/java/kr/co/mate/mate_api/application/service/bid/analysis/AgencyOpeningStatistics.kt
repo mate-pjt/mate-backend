@@ -23,10 +23,8 @@ internal class AgencyOpeningStatistics(
     private val reservePriceRanges = openings.mapNotNull { it.reservePriceRange }
 
     /** @param bidders 같은 개찰에 참여한 업체 */
-    fun summary(bidders: AgencyBiddersReadModel): AgencyAnalysisResult.Summary {
-        val firstPlaceBidderIds = openings.mapNotNull { it.firstPlace?.bidderId }
-        val winCounts = firstPlaceBidderIds.groupingBy { it }.eachCount().values
-        return AgencyAnalysisResult.Summary(
+    fun summary(bidders: AgencyBiddersReadModel) =
+        AgencyAnalysisResult.Summary(
             openingCount = openings.size,
             medianCompanyCount = openings.map { it.companyCount }.median(),
             averageRate = rates.averageRate(),
@@ -40,9 +38,8 @@ internal class AgencyOpeningStatistics(
                     ?.key,
             drawVerdict = drawVerdict(),
             newcomerShare = shareOf(bidders.bidderCount, bidders.bidCount),
-            repeatedWinnerShare = shareOf(winCounts.filter { it > 1 }.sum(), winCounts.sum()),
+            repeatedWinnerShare = shareOf(bidders.repeatedFirstPlaceCount, bidders.firstPlaceCount),
         )
-    }
 
     /**
      * 업체가 넉넉히 참여한 개찰만 본다. 참여가 적은 공고는 예정가격이 높게 뽑히면 모두 하한선 아래가 돼 유찰되고 개찰 결과에서
@@ -58,12 +55,17 @@ internal class AgencyOpeningStatistics(
     /**
      * 추첨 확률, 실제 예정가격, 업체의 투찰을 같은 0.1%p 구간으로 나눈다. 범위 밖에 넣은 투찰은 담지 않지만 비율의 분모에는 넣는다.
      *
-     * @param bidCounts [ZONE_EDGES]로 나눠 센 투찰 수. 맨 앞과 맨 뒤는 구간 밖의 투찰이다.
-     * @return 예정가격이 나올 수 있는 구간만. 예비가격 범위를 하나도 모르면 빈 목록
+     * @param countBids 투찰을 [ZONE_EDGES]로 나눠 센다. 맨 앞과 맨 뒤는 구간 밖의 투찰이다. 분포를 만들 수 있을 때만 부른다.
+     * @return 예정가격이 나올 수 있는 구간과 실제로 나온 구간을 모두 담은 이어진 구간. 예비가격 범위를 하나도 모르면 빈 목록
      */
-    fun zones(bidCounts: List<Int>): List<AgencyAnalysisResult.RateZone> {
+    fun zones(countBids: () -> List<Int>): List<AgencyAnalysisResult.RateZone> {
+        // ±3%에서 나올 수 있는 구간에는 ±2%의 구간이 모두 들어 있다.
+        val widestRange = reservePriceRanges.maxOrNull() ?: return emptyList()
+        val bidCounts = countBids()
         val openingCounts = rates.groupingBy(PlannedPriceZones::startOf).eachCount()
         val expectedShares = PlannedPriceZones.plannedPriceShares(reservePriceRanges)
+        val shown = PlannedPriceZones.possibleStarts(widestRange) + openingCounts.keys
+        val shownStarts = shown.min()..shown.max()
         return PlannedPriceZones.STARTS
             .mapIndexed { index, from ->
                 AgencyAnalysisResult.RateZone(
@@ -72,7 +74,7 @@ internal class AgencyOpeningStatistics(
                     expectedShare = expectedShares[index].rounded(SHARE_SCALE),
                     companyShare = shareOf(bidCounts[index + 1], bidCounts.sum()),
                 )
-            }.filter { it.expectedShare.signum() > 0 }
+            }.filter { it.fromRate in shownStarts }
     }
 
     fun history(): List<AgencyAnalysisResult.Opening> =
@@ -82,7 +84,7 @@ internal class AgencyOpeningStatistics(
                 openedOn = it.openedAt.toKoreanDate(),
                 noticeName = it.noticeName,
                 plannedPriceRate = it.plannedPriceRate,
-                firstPlaceRate = it.firstPlace?.rate,
+                firstPlaceRate = it.firstPlaceRate,
                 companyCount = it.companyCount,
             )
         }
@@ -108,7 +110,7 @@ internal class AgencyOpeningStatistics(
 
     fun gaps(): List<AgencyAnalysisResult.FirstPlaceGap> =
         openings
-            .mapNotNull { opening -> opening.firstPlace?.let { opening.companyCount to it.rate - opening.plannedPriceRate } }
+            .mapNotNull { opening -> opening.firstPlaceRate?.let { opening.companyCount to it - opening.plannedPriceRate } }
             .groupBy({ (companyCount) -> GAP_STARTS.last { companyCount >= it } }, { (_, gap) -> gap })
             .toSortedMap()
             .map { (from, gaps) ->

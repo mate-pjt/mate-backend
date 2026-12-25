@@ -82,21 +82,19 @@ data class AgencyOpeningReadModel(
     val reservePriceRange: Int?,
     /** 뽑힌 예비가격 번호 네 개. 모두 공개되지 않았으면 빈 목록이다. */
     val drawnNumbers: List<Int>,
-    /** 1순위가 없던 개찰이면 null이다. */
-    val firstPlace: FirstPlace?,
-) {
-    data class FirstPlace(
-        val rate: BigDecimal,
-        /** 사업자번호를 모르는 업체면 null이다. */
-        val bidderId: Int?,
-    )
-}
+    /** 1순위의 사정률. 1순위가 없던 개찰이면 null이다. */
+    val firstPlaceRate: BigDecimal?,
+)
 
 data class AgencyBiddersReadModel(
     /** 서로 다른 업체 수 */
     val bidderCount: Int,
     /** 그 업체들이 넣은 투찰 수 */
     val bidCount: Int,
+    /** 그 업체들이 1순위가 된 횟수. 공동 1순위는 업체마다 센다. */
+    val firstPlaceCount: Int,
+    /** 그중에서 두 번 이상 1순위가 된 업체의 횟수 */
+    val repeatedFirstPlaceCount: Int,
     /** 많이 투찰한 업체부터 */
     val regulars: List<Regular>,
 ) {
