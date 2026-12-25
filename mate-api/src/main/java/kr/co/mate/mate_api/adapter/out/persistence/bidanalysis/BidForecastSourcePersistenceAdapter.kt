@@ -61,7 +61,7 @@ internal class BidForecastSourcePersistenceAdapter(
             .and(BID_NOTICES.LOWER_BOUND_RATE.gt(BigDecimal.ZERO))
             .and(isRankedByRate())
             // 입찰분류마다 기초금액이 다른 공고는 금액 하나를 추천할 수 없고, 참여 수도 유난히 적어 배우지 않는다.
-            .and(DSL.field(selectOfBaseAmounts(DSL.countDistinct(BID_NOTICE_BASE_AMOUNTS.BASE_AMOUNT))).le(1))
+            .and(DSL.field(selectOfBaseAmounts(DSL.countDistinct(DSL.nullif(BID_NOTICE_BASE_AMOUNTS.BASE_AMOUNT, BigDecimal.ZERO)))).le(1))
             .orderBy(BID_OPENING_ANALYSES.OPENED_AT, BID_OPENING_ANALYSES.BID_RESULT_ID)
             .limit(limit)
             .fetch { row ->
@@ -80,29 +80,30 @@ internal class BidForecastSourcePersistenceAdapter(
             }
     }
 
-    /**
-     * 예정가격이 어떻게 뽑혀도 사정률만으로 1순위를 가릴 수 있는 개찰이다.
-     *
-     * 사정률 103%로 투찰한 금액이 가장 낮은 예정가격(기초금액의 97.5%)을 넘거나, 기초금액의 97~103%에 100억 원이 드는 공사면 추첨마다 규칙이 다르다.
-     */
+    /** 사정률만으로 1순위를 가릴 수 있다. 사정률 103%의 투찰금액이 가장 낮은 예정가격(기초금액의 97.5%)을 넘거나 100억 원을 넘나드는 공사는 추첨마다 규칙이 다르다. */
     private fun isRankedByRate(): Condition {
         val (baseAmount, aValue) = BID_OPENING_ANALYSES.BASE_AMOUNT to BID_OPENING_ANALYSES.A_VALUE
         val byLowerLimit = (baseAmount * 1.03 - aValue) * BID_NOTICES.LOWER_BOUND_RATE / 100 + aValue
         val isConstruction = BID_OPENING_ANALYSES.BID_TYPE.eq(BidType.CONSTRUCTION.name)
-        // 순공사원가는 개찰 분석처럼 기초금액이나 예정가격에서 찾는다. 모르거나 100억 원 이상이면 비어 있고, greatest는 빈 값을 건너뛴다.
-        val cost = DSL.field(selectOfBaseAmounts(DSL.max(BID_NOTICE_BASE_AMOUNTS.PURE_CONSTRUCTION_COST.cast(BigDecimal::class.java))))
-        val resultCost = BID_NOTICE_RESULTS.PLANNED_PRICE_PURE_CONSTRUCTION_COST * 1_000_000 / BID_OPENING_ANALYSES.PLANNED_PRICE_RATE
-        val byCost = DSL.`when`(isConstruction.and(baseAmount.lt(BigDecimal(10_000_000_000))), DSL.greatest(cost, resultCost) * 1.03 * 0.98)
+        val byCost = DSL.`when`(isConstruction.and(baseAmount.lt(BigDecimal(10_000_000_000))), pureConstructionCost() * 1.03 * 0.98)
         val isNearCostRuleLimit = isConstruction.and(baseAmount.between(BigDecimal(9_700_000_000), BigDecimal(10_310_000_000)))
-        return (DSL.greatest(byLowerLimit, byCost) * 100).le(baseAmount * 97.5).andNot(isNearCostRuleLimit)
+        return (DSL.greatest(byLowerLimit, DSL.coalesce(byCost, byLowerLimit)) * 100).le(baseAmount * 97.5).andNot(isNearCostRuleLimit)
     }
 
-    /** 투찰할 수 있는 모든 입찰분류에 이 개찰과 같은 기초금액(원 아래는 빼고 견준다)과 예비가격 범위가 투찰이 끝나기 전에 공개됐다. */
+    /** 개찰 분석과 같은 순공사원가다. 기초금액과 함께 공개된 값이 없으면 개찰 결과의 값을 기초금액에 맞춰 되돌리고, 둘 다 없으면 null이다. */
+    private fun pureConstructionCost(): Field<BigDecimal?> {
+        val published = DSL.field(selectOfBaseAmounts(DSL.max(BID_NOTICE_BASE_AMOUNTS.PURE_CONSTRUCTION_COST.cast(BigDecimal::class.java))))
+        val plannedPrice = DSL.nullif(BID_NOTICE_RESULTS.PLANNED_PRICE, BigDecimal.ZERO)
+        val restored = BID_NOTICE_RESULTS.PLANNED_PRICE_PURE_CONSTRUCTION_COST * BID_OPENING_ANALYSES.BASE_AMOUNT / plannedPrice
+        return DSL.coalesce(DSL.nullif(published, BigDecimal.ZERO), DSL.floor(restored))
+    }
+
+    /** 투찰할 수 있는 모든 입찰분류에 이 개찰과 같은 기초금액과 예비가격 범위가 투찰이 끝나기 전에 공개됐다. */
     private fun isPublishedInTime(): Condition {
         val range = BID_OPENING_ANALYSES.RESERVE_PRICE_RANGE.cast(BigDecimal::class.java)
         val published =
             selectOfBaseAmounts(BID_NOTICE_BASE_AMOUNTS.BID_CLASSIFICATION_NO)
-                .and(DSL.abs(BID_NOTICE_BASE_AMOUNTS.BASE_AMOUNT - BID_OPENING_ANALYSES.BASE_AMOUNT).lt(BigDecimal.ONE))
+                .and(BID_NOTICE_BASE_AMOUNTS.BASE_AMOUNT.eq(BID_OPENING_ANALYSES.BASE_AMOUNT))
                 .and(BID_NOTICE_BASE_AMOUNTS.BASE_AMOUNT_OPENED_AT.lt(DSL.coalesce(BID_NOTICES.BID_END_DATE, BID_NOTICES.OPEN_DATE)))
                 .and(BID_NOTICE_BASE_AMOUNTS.RESERVE_PRICE_RANGE_BEGIN_RATE.eq(range.neg()))
                 .and(BID_NOTICE_BASE_AMOUNTS.RESERVE_PRICE_RANGE_END_RATE.eq(range))
@@ -114,14 +115,13 @@ internal class BidForecastSourcePersistenceAdapter(
         return DSL.exists(published).andNotExists(ofNotice.except(published))
     }
 
-    /** 이 공고에 공개된 기초금액에서 [value]를 읽는 하위 조회다. */
+    /** 이 공고의 기초금액 표에서 [value]를 읽는 하위 조회다. 금액을 아직 정하지 않은 0원 줄도 들어 있다. */
     private fun <T> selectOfBaseAmounts(value: Field<T>) =
         DSL
             .select(value)
             .from(BID_NOTICE_BASE_AMOUNTS)
             .where(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID.eq(BID_NOTICES.ID))
             .and(BID_NOTICE_BASE_AMOUNTS.DELETED_AT.isNull)
-            .and(BID_NOTICE_BASE_AMOUNTS.BASE_AMOUNT.gt(BigDecimal.ZERO))
 
     private fun Record.toNotice() =
         ForecastNoticeReadModel(

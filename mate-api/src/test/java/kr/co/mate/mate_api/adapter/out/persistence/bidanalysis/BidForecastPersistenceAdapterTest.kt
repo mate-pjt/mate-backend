@@ -77,7 +77,7 @@ class BidForecastPersistenceAdapterTest {
 
     @Test
     fun `투찰이 끝나기 전에 기초금액과 예비가격 범위가 공개됐는데 예측이 없는 공고만 채우게 한다`() {
-        for (id in 1L..9L) insertOpening(id, openedAt = NOW.minusDays(1))
+        for (id in 1L..10L) insertOpening(id, openedAt = NOW.minusDays(1))
         jdbc.update("UPDATE bid_notices SET bid_end_date = ?, open_date = ?", CLOSED_AT, CLOSED_AT.plusHours(1))
         insertBaseAmount(noticeId = 1_001)
         insertBaseAmount(noticeId = 1_002)
@@ -90,14 +90,17 @@ class BidForecastPersistenceAdapterTest {
         // 투찰 마감일시가 없는 공고는 개찰일시까지 투찰한다.
         insertBaseAmount(noticeId = 1_007, publishedAt = CLOSED_AT.plusMinutes(59))
         jdbc.update("UPDATE bid_notices SET bid_end_date = NULL WHERE id = 1007")
-        // 개찰 결과의 기초금액은 원 단위까지만 있어 원 아래는 달라도 같은 금액이다.
-        jdbc.update("UPDATE bid_notice_base_amounts SET base_amount = 100000000.86 WHERE bid_notice_id = 1007")
-        insertBaseAmount(noticeId = 1_009, amount = 100_000_001)
+        // 단가계약의 기초금액에는 원 아래도 있다. 개찰 결과의 금액과 원 아래까지 같아야 같은 금액이다.
+        insertBaseAmount(noticeId = 1_009)
+        jdbc.update("UPDATE bid_notice_base_amounts SET base_amount = 99999999.50 WHERE bid_notice_id = 1009")
+        insertBaseAmount(noticeId = 1_010)
+        jdbc.update("UPDATE bid_notice_base_amounts SET base_amount = 600.56 WHERE bid_notice_id = 1010")
+        jdbc.update("UPDATE bid_opening_analyses SET base_amount = 600.56 WHERE bid_result_id = 10")
 
         val openings = source.findOpenings(openedFrom = NOW.minusDays(2), after = null, limit = 10)
 
-        assertThat(openings).hasSize(9)
-        assertThat(openings.filter { it.needsForecast }.map { it.bidResultId }).containsExactly(1, 7)
+        assertThat(openings).hasSize(10)
+        assertThat(openings.filter { it.needsForecast }.map { it.bidResultId }).containsExactly(1, 7, 10)
     }
 
     @Test
@@ -152,21 +155,25 @@ class BidForecastPersistenceAdapterTest {
         insertBaseAmount(noticeId = 1_011, cost = 97_000_000)
         insertOpening(id = 12, openedAt = NOW.minusDays(1), baseAmount = 10_311_000_000)
         insertBaseAmount(noticeId = 1_012, amount = 10_311_000_000, cost = 10_311_000_000)
-        // 개찰 결과에만 있는 순공사원가는 예정가격에 맞춘 값이다. 예정가격이 기초금액의 98%였다면 9,400만 원은 95.9%, 9,500만 원은 96.9%다.
+        // 기초금액을 아직 정하지 않은 0원 줄에도 순공사원가는 있을 수 있다.
         insertOpening(id = 13, openedAt = NOW.minusDays(1))
-        insertOpening(id = 14, openedAt = NOW.minusDays(1))
-        jdbc.update("UPDATE bid_opening_analyses SET planned_price_rate = 980000 WHERE bid_result_id IN (13, 14)")
+        insertBaseAmount(noticeId = 1_013, amount = 0, cost = 97_000_000)
+        // 개찰 결과에만 있는 순공사원가는 예정가격에 맞춘 값이다. 기초금액에 맞추면 96,592,034원과 96,592,035원이고 그 사이에서 97.5%를 넘는다.
+        for (id in 14L..16L) insertOpening(id, openedAt = NOW.minusDays(1))
         jdbc.update(
             """
             INSERT INTO bid_notice_results
-                (id, bid_notice_id, bid_clsfc_no, rbid_no, result_status, planned_price_pure_construction_cost)
-            VALUES (13, 1013, '1', '000', 'OPENED', 94000000), (14, 1014, '1', '000', 'OPENED', 95000000)
+                (id, bid_notice_id, bid_clsfc_no, rbid_no, result_status, planned_price, planned_price_pure_construction_cost)
+            VALUES (14, 1014, '1', '000', 'OPENED', 100000060, 96592092), (15, 1015, '1', '000', 'OPENED', 100000060, 96592093),
+                   (16, 1016, '1', '000', 'OPENED', 100000060, 99000000)
             """,
         )
+        // 기초금액과 함께 공개된 순공사원가가 있으면 개찰 결과의 값은 보지 않는다.
+        insertBaseAmount(noticeId = 1_016, cost = 90_000_000)
 
         val openings = source.findOpenings(openedFrom = NOW.minusDays(2), after = null, limit = 20)
 
-        assertThat(openings.map { it.bidResultId }).containsExactly(1, 3, 5, 8, 9, 10, 12, 13)
+        assertThat(openings.map { it.bidResultId }).containsExactly(1, 3, 5, 8, 9, 10, 12, 14, 16)
     }
 
     @Test
