@@ -16,10 +16,8 @@ object ForecastRates {
     const val ZONE_WIDTH = 0.1
     const val ZONE_COUNT = 60
 
-    /** 칸 하나를 0.01%p 간격의 다섯 점으로 평균한다. 업체는 어림수에 몰리므로 점을 살짝 비껴 둔다. */
-    private const val POINTS_PER_CHANCE = 5
-    private const val POINT_WIDTH = 0.01
-    private const val POINT_OFFSET = 0.0037
+    /** 칸 하나를 평균하는 다섯 자리다. 칸의 가운데에서 떨어진 거리(%p)이고, 넷째 자리까지 저장한 업체의 사정률과 겹치지 않게 비껴 둔다. */
+    private val POINTS = listOf(-0.02125, -0.01125, -0.00125, 0.00875, 0.01875)
 
     /** 이웃한 칸을 섞는 폭(칸)과, 섞는 가장 먼 칸이다. */
     private const val SMOOTHING_WIDTH = 3.0
@@ -36,10 +34,10 @@ object ForecastRates {
     /**
      * 이 개찰에 한 곳이 더 참여했다면 1순위가 됐을 확률을 구한다.
      *
-     * 예정가격은 추첨 전이라 모르는 것으로 본다. 바로 아래 업체는 하한선에 못 미치고 이 사정률은 넘기는 예정가격이 뽑혀야 1순위다.
-     * 다른 업체가 모두 떨어지고 혼자 남는 추첨도 센다. 넷째 자리까지 저장한 사정률이 같으면 누가 몇십 원 싼지 알 수 없어 똑같이 나눈다.
+     * 예정가격은 추첨 전이라 모르는 것으로 본다. 바로 아래 업체는 하한선에 못 미치고 더 참여한 곳은 넘기는 예정가격이 뽑혀야 1순위다.
+     * 다른 업체가 모두 떨어지고 혼자 남는 추첨도 센다. 칸 안의 다섯 자리에 투찰한 확률을 평균하므로 다른 업체와 금액이 같은 경우는 없다.
      *
-     * @param rate 더 참여한 곳의 투찰 사정률(%)
+     * @param rate 더 참여한 곳이 투찰하는 칸의 가운데 사정률(%)
      * @param bidRates 실제 참여 업체의 투찰 사정률(%). 낮은 값부터다.
      * @param distribution 예정가격의 확률분포
      */
@@ -47,27 +45,19 @@ object ForecastRates {
         rate: Double,
         bidRates: DoubleArray,
         distribution: PlannedPriceDistribution,
-    ): Double {
-        // 같은 사정률이 없으면 끼워 넣을 자리를 음수로 바꿔 알려 준다.
-        val place = bidRates.binarySearch(rate)
-        val nextLower = if (place >= 0) bidRates.lastOrNull { it < rate } else bidRates.getOrNull(-place - 2)
-        val nextLowerSurvives = nextLower?.let(distribution::probabilityAtMost) ?: 0.0
-        val sameRateCount = if (place >= 0) bidRates.count { it == rate } else 0
-        return (distribution.probabilityAtMost(rate) - nextLowerSurvives) / (sameRateCount + 1)
-    }
+    ): Double =
+        POINTS.sumOf { point ->
+            // binarySearch는 같은 값이 없으면 끼워 넣을 자리를 음수로 바꿔 알려 준다.
+            val nextLower = bidRates.getOrNull(-bidRates.binarySearch(rate + point) - 2)
+            distribution.probabilityAtMost(rate + point) - (nextLower?.let(distribution::probabilityAtMost) ?: 0.0)
+        } / POINTS.size
 
     /** @return 칸마다의 1순위 확률. 우연히 튀는 칸을 눌러 주려고 이웃한 칸과 가우시안 무게로 섞는다. */
     fun firstPlaceChances(
         bidRates: DoubleArray,
         distribution: PlannedPriceDistribution,
     ): DoubleArray {
-        val chances =
-            DoubleArray(CHANCE_COUNT) { cell ->
-                (0 until POINTS_PER_CHANCE).sumOf { point ->
-                    val rate = FIRST_RATE + (cell * POINTS_PER_CHANCE + point) * POINT_WIDTH + POINT_OFFSET
-                    firstPlaceChance(rate, bidRates, distribution)
-                } / POINTS_PER_CHANCE
-            }
+        val chances = DoubleArray(CHANCE_COUNT) { firstPlaceChance(centerOf(it), bidRates, distribution) }
         return DoubleArray(CHANCE_COUNT) { cell ->
             SMOOTHING_WEIGHTS.withIndex().sumOf { (index, weight) ->
                 weight * chances[(cell + index - SMOOTHING_REACH).coerceIn(0, CHANCE_COUNT - 1)]

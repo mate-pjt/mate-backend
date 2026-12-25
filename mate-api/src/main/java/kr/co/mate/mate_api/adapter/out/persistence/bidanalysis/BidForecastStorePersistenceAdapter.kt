@@ -6,8 +6,6 @@ import kr.co.mate.mate_api.generated.jooq.tables.records.BidNoticeRateForecastsR
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RATE_FORECASTS
 import org.jooq.DSLContext
 import org.springframework.stereotype.Repository
-import java.time.Instant
-import java.time.OffsetDateTime
 import java.time.ZoneOffset
 
 /** 공고마다 예측 하나를 한 줄로 저장한다. */
@@ -43,13 +41,11 @@ class BidForecastStorePersistenceAdapter(
         row.similarOpeningCount = forecast.similarOpeningCount
         row.firstPlaceChances = forecast.firstPlaceChances.toStoredArray()
         row.companyShares = forecast.companyShares.toStoredArray()
-        row.learnedFrom = forecast.learnedFrom.toUtc()
-        row.learnedUntil = forecast.learnedUntil.toUtc()
+        row.learnedFrom = forecast.learnedFrom.atOffset(ZoneOffset.UTC)
+        row.learnedUntil = forecast.learnedUntil.atOffset(ZoneOffset.UTC)
         row.generatedAt = generatedAt
         return row
     }
 
     private fun DoubleArray.toStoredArray(): Array<Float?> = Array(size) { this[it].toFloat() }
-
-    private fun Instant.toUtc(): OffsetDateTime = atOffset(ZoneOffset.UTC)
 }

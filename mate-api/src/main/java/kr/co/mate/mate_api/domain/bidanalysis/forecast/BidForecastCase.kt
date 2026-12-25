@@ -39,10 +39,7 @@ data class BidForecastCase(
     }
 
     /** 낙찰자 결정 방법은 이름이 길고 다양하므로 투찰 전략이 갈리는 셋으로만 나눈다. */
-    private fun method(): String {
-        val name = successfulBidMethod.orEmpty().substringBefore('-')
-        return listOf("적격", "소액").firstOrNull { it in name } ?: "그 밖"
-    }
+    private fun method(): String = listOf("적격", "소액").firstOrNull { it in successfulBidMethod.orEmpty().substringBefore('-') } ?: "그 밖"
 
     private fun Double.roundedToHalf(): Double = round(this * 2) / 2
 }

@@ -57,7 +57,7 @@ class RateForecastTrainerTest {
         val thisWeek = requireNotNull(missed.first())
         assertThat(thisWeek.recommendedRate).isCloseTo(100.725, within(1e-9))
         // 다섯 주 중 한 주가 빗나가 평균이 0.81배가 되고, 1.05배로 높여 둔 확률은 0까지 낮추지 않고 0.7배에서 멈춘다. numpy로 따로 계산한 답이다.
-        assertThat(nextWeek.firstPlaceProbability / thisWeek.firstPlaceProbability).isCloseTo(0.543331, within(1e-6))
+        assertThat(nextWeek.firstPlaceProbability / thisWeek.firstPlaceProbability).isCloseTo(0.543852, within(1e-6))
     }
 
     @Test

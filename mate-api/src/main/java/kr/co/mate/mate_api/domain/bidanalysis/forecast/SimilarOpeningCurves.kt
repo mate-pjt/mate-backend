@@ -11,13 +11,11 @@ import kotlin.math.abs
  * 참여 수가 많을수록 유리한 사정률은 높아지고 1순위 확률은 낮아지므로 참여 수도 나눠 모은다. 조건을 많이 맞춘 묶음일수록 이 공고와
  * 닮았지만 개찰이 적으므로, 조건을 덜 맞춘 묶음의 평균을 조금 섞는다.
  */
-internal class SimilarOpeningCurves private constructor(
-    private val groups: HashMap<String, List<Sum>>,
+internal class SimilarOpeningCurves(
+    private val groups: HashMap<String, List<Sum>> = HashMap(),
 ) {
-    constructor() : this(HashMap())
-
     /** 칸마다의 1순위 확률, 구간마다의 업체 비율, 업체 평균의 1순위 확률을 차례로 이어 더한 값이다. */
-    private class Sum(
+    class Sum(
         val values: DoubleArray = DoubleArray(CHANCE_COUNT + ZONE_COUNT + 1),
         var count: Int = 0,
     )

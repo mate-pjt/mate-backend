@@ -98,19 +98,54 @@ class BidForecastPersistenceAdapterTest {
     }
 
     @Test
-    fun `입찰분류마다 기초금액이 다른 공고는 배우지 않고 하나라도 늦게 공개됐거나 범위가 다르면 채우지 않는다`() {
-        for (id in 1L..4L) insertOpening(id, openedAt = NOW.minusDays(1))
+    fun `입찰분류마다 기초금액이 다른 공고는 배우지 않고, 제때 공개되지 않은 분류가 하나라도 있으면 채우지 않는다`() {
+        for (id in 1L..7L) insertOpening(id, openedAt = NOW.minusDays(1), bidType = "GOODS")
         jdbc.update("UPDATE bid_notices SET bid_end_date = ?", CLOSED_AT)
-        for (noticeId in 1_001L..1_004L) insertBaseAmount(noticeId, classificationNo = "1")
+        for (noticeId in 1_001L..1_007L) insertBaseAmount(noticeId, classificationNo = "1")
         insertBaseAmount(noticeId = 1_001, classificationNo = "2")
         insertBaseAmount(noticeId = 1_002, classificationNo = "2", publishedAt = null)
         insertBaseAmount(noticeId = 1_003, classificationNo = "2", amount = 200_000_000)
         insertBaseAmount(noticeId = 1_004, classificationNo = "2", range = 2)
+        // 0원은 다른 금액이 아니라 아직 정하지 않은 금액이다.
+        insertBaseAmount(noticeId = 1_005, classificationNo = "2", amount = 0)
+        // 기초금액이 없어 구매품목이나 개찰 결과로만 알려진 분류다.
+        jdbc.update(
+            """
+            INSERT INTO bid_notice_purchase_items
+                (bid_notice_id, bid_clsfc_no, product_sequence_no, last_source_payload_id, last_target_id)
+            VALUES (1006, '2', 1, 1, 1)
+            """,
+        )
+        jdbc.update(
+            """
+            INSERT INTO bid_notice_results (bid_notice_id, bid_clsfc_no, rbid_no, result_status)
+            VALUES (1007, '2', '000', 'OPENED')
+            """,
+        )
 
         val openings = source.findOpenings(openedFrom = NOW.minusDays(2), after = null, limit = 10)
 
-        assertThat(openings.map { it.bidResultId }).containsExactly(1, 2, 4)
+        assertThat(openings.map { it.bidResultId }).containsExactly(1, 2, 4, 5, 6, 7)
         assertThat(openings.filter { it.needsForecast }.map { it.bidResultId }).containsExactly(1)
+    }
+
+    @Test
+    fun `추첨한 예정가격에 따라 1순위를 가리는 규칙이 달라지는 개찰은 배우지 않는다`() {
+        // 사정률 103%로 투찰한 금액이 가장 낮은 예정가격인 기초금액의 97.5%를 넘으면 예정가격을 넘는 추첨이 생긴다.
+        insertOpening(id = 1, openedAt = NOW.minusDays(1), lowerLimitRate = "94.6")
+        insertOpening(id = 2, openedAt = NOW.minusDays(1), lowerLimitRate = "94.7")
+        insertOpening(id = 3, openedAt = NOW.minusDays(1), aValue = 50_000_000)
+        insertOpening(id = 4, openedAt = NOW.minusDays(1), aValue = 60_000_000)
+        // 순공사원가 규칙은 예정가격이 100억 원 미만인 공사에만 있고, 예정가격은 기초금액의 97%부터 103%까지다.
+        insertOpening(id = 5, openedAt = NOW.minusDays(1), baseAmount = 9_699_000_000)
+        insertOpening(id = 6, openedAt = NOW.minusDays(1), baseAmount = 9_700_000_000)
+        insertOpening(id = 7, openedAt = NOW.minusDays(1), baseAmount = 10_310_000_000)
+        insertOpening(id = 8, openedAt = NOW.minusDays(1), baseAmount = 10_311_000_000)
+        insertOpening(id = 9, openedAt = NOW.minusDays(1), baseAmount = 10_000_000_000, bidType = "GOODS")
+
+        val openings = source.findOpenings(openedFrom = NOW.minusDays(2), after = null, limit = 10)
+
+        assertThat(openings.map { it.bidResultId }).containsExactly(1, 3, 5, 8, 9)
     }
 
     @Test
@@ -140,9 +175,15 @@ class BidForecastPersistenceAdapterTest {
         reservePriceRange: Int? = 3,
         isCalculated: Boolean = true,
         lowerLimitRate: String = "87.745",
+        bidType: String = "CONSTRUCTION",
+        baseAmount: Long = 100_000_000,
+        aValue: Long = 0,
     ) {
         val bids = listOf(Bid(bidderId = null, rate = 995_000), Bid(bidderId = null, rate = 1_002_500))
-        fixture.insertOpening(id, openedAt, bids, reservePriceRange = reservePriceRange, isCalculated = isCalculated)
+        fixture.insertOpening(id, openedAt, bids, reservePriceRange = reservePriceRange, bidType = bidType, isCalculated = isCalculated)
+        if (isCalculated) {
+            jdbc.update("UPDATE bid_opening_analyses SET base_amount = ?, a_value = ? WHERE bid_result_id = ?", baseAmount, aValue, id)
+        }
         jdbc.update(
             """
             UPDATE bid_notices

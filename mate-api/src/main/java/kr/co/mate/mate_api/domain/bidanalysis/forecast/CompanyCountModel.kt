@@ -93,7 +93,8 @@ internal class CompanyCountPrediction(
      * @return 합이 1인 확률
      */
     fun chances(starts: List<Int>): List<Double> {
-        val below = listOf(0.0) + starts.drop(1).map { normalCumulative((ln(it + HALF_COMPANY) - mean) / deviation) } + 1.0
+        // 참여 수는 정수이므로 구간의 경계를 두 정수의 가운데(-0.5)에 두고, 로그를 쓰려고 1을 더한다.
+        val below = listOf(0.0) + starts.drop(1).map { normalCumulative((ln(it - 0.5 + 1) - mean) / deviation) } + 1.0
         return below.zipWithNext { from, to -> to - from }
     }
 
@@ -104,20 +105,13 @@ internal class CompanyCountPrediction(
         val upperTail = exp(-value * value / 2) / sqrt(2 * PI) * series
         return if (value >= 0) 1 - upperTail else upperTail
     }
-
-    private companion object {
-        /** 참여 수는 정수이므로 구간의 경계를 두 정수의 가운데에 두고, 로그를 쓰려고 더한 1을 합친 값이다. */
-        const val HALF_COMPANY = 0.5
-    }
 }
 
 /** 조건이 비슷한 개찰끼리 묶은 참여 수의 평균이다. */
-internal class CompanyCountMeans private constructor(
-    private val groups: HashMap<String, Group>,
+internal class CompanyCountMeans(
+    private val groups: HashMap<String, Group> = HashMap(),
 ) {
-    constructor() : this(HashMap())
-
-    private data class Group(
+    data class Group(
         val sum: Double,
         val count: Int,
     ) {
