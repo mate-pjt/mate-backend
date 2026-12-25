@@ -24,13 +24,14 @@ class BidForecastReader(
      * 한 계정에 보여 줄 예측을 읽는다.
      *
      * @param accountId 로그인한 계정 ID
-     * @param bidNoticeIds 공고 ID
+     * @param bidNoticeIds 공고 ID. 비어 있으면 아무것도 읽지 않는다.
      * @return 공고 ID마다의 예측이나 보여 줄 수 없는 이유. 없거나 지워진 공고는 빠진다.
      */
     internal fun findAll(
         accountId: Long,
         bidNoticeIds: Collection<Long>,
     ): Map<Long, BidForecastReading> {
+        if (bidNoticeIds.isEmpty()) return emptyMap()
         val owner = memberships.findActiveByAccountId(accountId)?.let { "company-${it.companyId}" } ?: "account-$accountId"
         val stored = forecasts.findAll(bidNoticeIds)
         return conditions.findAll(bidNoticeIds).mapValues { (id, notice) -> notice.toReading(stored[id], PersonalRateOffset.of(owner, id)) }

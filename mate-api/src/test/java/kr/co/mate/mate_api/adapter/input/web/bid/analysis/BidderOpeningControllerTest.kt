@@ -81,6 +81,8 @@ class BidderOpeningControllerTest {
             .andExpect(jsonPath("$.data.openings[0].openedOn").value("2026-12-24"))
             .andExpect(jsonPath("$.data.openings[0].bidAmount").value(nullValue()))
             .andExpect(jsonPath("$.data.openings[0].belowMinimumOrder").value(2))
+            .andExpect(jsonPath("$.data.openings[0].forecast.rate").value(100.125))
+            .andExpect(jsonPath("$.data.openings[0].forecast.sameAmountCompanyCount").value(2))
             .andExpect(jsonPath("$.data.totalPages").value(2))
             .andExpect(jsonPath("$.data.hasNext").value(true))
     }
@@ -121,6 +123,7 @@ class BidderOpeningControllerTest {
                         bidRate = BigDecimal("99.8735"),
                         position = BidAmountPosition.BELOW_MINIMUM,
                         openingRank = null,
+                        forecast = BidderBidResult.Forecast(BigDecimal("100.1250"), BidAmountPosition.ELIGIBLE, 3, 2),
                     ),
                 agencyName = "합성시",
                 companyCount = 30,

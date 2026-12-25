@@ -1,9 +1,12 @@
 package kr.co.mate.mate_api.application.service.bid.analysis
 
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidAmountPosition.BELOW_MINIMUM
+import kr.co.mate.mate_api.application.port.input.bid.analysis.BidAmountPosition.ELIGIBLE
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidAnalysisPeriodQuery
+import kr.co.mate.mate_api.application.port.input.bid.analysis.BidderBidResult
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidderPerformanceResult.Agency
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidderPerformanceResult.Bidder
+import kr.co.mate.mate_api.application.port.input.bid.analysis.BidderPerformanceResult.Forecast
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidderPerformanceResult.RateBand
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidderPerformanceResult.RateZone
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidderPerformanceResult.Rival
@@ -33,7 +36,7 @@ class BidderPerformanceQueryServiceTest {
         val bids =
             FakeBids(
                 listOf(
-                    bid(1, first, companyCount = 4),
+                    bid(1, first, companyCount = 4, forecast = standing(openingRank = 1, combinationCount = 273)),
                     bid(2, missed, companyCount = 2, agencyId = 2),
                     bid(3, mine = null),
                 ),
@@ -52,12 +55,22 @@ class BidderPerformanceQueryServiceTest {
                 averageMultiple = BigDecimal("0.84"),
                 belowMinimumCount = 1,
                 medianCompanyCount = 4,
+                // AI 투찰가는 네 곳에 한 곳을 더한 다섯 곳의 평균(1/5)과 견준다.
+                forecast =
+                    Forecast(
+                        openingCount = 1,
+                        expectedFirstPlaceCount = BigDecimal("0.2000"),
+                        averageMultiple = BigDecimal("1.00"),
+                        bidderExpectedFirstPlaceCount = BigDecimal("0.2667"),
+                    ),
             ),
         )
         assertThat(performance.bidder).isEqualTo(Bidder("개찰 상호", "대전광역시"))
         assertThat(performance.from).isEqualTo(LocalDate.parse("2026-12-02"))
         assertThat(performance.to).isEqualTo(LocalDate.parse("2026-12-03"))
         assertThat(performance.history.map { it.bidNoticeId }).containsExactly(1001, 1002)
+        assertThat(performance.history.map { it.forecast })
+            .containsExactly(BidderBidResult.Forecast(BigDecimal("100.0000"), ELIGIBLE, openingRank = 1, sameAmountCompanyCount = 1), null)
         assertThat(performance.agencies).containsExactly(
             Agency(2, "기관 2", bidCount = 1, firstPlaceCount = 0, averageMultiple = BigDecimal("0.73")),
             Agency(1, "기관 1", bidCount = 1, firstPlaceCount = 1, averageMultiple = BigDecimal("1.07")),

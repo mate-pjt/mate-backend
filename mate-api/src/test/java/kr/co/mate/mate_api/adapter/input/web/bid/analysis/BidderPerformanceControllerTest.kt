@@ -76,6 +76,11 @@ class BidderPerformanceControllerTest {
             .andExpect(jsonPath("$.data.bidder.companyName").value("우리"))
             .andExpect(jsonPath("$.data.from").value("2026-10-19"))
             .andExpect(jsonPath("$.data.summary.averageMultiple").value(1.33))
+            .andExpect(jsonPath("$.data.summary.forecast.averageMultiple").value(1.7))
+            .andExpect(jsonPath("$.data.summary.forecast.expectedFirstPlaceCount").value(0.51))
+            .andExpect(jsonPath("$.data.summary.forecast.bidderExpectedFirstPlaceCount").value(0.33))
+            .andExpect(jsonPath("$.data.history[0].forecast.rate").value(100.125))
+            .andExpect(jsonPath("$.data.history[0].forecast.sameAmountCompanyCount").value(2))
             .andExpect(jsonPath("$.data.rateZones[0].plannedPriceShare").value(0.13))
             .andExpect(jsonPath("$.data.rateBands[0].fromRate").value(nullValue()))
             .andExpect(jsonPath("$.data.rateBands[0].toRate").value(99))
@@ -120,6 +125,13 @@ class BidderPerformanceControllerTest {
                         averageMultiple = BigDecimal("1.33"),
                         belowMinimumCount = 2,
                         medianCompanyCount = 30,
+                        forecast =
+                            BidderPerformanceResult.Forecast(
+                                openingCount = 4,
+                                expectedFirstPlaceCount = BigDecimal("0.5100"),
+                                averageMultiple = BigDecimal("1.70"),
+                                bidderExpectedFirstPlaceCount = BigDecimal("0.3300"),
+                            ),
                     ),
                 rateZones = listOf(BidderPerformanceResult.RateZone(BigDecimal("99.9"), BigDecimal("0.13"), BigDecimal("0.20"))),
                 rateBands =
@@ -143,6 +155,7 @@ class BidderPerformanceControllerTest {
                             bidRate = BigDecimal("99.8735"),
                             position = BidAmountPosition.BELOW_MINIMUM,
                             openingRank = null,
+                            forecast = BidderBidResult.Forecast(BigDecimal("100.1250"), BidAmountPosition.ELIGIBLE, 3, 2),
                         ),
                     ),
                 agencies = listOf(BidderPerformanceResult.Agency(3, "합성시", bidCount = 5, firstPlaceCount = 1, BigDecimal("1.33"))),

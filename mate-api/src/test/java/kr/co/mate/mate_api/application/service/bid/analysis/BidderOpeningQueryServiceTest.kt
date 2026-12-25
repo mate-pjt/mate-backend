@@ -1,7 +1,9 @@
 package kr.co.mate.mate_api.application.service.bid.analysis
 
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidAmountPosition.BELOW_MINIMUM
+import kr.co.mate.mate_api.application.port.input.bid.analysis.BidAmountPosition.ELIGIBLE
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidAnalysisPeriodQuery
+import kr.co.mate.mate_api.application.port.input.bid.analysis.BidderBidResult.Forecast
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidderOpeningPageQuery
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidderBidReadModel
 import kr.co.mate.mate_api.application.service.bid.analysis.BidderBidSample.ACCOUNT_ID
@@ -21,9 +23,10 @@ import java.time.LocalDate
 
 class BidderOpeningQueryServiceTest {
     @Test
-    fun `최근 개찰부터 한 쪽씩 자르고 실제로 낸 금액을 붙인다`() {
+    fun `최근 개찰부터 한 쪽씩 자르고 실제로 낸 금액과 AI 투찰가 결과를 붙인다`() {
         val missed = standing(rate = "98.9999", BELOW_MINIMUM, openingRank = null, combinationCount = 1001, sameAmountCompanyCount = 2)
-        val bids = listOf(bid(1), bid(2, mine = null), bid(WITHOUT_AMOUNT), bid(100, missed))
+        val forecast = standing(rate = "100.125", openingRank = 3, sameAmountCompanyCount = 2)
+        val bids = listOf(bid(1), bid(2, mine = null), bid(WITHOUT_AMOUNT), bid(100, missed, forecast = forecast))
 
         val first = service(bids).getBidderOpenings(BIDDER_ID, query(size = 2))
         val last = service(bids).getBidderOpenings(BIDDER_ID, query(page = 1, size = 2))
@@ -41,7 +44,10 @@ class BidderOpeningQueryServiceTest {
         assertThat(opening.belowMinimumOrder).isEqualTo(1)
         assertThat(opening.firstPlaceProbability).isEqualTo(BigDecimal("0.366667"))
         assertThat(opening.averageMultiple).isEqualTo(BigDecimal("1.47"))
-        assertThat(first.items.last().bidAmount).isNull()
+        assertThat(opening.bid.forecast).isEqualTo(Forecast(BigDecimal("100.1250"), ELIGIBLE, 3, sameAmountCompanyCount = 2))
+        val withoutAmount = first.items.last()
+        assertThat(withoutAmount.bidAmount).isNull()
+        assertThat(withoutAmount.bid.forecast).isNull()
     }
 
     @Test

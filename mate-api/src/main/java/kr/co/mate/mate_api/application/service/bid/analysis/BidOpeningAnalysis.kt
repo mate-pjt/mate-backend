@@ -198,12 +198,13 @@ internal class BidOpeningAnalysis(
         if (replacedAmount != null) others.removeAt(others.indexOfFirst { it.compareTo(replacedAmount) == 0 })
         val outcome = BidOpeningCalculation(rule, draw, others + amount).outcomeOf(amount)
         val position = positionOf(amount)
+        val rivals = others.filter { positionOf(it) == position }
         return BidAmountOutcomeResult(
             bidAmount = amount,
             bidRate = calculation.bidRateOf(amount, plannedPrice),
             position = position,
-            expectedRank =
-                if (position == BidAmountPosition.ELIGIBLE) others.count { it >= minimumAmount.amount && it < amount } + 1 else null,
+            expectedRank = if (position == BidAmountPosition.ELIGIBLE) rivals.count { it < amount } + 1 else null,
+            belowMinimumOrder = if (position == BidAmountPosition.BELOW_MINIMUM) rivals.count { it > amount } + 1 else null,
             combinationCount = outcome.combinationCount,
             sameAmountCompanyCount = outcome.sameAmountCompanyCount,
             firstPlaceProbability = outcome.firstPlaceProbability,

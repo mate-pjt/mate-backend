@@ -49,6 +49,21 @@ internal class BidderBidStatistics(
             averageMultiple = expectation.roundedMultiple(),
             belowMinimumCount = bids.count { it.mine.position == BidAmountPosition.BELOW_MINIMUM },
             medianCompanyCount = bids.map { it.opening.companyCount }.median(),
+            forecast = forecast(),
+        )
+    }
+
+    /** AI 투찰가는 참여 업체에 한 곳을 더 넣고 채점하므로 평균도 한 곳을 더해 구한다. */
+    private fun forecast(): BidderPerformanceResult.Forecast? {
+        val scored = bids.filter { it.calculation.forecast != null }
+        if (scored.isEmpty()) return null
+        val expectation =
+            FirstPlaceExpectation.of(scored.mapNotNull { bid -> bid.calculation.forecast?.toBid(bid.opening.companyCount + 1) })
+        return BidderPerformanceResult.Forecast(
+            openingCount = scored.size,
+            expectedFirstPlaceCount = expectation.expectedCount.rounded(COUNT_SCALE),
+            averageMultiple = expectation.roundedMultiple(),
+            bidderExpectedFirstPlaceCount = scored.expectation().expectedCount.rounded(COUNT_SCALE),
         )
     }
 
@@ -109,9 +124,10 @@ internal class BidderBidStatistics(
             }
 
     private fun List<CalculatedBid>.expectation(): FirstPlaceExpectation =
-        FirstPlaceExpectation.of(map { FirstPlaceExpectation.Bid(it.mine.toOutcome(), it.opening.companyCount) })
+        FirstPlaceExpectation.of(map { it.mine.toBid(it.opening.companyCount) })
 
-    private fun BidStandingReadModel.toOutcome() = BidAmountOutcome(combinationCount, sameAmountCompanyCount)
+    private fun BidStandingReadModel.toBid(companyCount: Int) =
+        FirstPlaceExpectation.Bid(BidAmountOutcome(combinationCount, sameAmountCompanyCount), companyCount)
 
     private fun FirstPlaceExpectation.roundedMultiple(): BigDecimal = averageMultiple.rounded(MULTIPLE_SCALE)
 
@@ -136,6 +152,10 @@ internal fun CalculatedBid.toBidResult() =
         bidRate = mine.rate,
         position = mine.position,
         openingRank = mine.openingRank,
+        forecast =
+            calculation.forecast?.let {
+                BidderBidResult.Forecast(it.rate, it.position, it.openingRank, it.sameAmountCompanyCount)
+            },
     )
 
 /** 크기 순서로 한가운데에 있는 값이다. 짝수 개면 가운데 두 값 중 큰 값이다. 한 개 이상이어야 한다. */

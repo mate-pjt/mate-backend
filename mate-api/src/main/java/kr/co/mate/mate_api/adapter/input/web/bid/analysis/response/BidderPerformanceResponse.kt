@@ -32,6 +32,14 @@ data class BidderPerformanceResponse(
         val averageMultiple: BigDecimal,
         val belowMinimumCount: Int,
         val medianCompanyCount: Int,
+        val forecast: Forecast?,
+    )
+
+    data class Forecast(
+        val openingCount: Int,
+        val expectedFirstPlaceCount: BigDecimal,
+        val averageMultiple: BigDecimal,
+        val bidderExpectedFirstPlaceCount: BigDecimal,
     )
 
     data class RateZone(
@@ -57,6 +65,7 @@ data class BidderPerformanceResponse(
         val bidRate: BigDecimal,
         val position: BidAmountPosition,
         val openingRank: Int?,
+        val forecast: BidderForecastResponse?,
     )
 
     data class Agency(
@@ -107,7 +116,11 @@ private fun BidderPerformanceResult.Summary.toResponse() =
         averageMultiple = averageMultiple,
         belowMinimumCount = belowMinimumCount,
         medianCompanyCount = medianCompanyCount,
+        forecast = forecast?.toResponse(),
     )
+
+private fun BidderPerformanceResult.Forecast.toResponse() =
+    BidderPerformanceResponse.Forecast(openingCount, expectedFirstPlaceCount, averageMultiple, bidderExpectedFirstPlaceCount)
 
 private fun BidderPerformanceResult.RateBand.toResponse() =
     BidderPerformanceResponse.RateBand(fromRate, toRate, bidCount, companyShare, averageMultiple, belowMinimumCount)
@@ -121,4 +134,5 @@ private fun BidderBidResult.toResponse() =
         bidRate = bidRate,
         position = position,
         openingRank = openingRank,
+        forecast = forecast?.toResponse(),
     )

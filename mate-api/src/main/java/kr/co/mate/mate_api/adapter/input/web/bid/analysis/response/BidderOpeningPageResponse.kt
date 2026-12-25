@@ -29,6 +29,7 @@ data class BidderOpeningPageResponse(
         val belowMinimumOrder: Int?,
         val firstPlaceProbability: BigDecimal,
         val averageMultiple: BigDecimal,
+        val forecast: BidderForecastResponse?,
     )
 }
 
@@ -56,4 +57,5 @@ private fun BidderOpeningResult.toResponse() =
         belowMinimumOrder = belowMinimumOrder,
         firstPlaceProbability = firstPlaceProbability,
         averageMultiple = averageMultiple,
+        forecast = bid.forecast?.toResponse(),
     )
