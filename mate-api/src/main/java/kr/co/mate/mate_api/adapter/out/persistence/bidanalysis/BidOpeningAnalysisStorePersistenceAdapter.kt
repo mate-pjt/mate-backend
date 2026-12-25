@@ -7,6 +7,7 @@ import kr.co.mate.mate_api.application.port.out.bid.analysis.command.BidOpeningA
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_A_VALUES
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_A_VALUE_COMPONENTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_PARTICIPATION_REGION_CURRENT_ITEMS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RESULTS
@@ -37,11 +38,13 @@ class BidOpeningAnalysisStorePersistenceAdapter(
     override fun findDue(limit: Int): List<DueBidOpeningReadModel> {
         val results = latestUpdates(BID_NOTICE_RESULT_SOURCE_STATES.BID_RESULT_ID, BID_NOTICE_RESULT_SOURCE_STATES.UPDATED_AT)
         val baseAmounts = latestUpdates(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID, BID_NOTICE_BASE_AMOUNTS.UPDATED_AT)
+        val aValueComponents = latestUpdates(BID_NOTICE_A_VALUE_COMPONENTS.A_VALUE_ID, BID_NOTICE_A_VALUE_COMPONENTS.UPDATED_AT)
         val sourceUpdatedAt =
             DSL.greatest(
                 BID_NOTICES.UPDATED_AT,
                 DSL.coalesce(results.field(BID_NOTICE_RESULT_SOURCE_STATES.UPDATED_AT), BID_NOTICE_RESULTS.UPDATED_AT),
                 BID_NOTICE_A_VALUES.UPDATED_AT,
+                aValueComponents.field(BID_NOTICE_A_VALUE_COMPONENTS.UPDATED_AT),
                 baseAmounts.field(BID_NOTICE_BASE_AMOUNTS.UPDATED_AT),
             )
         val openedAt = DSL.coalesce(BID_NOTICE_RESULTS.ACTUAL_OPEN_AT, BID_NOTICE_RESULTS.PLANNED_OPEN_AT, BID_NOTICES.OPEN_DATE)
@@ -58,6 +61,8 @@ class BidOpeningAnalysisStorePersistenceAdapter(
             .on(BID_NOTICE_RESULTS.ID.eq(results.field(BID_NOTICE_RESULT_SOURCE_STATES.BID_RESULT_ID)))
             .leftJoin(BID_NOTICE_A_VALUES)
             .on(BID_NOTICE_A_VALUES.BID_NOTICE_ID.eq(BID_NOTICES.ID))
+            .leftJoin(aValueComponents)
+            .on(BID_NOTICE_A_VALUES.ID.eq(aValueComponents.field(BID_NOTICE_A_VALUE_COMPONENTS.A_VALUE_ID)))
             .leftJoin(baseAmounts)
             .on(BID_NOTICES.ID.eq(baseAmounts.field(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID)))
             .leftJoin(BID_OPENING_ANALYSES)
@@ -121,6 +126,7 @@ class BidOpeningAnalysisStorePersistenceAdapter(
         row.bidNoticeId = opening.bidNoticeId
         row.agencyId = saveAgency(opening.agencyName)
         row.bidType = opening.bidType.name
+        row.regionName = opening.regionName
         row.openedAt = opening.openedAt
         row.status = command.status.name
         row.companyCount = command.bidders.size
@@ -167,11 +173,10 @@ class BidOpeningAnalysisStorePersistenceAdapter(
     }
 
     /**
-     * 사업자번호마다 업체 하나를 두고, 상호는 가장 최근 개찰의 값으로, 지역은 한 시도 업체만 참가한 가장 최근 개찰의 값으로 맞춘다.
-     * 개찰은 순서 없이 계산하므로 두 값을 읽은 개찰의 시각을 따로 견준다. 여러 작업이 겹쳐도 서로 기다리다 멈추지 않도록 사업자번호
-     * 순서로 저장한다.
+     * 사업자번호마다 업체 하나를 두고, 상호는 상호를 알려 준 가장 최근 개찰의 값으로 맞춘다. 개찰은 순서 없이 계산하므로 상호를 읽은
+     * 개찰의 시각을 견준다. 여러 작업이 겹쳐도 서로 기다리다 멈추지 않도록 사업자번호 순서로 저장한다.
      *
-     * @return 사업자번호별 업체 ID. 상호가 없는 업체는 전에 등록한 적이 있을 때만 있다.
+     * @return 사업자번호별 업체 ID. 사업자번호를 모르는 업체는 없다.
      */
     private fun saveBidders(command: BidOpeningAnalysisSaveCommand): Map<String?, Int?> {
         val bidders =
@@ -180,32 +185,24 @@ class BidOpeningAnalysisStorePersistenceAdapter(
                 .distinctBy { it.businessNumber }
                 .sortedBy { it.businessNumber }
         if (bidders.isEmpty()) return emptyMap()
-        val named = bidders.filter { it.companyName != null }
+        val businessNumbers = bidders.map { it.businessNumber }.toTypedArray()
         dsl.execute(
             """
-            INSERT INTO bid_opening_bidders AS stored (business_number, company_name, last_opened_at, region_name, region_opened_at)
-            SELECT bidder.business_number, bidder.company_name, ?::timestamptz, ?, ?::timestamptz
+            INSERT INTO bid_opening_bidders AS stored (business_number, company_name, name_opened_at)
+            SELECT bidder.business_number, bidder.company_name, CASE WHEN bidder.company_name IS NOT NULL THEN ?::timestamptz END
             FROM unnest(?::varchar[], ?::varchar[]) AS bidder(business_number, company_name)
             ON CONFLICT (business_number) DO UPDATE
-            SET company_name = CASE WHEN excluded.last_opened_at >= stored.last_opened_at
-                    THEN excluded.company_name ELSE stored.company_name END,
-                last_opened_at = GREATEST(stored.last_opened_at, excluded.last_opened_at),
-                region_name = CASE WHEN excluded.region_opened_at >= COALESCE(stored.region_opened_at, '-infinity')
-                    THEN excluded.region_name ELSE stored.region_name END,
-                region_opened_at = GREATEST(stored.region_opened_at, excluded.region_opened_at)
-            WHERE excluded.last_opened_at >= stored.last_opened_at
-               OR excluded.region_opened_at >= COALESCE(stored.region_opened_at, '-infinity')
+            SET company_name = excluded.company_name, name_opened_at = excluded.name_opened_at
+            WHERE excluded.name_opened_at >= COALESCE(stored.name_opened_at, '-infinity')
             """.trimIndent(),
             command.opening.openedAt,
-            command.opening.regionName,
-            command.opening.openedAt.takeIf { command.opening.regionName != null },
-            named.map { it.businessNumber }.toTypedArray(),
-            named.map { it.companyName }.toTypedArray(),
+            businessNumbers,
+            bidders.map { it.companyName }.toTypedArray(),
         )
         return dsl
             .select(BID_OPENING_BIDDERS.BUSINESS_NUMBER, BID_OPENING_BIDDERS.ID)
             .from(BID_OPENING_BIDDERS)
-            .where(BID_OPENING_BIDDERS.BUSINESS_NUMBER.eq(DSL.any(*bidders.map { it.businessNumber }.toTypedArray())))
+            .where(BID_OPENING_BIDDERS.BUSINESS_NUMBER.eq(DSL.any(*businessNumbers)))
             .fetchMap(BID_OPENING_BIDDERS.BUSINESS_NUMBER, BID_OPENING_BIDDERS.ID)
     }
 

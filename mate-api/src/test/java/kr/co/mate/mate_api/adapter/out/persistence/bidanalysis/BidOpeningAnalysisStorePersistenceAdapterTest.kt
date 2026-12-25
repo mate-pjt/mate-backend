@@ -102,17 +102,28 @@ class BidOpeningAnalysisStorePersistenceAdapterTest {
             OPENED_AT.plusHours(1),
         )
         assertThat(saveDue()).isEqualTo(OPENED_AT.plusHours(1))
+        // 관리자가 구성 항목을 승인하면 항목만 바뀌고 A값 표의 시각은 그대로다.
+        jdbc.update(
+            """
+            INSERT INTO bid_notice_a_value_components
+                (a_value_id, component_definition_id, amount, included, source_payload_id, source_operation, source_at, source_item_index,
+                 updated_at)
+            SELECT id, 1, 1000, TRUE, 1, 'A_VALUE', now(), 0, ? FROM bid_notice_a_values
+            """,
+            OPENED_AT.plusHours(2),
+        )
+        assertThat(saveDue()).isEqualTo(OPENED_AT.plusHours(2))
         jdbc.update(
             """
             INSERT INTO bid_notice_base_amounts (bid_notice_id, scope, base_amount, source_input_at, source_payload_id, updated_at)
             VALUES (?, 'NOTICE', 1000, now(), 1, ?)
             """,
             opening.bidNoticeId,
-            OPENED_AT.plusHours(2),
+            OPENED_AT.plusHours(3),
         )
-        assertThat(saveDue()).isEqualTo(OPENED_AT.plusHours(2))
-        jdbc.update("UPDATE bid_notices SET lower_bound_rate = 89.745, updated_at = ?", OPENED_AT.plusHours(3))
         assertThat(saveDue()).isEqualTo(OPENED_AT.plusHours(3))
+        jdbc.update("UPDATE bid_notices SET lower_bound_rate = 89.745, updated_at = ?", OPENED_AT.plusHours(4))
+        assertThat(saveDue()).isEqualTo(OPENED_AT.plusHours(4))
         assertThat(findDue()).isEmpty()
     }
 
@@ -120,10 +131,11 @@ class BidOpeningAnalysisStorePersistenceAdapterTest {
     fun `업체마다의 결과를 같은 순서의 배열로 저장하고 다시 계산하면 덮어쓴다`() {
         insertOpening(openedAt = OPENED_AT)
         val due = findDue().single()
-        port.save(commandOf(due))
+        port.save(commandOf(due.copy(regionName = "대전광역시")))
 
         val row = analysisRow()
         assertThat(row["status"]).isEqualTo("AVAILABLE")
+        assertThat(row["region_name"]).isEqualTo("대전광역시")
         assertThat(row["company_count"]).isEqualTo(4)
         assertThat(row["names"]).isEqualTo("가,나,다")
         assertThat(row["bidder_ids"].toString()).endsWith(",NULL}")
@@ -146,43 +158,34 @@ class BidOpeningAnalysisStorePersistenceAdapterTest {
         val overwritten = analysisRow()
         assertThat(overwritten["status"]).isEqualTo("RESULT_MISMATCH")
         assertThat(overwritten["names"]).isEqualTo("가,나,다")
+        // 참가 지역이 여러 시도로 정정되면 이 개찰의 시도도 지운다.
+        assertThat(overwritten["region_name"]).isNull()
         assertThat(overwritten["bid_rates"]).isNull()
         assertThat(overwritten["below_minimum_count"]).isNull()
     }
 
     @Test
-    fun `업체의 상호와 지역은 저장한 순서와 관계없이 각각 가장 최근 개찰을 따른다`() {
+    fun `업체의 상호는 저장한 순서와 관계없이 상호를 알려 준 가장 최근 개찰을 따른다`() {
         insertOpening(openedAt = OPENED_AT)
         val due = findDue().single()
 
         fun save(
             openedAt: OffsetDateTime,
-            companyName: String,
-            regionName: String?,
+            companyName: String?,
         ): String? {
-            val opening = due.copy(openedAt = openedAt, regionName = regionName)
-            port.save(commandOf(opening, bidders = listOf(Bidder(BUSINESS_NUMBER, companyName))))
-            return bidderRow()
+            port.save(commandOf(due.copy(openedAt = openedAt), bidders = listOf(Bidder(BUSINESS_NUMBER, companyName))))
+            return jdbc.queryForObject("SELECT company_name FROM bid_opening_bidders", String::class.java)
         }
 
-        assertThat(save(OPENED_AT, "새 상호", regionName = null)).isEqualTo("새 상호|")
-        assertThat(save(OPENED_AT.minusDays(9), "옛 상호", "강원특별자치도")).isEqualTo("새 상호|강원특별자치도")
-        assertThat(save(OPENED_AT.minusDays(8), "옛 상호", "대전광역시")).isEqualTo("새 상호|대전광역시")
-        assertThat(save(OPENED_AT.minusDays(10), "옛 상호", "충청남도")).isEqualTo("새 상호|대전광역시")
+        // 상호가 비어 있어도 업체로 등록해 두고, 나중에 알게 되면 붙인다.
+        assertThat(save(OPENED_AT, companyName = null)).isNull()
+        assertThat(analysisRow()["bidder_ids"].toString()).doesNotContain("NULL")
+        assertThat(save(OPENED_AT.minusDays(9), "옛 상호")).isEqualTo("옛 상호")
+        assertThat(save(OPENED_AT.minusDays(8), "새 상호")).isEqualTo("새 상호")
+        assertThat(save(OPENED_AT.minusDays(10), "더 옛 상호")).isEqualTo("새 상호")
+        assertThat(save(OPENED_AT, companyName = null)).isEqualTo("새 상호")
         // 같은 개찰의 상호가 정정되면 다시 저장할 때 따라간다.
-        assertThat(save(OPENED_AT, "고친 상호", regionName = null)).isEqualTo("고친 상호|대전광역시")
-    }
-
-    @Test
-    fun `상호가 없어도 전에 참여한 업체면 이어 준다`() {
-        insertOpening(openedAt = OPENED_AT)
-        val due = findDue().single()
-        port.save(commandOf(due, bidders = listOf(Bidder(BUSINESS_NUMBER, "가"))))
-
-        port.save(commandOf(due, bidders = listOf(Bidder("9990000009", null), Bidder(BUSINESS_NUMBER, null))))
-
-        assertThat(analysisRow()["names"]).isEqualTo("가")
-        assertThat(analysisRow()["bidder_ids"].toString()).startsWith("{NULL,")
+        assertThat(save(OPENED_AT.minusDays(8), "고친 상호")).isEqualTo("고친 상호")
     }
 
     @Test
@@ -221,13 +224,6 @@ class BidOpeningAnalysisStorePersistenceAdapterTest {
                     JOIN bid_opening_bidders bidder ON bidder.id = item.id) AS names
             FROM bid_opening_analyses analysis JOIN bid_opening_agencies agency ON agency.id = analysis.agency_id
             """,
-        )
-
-    private fun bidderRow(): String? =
-        jdbc.queryForObject(
-            "SELECT company_name || '|' || coalesce(region_name, '') FROM bid_opening_bidders WHERE business_number = ?",
-            String::class.java,
-            BUSINESS_NUMBER,
         )
 
     private fun insertOpening(
