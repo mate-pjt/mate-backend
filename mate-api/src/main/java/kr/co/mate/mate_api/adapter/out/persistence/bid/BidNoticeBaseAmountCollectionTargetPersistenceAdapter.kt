@@ -42,14 +42,16 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
         query: BidNoticeBaseAmountCollectionTargetReadQuery,
     ): BidNoticeBaseAmountCollectionTargetReadResult {
         expireOverdueStates(query)
-        val initial = queryTargets(query)
+        val initial = findTargets(query).take(query.limit)
         if (initial.isEmpty()) return BidNoticeBaseAmountCollectionTargetReadResult(emptyList(), countMissingBidEndDate(query.currentAt))
 
         val noticeIds = initial.map { it.bidNoticeId }.distinct().sorted()
         lockStateRows(noticeIds, noticeIds)
         lockTechnicalStateRows(initial, query.currentAt)
         val initialKeys = initial.map { it.bidNoticeId to it.targetType }.toSet()
-        val revalidated = queryTargets(query).filter { (it.bidNoticeId to it.targetType) in initialKeys }
+        // 잠근 공고만 다시 본다. 전체에서 다시 고르면 그 사이 저장된 새 공고가 앞자리를 차지해 이미 잠근 대상이 빠진다.
+        val revalidated =
+            findTargets(query, BID_NOTICES.ID.`in`(noticeIds)).filter { (it.bidNoticeId to it.targetType) in initialKeys }
         return BidNoticeBaseAmountCollectionTargetReadResult(revalidated, countMissingBidEndDate(query.currentAt))
     }
 
@@ -58,12 +60,17 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
      *
      * 공고는 기초금액을 한 번 확인해야 사용자에게 공개된다. 재확인과 한 줄로 세우면 재확인이 밀린 시간만큼 새 공고도 늦게 공개된다.
      */
-    private fun queryTargets(query: BidNoticeBaseAmountCollectionTargetReadQuery): List<BidNoticeBaseAmountCollectionTargetReadModel> {
+    private fun findTargets(
+        query: BidNoticeBaseAmountCollectionTargetReadQuery,
+        noticeCondition: Condition = DSL.noCondition(),
+    ): List<BidNoticeBaseAmountCollectionTargetReadModel> {
         val expandedQuery = query.copy(limit = Math.multiplyExact(query.limit, 2))
-        return (findBaseAmountTargets(expandedQuery) + findApplicabilityTargets(expandedQuery) + findAValueTargets(expandedQuery))
-            .sortedWith(TARGET_ORDER)
+        return (
+            findBaseAmountTargets(expandedQuery, noticeCondition) +
+                findApplicabilityTargets(expandedQuery, noticeCondition) +
+                findAValueTargets(expandedQuery, noticeCondition)
+        ).sortedWith(TARGET_ORDER)
             .distinctBy { it.bidNoticeId to it.targetType }
-            .take(query.limit)
     }
 
     private fun lockTechnicalStateRows(
@@ -225,6 +232,7 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
 
     private fun findBaseAmountTargets(
         query: BidNoticeBaseAmountCollectionTargetReadQuery,
+        noticeCondition: Condition,
     ): List<BidNoticeBaseAmountCollectionTargetReadModel> {
         val targetType = BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT
         val technicalRetryAt = BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.TECHNICAL_RETRY_AT
@@ -256,6 +264,7 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
             .and(notInActiveAutomaticRun(targetType))
             .and(notInNonTerminalSingleJob(targetType))
             .and(activeNoticeWithRecheckBaseDate())
+            .and(noticeCondition)
             .orderBy(
                 firstCheck.desc(),
                 DSL.`when`(firstAttemptPending(), readyAt).desc(),
@@ -274,6 +283,7 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
 
     private fun findApplicabilityTargets(
         query: BidNoticeBaseAmountCollectionTargetReadQuery,
+        noticeCondition: Condition,
     ): List<BidNoticeBaseAmountCollectionTargetReadModel> {
         val targetType = BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT
         val technicalRetryAt = BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.TECHNICAL_RETRY_AT
@@ -301,6 +311,7 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
             .and(notInActiveAutomaticRun(targetType))
             .and(notInNonTerminalSingleJob(targetType))
             .and(activeNoticeWithRecheckBaseDate())
+            .and(noticeCondition)
             .orderBy(
                 effectiveReadyAtField(BID_NOTICE_A_VALUES.NEXT_CHECK_AT, technicalRetryAt),
                 BID_NOTICES.ID,
@@ -316,6 +327,7 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
 
     private fun findAValueTargets(
         query: BidNoticeBaseAmountCollectionTargetReadQuery,
+        noticeCondition: Condition,
     ): List<BidNoticeBaseAmountCollectionTargetReadModel> {
         val targetType = BidNoticeBaseAmountCollectionTargetType.A_VALUE
         val technicalRetryAt = BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.TECHNICAL_RETRY_AT
@@ -343,6 +355,7 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
             .and(notInActiveAutomaticRun(targetType))
             .and(notInNonTerminalSingleJob(targetType))
             .and(activeNoticeWithRecheckBaseDate())
+            .and(noticeCondition)
             .orderBy(
                 effectiveReadyAtField(BID_NOTICE_A_VALUES.NEXT_CHECK_AT, technicalRetryAt),
                 BID_NOTICES.ID,
