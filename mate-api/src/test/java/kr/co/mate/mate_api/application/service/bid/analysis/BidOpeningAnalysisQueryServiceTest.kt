@@ -188,6 +188,17 @@ class BidOpeningAnalysisQueryServiceTest {
     }
 
     @Test
+    fun `예비가격이 기초금액만큼 벌어진 개찰은 원본이 잘못됐다고 보고 계산하지 않는다`() {
+        // 뽑히지 않은 예비가격 하나에 0이 더 붙었다. 1순위는 그대로 맞지만 사정률 구간이 2천 개 넘게 생긴다.
+        val prices = listOf(BigDecimal("1000000000")) + List(13) { BigDecimal("100000000") } + BigDecimal("104000000")
+
+        val result = service(SOURCE.copy(reservePrices = BidOpeningSample.reservePrices(prices))).getSummary(QUERY)
+
+        assertThat(result.status).isEqualTo(BidOpeningAnalysisStatus.RESULT_MISMATCH)
+        assertThat(result.competition).isNull()
+    }
+
+    @Test
     fun `공개되지 않은 공고와 다른 공고의 회차는 조회 대상이 없다`() {
         val unpublished = assertThrows<MateException> { service(SOURCE, isPublished = false).getSummary(QUERY) }
         val missing = assertThrows<MateException> { service(null).getSummary(QUERY) }
