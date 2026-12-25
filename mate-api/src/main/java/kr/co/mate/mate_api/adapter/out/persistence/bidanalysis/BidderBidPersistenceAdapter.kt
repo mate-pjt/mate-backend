@@ -26,6 +26,25 @@ class BidderBidPersistenceAdapter(
     override fun findBidderByBusinessNumber(businessNumber: String): BidderReadModel? =
         selectBidders().where(BID_OPENING_BIDDERS.BUSINESS_NUMBER.eq(businessNumber)).fetchOne { it.toBidder() }
 
+    override fun findBiddersByName(
+        name: String,
+        limit: Int,
+    ): List<BidderReadModel> =
+        selectBidders()
+            .where(BID_OPENING_BIDDERS.COMPANY_NAME.containsIgnoreCase(name))
+            .orderBy(
+                BID_OPENING_BIDDERS.COMPANY_NAME.equalIgnoreCase(name).desc(),
+                BID_OPENING_BIDDERS.COMPANY_NAME.startsWithIgnoreCase(name).desc(),
+                BID_OPENING_BIDDERS.NAME_OPENED_AT.desc(),
+                BID_OPENING_BIDDERS.ID,
+            ).limit(limit)
+            .fetch { it.toBidder() }
+
+    override fun countBids(
+        bidderIds: Collection<Int>,
+        filter: BidOpeningFilter,
+    ): Map<Int, Int> = bidderIds.associateWith { dsl.fetchCount(BID_OPENING_ANALYSES, isBidBy(it).and(filter.toCondition())) }
+
     private fun selectBidders() = dsl.select(STORED_BIDDER_FIELDS).from(BID_OPENING_BIDDERS)
 
     override fun findPeriod(filter: BidOpeningFilter): BidOpeningPeriodReadModel? {

@@ -4,6 +4,7 @@ import kr.co.mate.mate_api.application.port.input.bid.analysis.BidAmountPosition
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidOpeningAnalysisStatus
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidOpeningFilter
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidStandingReadModel
+import kr.co.mate.mate_api.domain.bidanalysis.ReservePriceDraw
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_OPENING_ANALYSES
 import org.jooq.Condition
 import org.jooq.DSLContext
@@ -58,6 +59,20 @@ internal fun DSLContext.countBidsByRateBand(
         ).associate { it.get("band", Int::class.java) to it.get("bid_count", Int::class.java) }
     return List(edges.size + 1) { counts[it] ?: 0 }
 }
+
+/**
+ * openings라는 이름으로 고른 개찰의 업체 배열을 펼쳐 업체마다 더하는 SQL이다. 사업자번호를 모르는 업체는 뺀다.
+ *
+ * 열은 bidder_id, bid_count, first_place_count, expected_count, average_count 순서다. 뒤에 HAVING을 붙일 수 있다.
+ */
+internal const val BIDDER_TOTALS_OF_OPENINGS =
+    """SELECT item.bidder_id, count(*) AS bid_count, count(*) FILTER (WHERE item.opening_rank = 1) AS first_place_count,
+              sum(item.combination_count / ${ReservePriceDraw.COMBINATION_COUNT}::float8 / item.same_amount_count) AS expected_count,
+              sum(1.0::float8 / openings.company_count) AS average_count
+       FROM openings CROSS JOIN LATERAL unnest(bidder_ids, opening_ranks, combination_counts, same_amount_counts)
+           AS item(bidder_id, opening_rank, combination_count, same_amount_count)
+       WHERE item.bidder_id IS NOT NULL
+       GROUP BY item.bidder_id"""
 
 /**
  * 개찰 배열에서 한 업체의 자리를 찾아 그 자리의 값만 읽는 열이다.

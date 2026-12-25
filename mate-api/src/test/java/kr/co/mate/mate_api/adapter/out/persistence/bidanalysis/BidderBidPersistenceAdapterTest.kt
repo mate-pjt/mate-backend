@@ -91,6 +91,28 @@ class BidderBidPersistenceAdapterTest {
     }
 
     @Test
+    fun `상호로 찾으면 같은 상호, 앞이 같은 상호, 최근에 투찰한 업체 순서다`() {
+        fixture.insertBidder(21, "한빛ENG", nameOpenedAt = FIRST)
+        fixture.insertBidder(22, "한빛eng 대전지점", nameOpenedAt = FIRST)
+        fixture.insertBidder(23, "(주)한빛Eng", nameOpenedAt = FIRST)
+        fixture.insertBidder(24, "주식회사 한빛ENG", nameOpenedAt = FIRST.plusDays(1))
+        fixture.insertBidder(25, "100% 한빛", nameOpenedAt = FIRST)
+
+        assertThat(port.findBiddersByName("한빛eng", limit = 10).map { it.bidderId }).containsExactly(21, 22, 24, 23)
+        assertThat(port.findBiddersByName("한빛eng", limit = 1).map { it.bidderId }).containsExactly(21)
+        // %와 _도 글자 그대로 찾는다.
+        assertThat(port.findBiddersByName("0%", limit = 10).map { it.bidderId }).containsExactly(25)
+        assertThat(port.findBiddersByName("한_", limit = 10)).isEmpty()
+    }
+
+    @Test
+    fun `업체마다 기간 안에 참여한 개찰을 계산하지 못한 것까지 센다`() {
+        assertThat(port.countBids(listOf(MINE, OTHER, 99), ALL)).isEqualTo(mapOf(MINE to 3, OTHER to 3, 99 to 0))
+        assertThat(port.countBids(listOf(MINE), BidOpeningFilter(FIRST, BidType.GOODS))).isEqualTo(mapOf(MINE to 1))
+        assertThat(port.countBids(emptyList(), ALL)).isEmpty()
+    }
+
+    @Test
     fun `배열에서의 자리로 한 업체의 결과를 되살려 오래된 개찰부터 돌려준다`() {
         val (missed, first, excluded) = port.findBids(MINE, ALL)
 
