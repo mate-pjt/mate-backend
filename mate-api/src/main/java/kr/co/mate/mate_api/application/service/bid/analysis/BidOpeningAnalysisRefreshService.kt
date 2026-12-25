@@ -25,9 +25,7 @@ class BidOpeningAnalysisRefreshService(
 ) : BidOpeningAnalysisRefreshUseCase {
     override fun refreshDue(): Int {
         val now = OffsetDateTime.now(clock)
-        return store
-            .findDue(retryBefore = now.minusDays(RETRY_AFTER_DAYS), openedAfter = now.minusDays(RETRY_UNTIL_DAYS), limit = BATCH_SIZE)
-            .count { refresh(it, now) }
+        return store.findDue(BATCH_SIZE).count { refresh(it, now) }
     }
 
     /** 실패한 회차는 저장하지 않아 다음 실행에서 다시 고른다. 하나 때문에 나머지 회차가 밀리지 않게 여기서 멈춘다. */
@@ -84,8 +82,6 @@ class BidOpeningAnalysisRefreshService(
     private companion object {
         /** 한 번에 몇 분 안에 끝나는 양이다. 처음 배포한 뒤에는 이만큼씩 나눠 지난 개찰을 채운다. */
         const val BATCH_SIZE = 3_000
-        const val RETRY_AFTER_DAYS = 1L
-        const val RETRY_UNTIL_DAYS = 30L
         private val log = LoggerFactory.getLogger(BidOpeningAnalysisRefreshService::class.java)
     }
 }

@@ -1,12 +1,13 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bidanalysis
 
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidAmountPosition
-import kr.co.mate.mate_api.application.port.input.bid.analysis.BidOpeningAnalysisStatus
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidOpeningAnalysisStorePort
 import kr.co.mate.mate_api.application.port.out.bid.analysis.DueBidOpeningReadModel
 import kr.co.mate.mate_api.application.port.out.bid.analysis.command.BidOpeningAnalysisSaveCommand
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_A_VALUES
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_PARTICIPATION_REGION_CURRENT_ITEMS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RESULTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RESULT_SOURCE_STATES
@@ -17,6 +18,9 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.BID_OPENING_BIDDERS
 import kr.co.mate.mate_api.generated.jooq.tables.references.REGIONS
 import org.jooq.DSLContext
 import org.jooq.Field
+import org.jooq.Record2
+import org.jooq.Table
+import org.jooq.TableField
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
 import java.time.OffsetDateTime
@@ -30,19 +34,16 @@ import java.time.OffsetDateTime
 class BidOpeningAnalysisStorePersistenceAdapter(
     private val dsl: DSLContext,
 ) : BidOpeningAnalysisStorePort {
-    override fun findDue(
-        retryBefore: OffsetDateTime,
-        openedAfter: OffsetDateTime,
-        limit: Int,
-    ): List<DueBidOpeningReadModel> {
-        val latestUpdate = DSL.max(BID_NOTICE_RESULT_SOURCE_STATES.UPDATED_AT).`as`("latest_update")
-        val sources =
-            dsl
-                .select(BID_NOTICE_RESULT_SOURCE_STATES.BID_RESULT_ID, latestUpdate)
-                .from(BID_NOTICE_RESULT_SOURCE_STATES)
-                .groupBy(BID_NOTICE_RESULT_SOURCE_STATES.BID_RESULT_ID)
-                .asTable("sources")
-        val sourceUpdatedAt = DSL.coalesce(sources.field(latestUpdate), BID_NOTICE_RESULTS.UPDATED_AT)
+    override fun findDue(limit: Int): List<DueBidOpeningReadModel> {
+        val results = latestUpdates(BID_NOTICE_RESULT_SOURCE_STATES.BID_RESULT_ID, BID_NOTICE_RESULT_SOURCE_STATES.UPDATED_AT)
+        val baseAmounts = latestUpdates(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID, BID_NOTICE_BASE_AMOUNTS.UPDATED_AT)
+        val sourceUpdatedAt =
+            DSL.greatest(
+                BID_NOTICES.UPDATED_AT,
+                DSL.coalesce(results.field(BID_NOTICE_RESULT_SOURCE_STATES.UPDATED_AT), BID_NOTICE_RESULTS.UPDATED_AT),
+                BID_NOTICE_A_VALUES.UPDATED_AT,
+                baseAmounts.field(BID_NOTICE_BASE_AMOUNTS.UPDATED_AT),
+            )
         val openedAt = DSL.coalesce(BID_NOTICE_RESULTS.ACTUAL_OPEN_AT, BID_NOTICE_RESULTS.PLANNED_OPEN_AT, BID_NOTICES.OPEN_DATE)
         val agencyName = DSL.coalesce(DSL.nullif(BID_NOTICES.DEMAND_AGENCY_NAME, ""), DSL.nullif(BID_NOTICES.ORDER_AGENCY_NAME, ""))
         val regionName = onlyRegionName()
@@ -53,24 +54,21 @@ class BidOpeningAnalysisStorePersistenceAdapter(
             .on(BID_NOTICES.ID.eq(BID_NOTICE_RESULTS.BID_NOTICE_ID))
             .join(BID_NOTICE_USER_PUBLICATIONS)
             .on(BID_NOTICE_USER_PUBLICATIONS.BID_NOTICE_ID.eq(BID_NOTICES.ID))
-            .leftJoin(sources)
-            .on(sources.field(BID_NOTICE_RESULT_SOURCE_STATES.BID_RESULT_ID)!!.eq(BID_NOTICE_RESULTS.ID))
+            .leftJoin(results)
+            .on(BID_NOTICE_RESULTS.ID.eq(results.field(BID_NOTICE_RESULT_SOURCE_STATES.BID_RESULT_ID)))
+            .leftJoin(BID_NOTICE_A_VALUES)
+            .on(BID_NOTICE_A_VALUES.BID_NOTICE_ID.eq(BID_NOTICES.ID))
+            .leftJoin(baseAmounts)
+            .on(BID_NOTICES.ID.eq(baseAmounts.field(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID)))
             .leftJoin(BID_OPENING_ANALYSES)
             .on(BID_OPENING_ANALYSES.BID_RESULT_ID.eq(BID_NOTICE_RESULTS.ID))
             .where(BID_NOTICE_RESULTS.DELETED_AT.isNull)
+            .and(BID_NOTICE_RESULTS.RESULT_STATUS.ne(NOT_PUBLISHED))
             .and(BID_NOTICES.DELETED_AT.isNull)
             .and(openedAt.isNotNull)
             .and(agencyName.isNotNull)
-            .and(
-                BID_OPENING_ANALYSES.BID_RESULT_ID.isNull
-                    .or(BID_OPENING_ANALYSES.SOURCE_UPDATED_AT.lt(sourceUpdatedAt))
-                    .or(
-                        BID_OPENING_ANALYSES.STATUS
-                            .ne(BidOpeningAnalysisStatus.AVAILABLE.name)
-                            .and(BID_OPENING_ANALYSES.ANALYZED_AT.lt(retryBefore))
-                            .and(BID_OPENING_ANALYSES.OPENED_AT.gt(openedAfter)),
-                    ),
-            ).orderBy(openedAt.desc(), BID_NOTICE_RESULTS.ID.desc())
+            .and(BID_OPENING_ANALYSES.BID_RESULT_ID.isNull.or(BID_OPENING_ANALYSES.SOURCE_UPDATED_AT.lt(sourceUpdatedAt)))
+            .orderBy(openedAt.desc(), BID_NOTICE_RESULTS.ID.desc())
             .limit(limit)
             .fetch { row ->
                 DueBidOpeningReadModel(
@@ -83,6 +81,19 @@ class BidOpeningAnalysisStorePersistenceAdapter(
                     sourceUpdatedAt = requireNotNull(row[sourceUpdatedAt]),
                 )
             }
+    }
+
+    /** 원본 표에서 [key]가 같은 행 중 가장 최근에 바뀐 시각을 고른다. */
+    private fun latestUpdates(
+        key: TableField<*, Long?>,
+        updatedAt: TableField<*, OffsetDateTime?>,
+    ): Table<Record2<Long?, OffsetDateTime?>> {
+        val source = requireNotNull(key.table)
+        return dsl
+            .select(key, DSL.max(updatedAt).`as`(updatedAt))
+            .from(source)
+            .groupBy(key)
+            .asTable("latest_${source.name}")
     }
 
     /** 참가 지역이 모두 한 시도 안이면 그 시도 이름이다. 어느 지역인지 알아내지 못한 항목이 섞여 있으면 한 시도라고 보지 않는다. */
@@ -156,46 +167,51 @@ class BidOpeningAnalysisStorePersistenceAdapter(
     }
 
     /**
-     * 사업자번호마다 업체 하나를 두고 이름과 지역을 가장 최근 개찰의 값으로 맞춘다. 지난 개찰은 최근 것부터 계산하므로, 더 오래된
-     * 개찰은 비어 있는 지역만 채운다.
+     * 사업자번호마다 업체 하나를 두고, 상호는 가장 최근 개찰의 값으로, 지역은 한 시도 업체만 참가한 가장 최근 개찰의 값으로 맞춘다.
+     * 개찰은 순서 없이 계산하므로 두 값을 읽은 개찰의 시각을 따로 견준다. 여러 작업이 겹쳐도 서로 기다리다 멈추지 않도록 사업자번호
+     * 순서로 저장한다.
      *
-     * @return 사업자번호별 업체 ID
+     * @return 사업자번호별 업체 ID. 상호가 없는 업체는 전에 등록한 적이 있을 때만 있다.
      */
     private fun saveBidders(command: BidOpeningAnalysisSaveCommand): Map<String?, Int?> {
         val bidders =
             command.bidders
-                .filter { it.businessNumber?.matches(BUSINESS_NUMBER) == true && it.companyName != null }
+                .filter { it.businessNumber?.matches(BUSINESS_NUMBER) == true }
                 .distinctBy { it.businessNumber }
+                .sortedBy { it.businessNumber }
         if (bidders.isEmpty()) return emptyMap()
-        val businessNumbers = bidders.map { it.businessNumber }.toTypedArray()
+        val named = bidders.filter { it.companyName != null }
         dsl.execute(
             """
-            INSERT INTO bid_opening_bidders AS stored (business_number, company_name, region_name, last_opened_at)
-            SELECT bidder.business_number, bidder.company_name, ?, ?::timestamptz
+            INSERT INTO bid_opening_bidders AS stored (business_number, company_name, last_opened_at, region_name, region_opened_at)
+            SELECT bidder.business_number, bidder.company_name, ?::timestamptz, ?, ?::timestamptz
             FROM unnest(?::varchar[], ?::varchar[]) AS bidder(business_number, company_name)
             ON CONFLICT (business_number) DO UPDATE
             SET company_name = CASE WHEN excluded.last_opened_at >= stored.last_opened_at
                     THEN excluded.company_name ELSE stored.company_name END,
-                region_name = CASE WHEN excluded.last_opened_at >= stored.last_opened_at
-                    THEN COALESCE(excluded.region_name, stored.region_name)
-                    ELSE COALESCE(stored.region_name, excluded.region_name) END,
-                last_opened_at = GREATEST(stored.last_opened_at, excluded.last_opened_at)
-            WHERE excluded.last_opened_at > stored.last_opened_at
-               OR (stored.region_name IS NULL AND excluded.region_name IS NOT NULL)
+                last_opened_at = GREATEST(stored.last_opened_at, excluded.last_opened_at),
+                region_name = CASE WHEN excluded.region_opened_at >= COALESCE(stored.region_opened_at, '-infinity')
+                    THEN excluded.region_name ELSE stored.region_name END,
+                region_opened_at = GREATEST(stored.region_opened_at, excluded.region_opened_at)
+            WHERE excluded.last_opened_at >= stored.last_opened_at
+               OR excluded.region_opened_at >= COALESCE(stored.region_opened_at, '-infinity')
             """.trimIndent(),
-            command.opening.regionName,
             command.opening.openedAt,
-            businessNumbers,
-            bidders.map { it.companyName }.toTypedArray(),
+            command.opening.regionName,
+            command.opening.openedAt.takeIf { command.opening.regionName != null },
+            named.map { it.businessNumber }.toTypedArray(),
+            named.map { it.companyName }.toTypedArray(),
         )
         return dsl
             .select(BID_OPENING_BIDDERS.BUSINESS_NUMBER, BID_OPENING_BIDDERS.ID)
             .from(BID_OPENING_BIDDERS)
-            .where(BID_OPENING_BIDDERS.BUSINESS_NUMBER.eq(DSL.any(*businessNumbers)))
+            .where(BID_OPENING_BIDDERS.BUSINESS_NUMBER.eq(DSL.any(*bidders.map { it.businessNumber }.toTypedArray())))
             .fetchMap(BID_OPENING_BIDDERS.BUSINESS_NUMBER, BID_OPENING_BIDDERS.ID)
     }
 
     private companion object {
+        /** 재입찰이 정해지면 다음 회차를 이 상태로 미리 만든다. */
+        const val NOT_PUBLISHED = "NOT_PUBLISHED"
         private val BUSINESS_NUMBER = Regex("[0-9]{10}")
     }
 }

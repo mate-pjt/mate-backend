@@ -82,16 +82,6 @@ class BidOpeningAnalysisRefreshServiceTest {
         assertThat(store.saved.map { it.opening.bidResultId }).containsExactly(DUE.bidResultId)
     }
 
-    @Test
-    fun `계산하지 못한 개찰은 하루가 지난 뒤, 개찰한 지 30일까지만 다시 고른다`() {
-        val store = RecordingStore(emptyList())
-
-        assertThat(service(store, BidOpeningSample.SOURCE).refreshDue()).isZero()
-
-        assertThat(store.retryBefore).isEqualTo(NOW.minusDays(1))
-        assertThat(store.openedAfter).isEqualTo(NOW.minusDays(30))
-    }
-
     private fun service(
         store: BidOpeningAnalysisStorePort,
         source: BidOpeningSourceReadModel,
@@ -101,18 +91,8 @@ class BidOpeningAnalysisRefreshServiceTest {
         private val due: List<DueBidOpeningReadModel>,
     ) : BidOpeningAnalysisStorePort {
         val saved = mutableListOf<BidOpeningAnalysisSaveCommand>()
-        var retryBefore: OffsetDateTime? = null
-        var openedAfter: OffsetDateTime? = null
 
-        override fun findDue(
-            retryBefore: OffsetDateTime,
-            openedAfter: OffsetDateTime,
-            limit: Int,
-        ): List<DueBidOpeningReadModel> {
-            this.retryBefore = retryBefore
-            this.openedAfter = openedAfter
-            return due.take(limit)
-        }
+        override fun findDue(limit: Int): List<DueBidOpeningReadModel> = due.take(limit)
 
         override fun save(command: BidOpeningAnalysisSaveCommand) {
             check(command.opening.bidResultId != FAILING_RESULT_ID) { "저장 실패" }
