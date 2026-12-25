@@ -32,7 +32,7 @@ class BidForecastSourcePersistenceAdapter(
     ): List<ForecastOpeningReadModel> {
         val place = DSL.row(BID_OPENING_ANALYSES.OPENED_AT, BID_OPENING_ANALYSES.BID_RESULT_ID)
         val isNext = after?.let { place.gt(it.openedAt, it.bidResultId) } ?: BID_OPENING_ANALYSES.OPENED_AT.ge(openedFrom)
-        val needsForecast = DSL.field(BID_NOTICE_RATE_FORECASTS.BID_NOTICE_ID.isNull.and(isBaseAmountPublishedInTime()))
+        val needsForecast = DSL.field(BID_NOTICE_RATE_FORECASTS.BID_NOTICE_ID.isNull.and(areAllBaseAmounts(isPublishedInTime()).isTrue))
         return dsl
             .select(
                 BID_OPENING_ANALYSES.BID_RESULT_ID,
@@ -54,6 +54,8 @@ class BidForecastSourcePersistenceAdapter(
             .and(isCalculated())
             .and(BID_OPENING_ANALYSES.RESERVE_PRICE_RANGE.isNotNull)
             .and(BID_NOTICES.LOWER_BOUND_RATE.gt(0.toBigDecimal()))
+            // 입찰분류마다 기초금액이 다른 공고는 금액 하나를 추천할 수 없고, 참여 수도 유난히 적어 배우지 않는다.
+            .and(areAllBaseAmounts(BID_NOTICE_BASE_AMOUNTS.BASE_AMOUNT.eq(BID_OPENING_ANALYSES.BASE_AMOUNT)).isDistinctFrom(false))
             .orderBy(BID_OPENING_ANALYSES.OPENED_AT, BID_OPENING_ANALYSES.BID_RESULT_ID)
             .limit(limit)
             .fetch { row ->
@@ -74,19 +76,20 @@ class BidForecastSourcePersistenceAdapter(
     }
 
     /** 이 개찰과 같은 예비가격 범위가 기초금액과 함께 투찰이 끝나기 전에 공개됐다. */
-    private fun isBaseAmountPublishedInTime(): Condition {
+    private fun isPublishedInTime(): Condition {
         val range = BID_OPENING_ANALYSES.RESERVE_PRICE_RANGE.cast(BigDecimal::class.java)
-        return DSL.exists(
-            DSL
-                .selectOne()
-                .from(BID_NOTICE_BASE_AMOUNTS)
-                .where(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID.eq(BID_NOTICES.ID))
-                .and(BID_NOTICE_BASE_AMOUNTS.BASE_AMOUNT.gt(0.toBigDecimal()))
-                .and(BID_NOTICE_BASE_AMOUNTS.BASE_AMOUNT_OPENED_AT.le(DSL.coalesce(BID_NOTICES.BID_END_DATE, BID_NOTICES.OPEN_DATE)))
-                .and(BID_NOTICE_BASE_AMOUNTS.RESERVE_PRICE_RANGE_BEGIN_RATE.eq(range.neg()))
-                .and(BID_NOTICE_BASE_AMOUNTS.RESERVE_PRICE_RANGE_END_RATE.eq(range))
-                .and(BID_NOTICE_BASE_AMOUNTS.DELETED_AT.isNull),
-        )
+        return BID_NOTICE_BASE_AMOUNTS.BASE_AMOUNT_OPENED_AT
+            .lt(DSL.coalesce(BID_NOTICES.BID_END_DATE, BID_NOTICES.OPEN_DATE))
+            .and(BID_NOTICE_BASE_AMOUNTS.RESERVE_PRICE_RANGE_BEGIN_RATE.eq(range.neg()))
+            .and(BID_NOTICE_BASE_AMOUNTS.RESERVE_PRICE_RANGE_END_RATE.eq(range))
+    }
+
+    /** @return 공고의 모든 입찰분류에서 기초금액이 [condition]에 맞는지. 기초금액이 하나도 없으면 null이다. */
+    private fun areAllBaseAmounts(condition: Condition): Field<Boolean?> {
+        // bool_and는 null을 건너뛰므로, 공개되지 않은 값(null)과의 비교는 거짓으로 바꾼다.
+        val matches = DSL.boolAnd(DSL.coalesce(DSL.field(condition), false))
+        val isOfNotice = BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID.eq(BID_NOTICES.ID).and(BID_NOTICE_BASE_AMOUNTS.DELETED_AT.isNull)
+        return DSL.field(DSL.select(matches).from(BID_NOTICE_BASE_AMOUNTS).where(isOfNotice))
     }
 
     private fun Record.toNotice() =

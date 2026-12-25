@@ -82,19 +82,35 @@ class BidForecastPersistenceAdapterTest {
         insertBaseAmount(noticeId = 1_001)
         insertBaseAmount(noticeId = 1_002)
         store.saveAll(listOf(forecastOf(noticeId = 1_002)))
-        insertBaseAmount(noticeId = 1_003, publishedAt = CLOSED_AT.plusSeconds(1))
+        insertBaseAmount(noticeId = 1_003, publishedAt = CLOSED_AT)
         insertBaseAmount(noticeId = 1_004, publishedAt = null)
         insertBaseAmount(noticeId = 1_005, range = 2)
         insertBaseAmount(noticeId = 1_006)
         jdbc.update("UPDATE bid_notice_base_amounts SET deleted_at = now() WHERE bid_notice_id = 1006")
         // 투찰 마감일시가 없는 공고는 개찰일시까지 투찰한다.
-        insertBaseAmount(noticeId = 1_007, publishedAt = CLOSED_AT.plusHours(1))
+        insertBaseAmount(noticeId = 1_007, publishedAt = CLOSED_AT.plusMinutes(59))
         jdbc.update("UPDATE bid_notices SET bid_end_date = NULL WHERE id = 1007")
 
         val openings = source.findOpenings(openedFrom = NOW.minusDays(2), after = null, limit = 10)
 
         assertThat(openings).hasSize(8)
         assertThat(openings.filter { it.needsForecast }.map { it.bidResultId }).containsExactly(1, 7)
+    }
+
+    @Test
+    fun `입찰분류마다 기초금액이 다른 공고는 배우지 않고 하나라도 늦게 공개됐거나 범위가 다르면 채우지 않는다`() {
+        for (id in 1L..4L) insertOpening(id, openedAt = NOW.minusDays(1))
+        jdbc.update("UPDATE bid_notices SET bid_end_date = ?", CLOSED_AT)
+        for (noticeId in 1_001L..1_004L) insertBaseAmount(noticeId, classificationNo = "1")
+        insertBaseAmount(noticeId = 1_001, classificationNo = "2")
+        insertBaseAmount(noticeId = 1_002, classificationNo = "2", publishedAt = null)
+        insertBaseAmount(noticeId = 1_003, classificationNo = "2", amount = 200_000_000)
+        insertBaseAmount(noticeId = 1_004, classificationNo = "2", range = 2)
+
+        val openings = source.findOpenings(openedFrom = NOW.minusDays(2), after = null, limit = 10)
+
+        assertThat(openings.map { it.bidResultId }).containsExactly(1, 2, 4)
+        assertThat(openings.filter { it.needsForecast }.map { it.bidResultId }).containsExactly(1)
     }
 
     @Test
@@ -140,17 +156,22 @@ class BidForecastPersistenceAdapterTest {
 
     private fun insertBaseAmount(
         noticeId: Long,
-        publishedAt: OffsetDateTime? = CLOSED_AT,
+        classificationNo: String? = null,
+        amount: Long = 100_000_000,
+        publishedAt: OffsetDateTime? = CLOSED_AT.minusSeconds(1),
         range: Int = 3,
     ) {
         jdbc.update(
             """
             INSERT INTO bid_notice_base_amounts
-                (bid_notice_id, scope, base_amount, base_amount_opened_at, reserve_price_range_begin_rate, reserve_price_range_end_rate,
-                 source_input_at, source_payload_id)
-            VALUES (?, 'NOTICE', 100000000, ?, ?, ?, now(), 1)
+                (bid_notice_id, scope, bid_classification_no, base_amount, base_amount_opened_at, reserve_price_range_begin_rate,
+                 reserve_price_range_end_rate, source_input_at, source_payload_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, now(), 1)
             """,
             noticeId,
+            if (classificationNo == null) "NOTICE" else "CLASSIFICATION",
+            classificationNo,
+            amount,
             publishedAt,
             -range,
             range,

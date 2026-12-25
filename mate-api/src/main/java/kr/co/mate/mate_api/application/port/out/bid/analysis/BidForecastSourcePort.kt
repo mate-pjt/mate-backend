@@ -7,7 +7,7 @@ import java.time.OffsetDateTime
 /** 예측을 배우는 데 쓰는 끝난 개찰을 읽는다. */
 fun interface BidForecastSourcePort {
     /**
-     * 계산해 둔 개찰을 열린 순서대로 읽는다. 예비가격 범위를 모르는 개찰은 뺀다.
+     * 계산해 둔 개찰을 열린 순서대로 읽는다. 예비가격 범위를 모르는 개찰과 입찰분류마다 기초금액이 다른 공고는 뺀다.
      *
      * @param openedFrom 이 시각부터 열린 개찰
      * @param after 앞서 읽은 마지막 개찰. 처음 읽을 때는 null

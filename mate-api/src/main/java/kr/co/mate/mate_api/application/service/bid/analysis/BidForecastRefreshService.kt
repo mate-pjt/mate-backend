@@ -31,10 +31,7 @@ class BidForecastRefreshService(
         return train(now).also { trainedAt = now }
     }
 
-    /**
-     * 처음 배포한 뒤 지난 개찰을 계산하는 동안에는 빠진 개찰이 많다. 이때 배우면 모자란 자료로 만든 예측이 끝난 공고에 그대로 남으므로
-     * 기다린다.
-     */
+    /** 처음 배포한 뒤 지난 개찰을 계산하는 동안에는 기다린다. 이때 배우면 모자란 자료로 만든 예측이 끝난 공고에 그대로 남는다. */
     private fun isAnalyzingPastOpenings(now: OffsetDateTime): Boolean = openings.findDue(now, MAX_WAITING).size == MAX_WAITING
 
     /** @return 채운 예측 수 */
