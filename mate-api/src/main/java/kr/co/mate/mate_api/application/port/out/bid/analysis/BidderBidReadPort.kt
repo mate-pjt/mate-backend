@@ -1,0 +1,101 @@
+package kr.co.mate.mate_api.application.port.out.bid.analysis
+
+import kr.co.mate.mate_api.application.port.input.bid.analysis.BidAmountPosition
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
+import java.math.BigDecimal
+import java.time.OffsetDateTime
+
+/** 계산해 둔 개찰에서 한 업체의 투찰을 읽는다. */
+interface BidderBidReadPort {
+    /**
+     * @param bidderId 업체 ID
+     * @return 개찰에 참여한 적이 없는 ID면 null
+     */
+    fun findBidder(bidderId: Int): BidderReadModel?
+
+    /**
+     * @param businessNumber 숫자 10자리 사업자번호
+     * @return 개찰에 참여한 적이 없는 업체면 null
+     */
+    fun findBidderByBusinessNumber(businessNumber: String): BidderReadModel?
+
+    /**
+     * 계산할 수 있던 개찰의 첫 개찰과 마지막 개찰을 찾는다.
+     *
+     * @param filter 기간과 업무
+     * @return 기간 안에 개찰이 없으면 null
+     */
+    fun findPeriod(filter: BidOpeningFilter): BidOpeningPeriodReadModel?
+
+    /**
+     * 한 업체의 투찰을 오래된 개찰부터 읽는다.
+     *
+     * @param bidderId 업체 ID
+     * @param filter 기간과 업무
+     * @return 계산하지 못한 개찰도 담는다.
+     */
+    fun findBids(
+        bidderId: Int,
+        filter: BidOpeningFilter,
+    ): List<BidderBidReadModel>
+
+    /**
+     * 한 업체가 참여한 개찰에서 모든 업체의 투찰을 사정률 구간마다 센다.
+     *
+     * @param bidderId 업체 ID
+     * @param filter 기간과 업무
+     * @param edges 구간을 나누는 비율(%). 낮은 값부터다.
+     * @return 낮은 구간부터 센 투찰 수. 크기는 edges보다 하나 크다.
+     */
+    fun countBidsByRateBand(
+        bidderId: Int,
+        filter: BidOpeningFilter,
+        edges: List<BigDecimal>,
+    ): List<Int>
+}
+
+/** 여러 개찰을 모을 때의 조건이다. */
+data class BidOpeningFilter(
+    /** 이 시각부터 열린 개찰 */
+    val openedFrom: OffsetDateTime,
+    /** null이면 모든 업무 */
+    val bidType: BidType?,
+)
+
+data class BidderReadModel(
+    val bidderId: Int,
+    val companyName: String,
+    /** 참여한 개찰 중 한 시도 업체만 참가할 수 있던 가장 최근 개찰의 시도. 그런 개찰이 없으면 null이다. */
+    val regionName: String?,
+)
+
+data class BidOpeningPeriodReadModel(
+    val firstOpenedAt: OffsetDateTime,
+    val lastOpenedAt: OffsetDateTime,
+)
+
+/** 개찰 하나에 넣은 투찰 하나다. */
+data class BidderBidReadModel(
+    val bidNoticeId: Long,
+    val noticeName: String,
+    val agencyId: Int,
+    val agencyName: String,
+    val openedAt: OffsetDateTime,
+    val companyCount: Int,
+    /** 다시 계산할 수 없는 개찰이면 null이다. */
+    val calculation: Calculation?,
+) {
+    data class Calculation(
+        val plannedPriceRate: BigDecimal,
+        val mine: BidStandingReadModel,
+    )
+}
+
+/** 투찰 하나가 개찰에서 놓인 자리와, 추첨이 달랐다면 1순위였을 조합 수다. */
+data class BidStandingReadModel(
+    val rate: BigDecimal,
+    val position: BidAmountPosition,
+    val openingRank: Int?,
+    val combinationCount: Int,
+    val sameAmountCompanyCount: Int,
+)
