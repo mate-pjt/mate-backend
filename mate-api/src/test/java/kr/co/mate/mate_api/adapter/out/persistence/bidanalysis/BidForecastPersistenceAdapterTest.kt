@@ -77,7 +77,7 @@ class BidForecastPersistenceAdapterTest {
 
     @Test
     fun `투찰이 끝나기 전에 기초금액과 예비가격 범위가 공개됐는데 예측이 없는 공고만 채우게 한다`() {
-        for (id in 1L..8L) insertOpening(id, openedAt = NOW.minusDays(1))
+        for (id in 1L..9L) insertOpening(id, openedAt = NOW.minusDays(1))
         jdbc.update("UPDATE bid_notices SET bid_end_date = ?, open_date = ?", CLOSED_AT, CLOSED_AT.plusHours(1))
         insertBaseAmount(noticeId = 1_001)
         insertBaseAmount(noticeId = 1_002)
@@ -90,10 +90,13 @@ class BidForecastPersistenceAdapterTest {
         // 투찰 마감일시가 없는 공고는 개찰일시까지 투찰한다.
         insertBaseAmount(noticeId = 1_007, publishedAt = CLOSED_AT.plusMinutes(59))
         jdbc.update("UPDATE bid_notices SET bid_end_date = NULL WHERE id = 1007")
+        // 개찰 결과의 기초금액은 원 단위까지만 있어 원 아래는 달라도 같은 금액이다.
+        jdbc.update("UPDATE bid_notice_base_amounts SET base_amount = 100000000.86 WHERE bid_notice_id = 1007")
+        insertBaseAmount(noticeId = 1_009, amount = 100_000_001)
 
         val openings = source.findOpenings(openedFrom = NOW.minusDays(2), after = null, limit = 10)
 
-        assertThat(openings).hasSize(8)
+        assertThat(openings).hasSize(9)
         assertThat(openings.filter { it.needsForecast }.map { it.bidResultId }).containsExactly(1, 7)
     }
 
@@ -142,10 +145,28 @@ class BidForecastPersistenceAdapterTest {
         insertOpening(id = 7, openedAt = NOW.minusDays(1), baseAmount = 10_310_000_000)
         insertOpening(id = 8, openedAt = NOW.minusDays(1), baseAmount = 10_311_000_000)
         insertOpening(id = 9, openedAt = NOW.minusDays(1), baseAmount = 10_000_000_000, bidType = "GOODS")
+        // 순공사원가의 98%도 탈락선이다. 순공사원가가 기초금액의 97%면 103%일 때 97.9%가 되어 가장 낮은 예정가격을 넘는다.
+        insertOpening(id = 10, openedAt = NOW.minusDays(1))
+        insertBaseAmount(noticeId = 1_010, cost = 96_000_000)
+        insertOpening(id = 11, openedAt = NOW.minusDays(1))
+        insertBaseAmount(noticeId = 1_011, cost = 97_000_000)
+        insertOpening(id = 12, openedAt = NOW.minusDays(1), baseAmount = 10_311_000_000)
+        insertBaseAmount(noticeId = 1_012, amount = 10_311_000_000, cost = 10_311_000_000)
+        // 개찰 결과에만 있는 순공사원가는 예정가격에 맞춘 값이다. 예정가격이 기초금액의 98%였다면 9,400만 원은 95.9%, 9,500만 원은 96.9%다.
+        insertOpening(id = 13, openedAt = NOW.minusDays(1))
+        insertOpening(id = 14, openedAt = NOW.minusDays(1))
+        jdbc.update("UPDATE bid_opening_analyses SET planned_price_rate = 980000 WHERE bid_result_id IN (13, 14)")
+        jdbc.update(
+            """
+            INSERT INTO bid_notice_results
+                (id, bid_notice_id, bid_clsfc_no, rbid_no, result_status, planned_price_pure_construction_cost)
+            VALUES (13, 1013, '1', '000', 'OPENED', 94000000), (14, 1014, '1', '000', 'OPENED', 95000000)
+            """,
+        )
 
-        val openings = source.findOpenings(openedFrom = NOW.minusDays(2), after = null, limit = 10)
+        val openings = source.findOpenings(openedFrom = NOW.minusDays(2), after = null, limit = 20)
 
-        assertThat(openings.map { it.bidResultId }).containsExactly(1, 3, 5, 8, 9)
+        assertThat(openings.map { it.bidResultId }).containsExactly(1, 3, 5, 8, 9, 10, 12, 13)
     }
 
     @Test
@@ -201,13 +222,14 @@ class BidForecastPersistenceAdapterTest {
         amount: Long = 100_000_000,
         publishedAt: OffsetDateTime? = CLOSED_AT.minusSeconds(1),
         range: Int = 3,
+        cost: Long? = null,
     ) {
         jdbc.update(
             """
             INSERT INTO bid_notice_base_amounts
                 (bid_notice_id, scope, bid_classification_no, base_amount, base_amount_opened_at, reserve_price_range_begin_rate,
-                 reserve_price_range_end_rate, source_input_at, source_payload_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, now(), 1)
+                 reserve_price_range_end_rate, pure_construction_cost, source_input_at, source_payload_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, now(), 1)
             """,
             noticeId,
             if (classificationNo == null) "NOTICE" else "CLASSIFICATION",
@@ -216,6 +238,7 @@ class BidForecastPersistenceAdapterTest {
             publishedAt,
             -range,
             range,
+            cost,
         )
     }
 

@@ -10,6 +10,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOU
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_LICENSE_LIMIT_CURRENT_INDUSTRIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_PARTICIPATION_REGION_CURRENT_ITEMS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RATE_FORECASTS
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RESULTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_OPENING_ANALYSES
 import org.jooq.Condition
 import org.jooq.DSLContext
@@ -50,6 +51,8 @@ internal class BidForecastSourcePersistenceAdapter(
             .from(BID_OPENING_ANALYSES)
             .join(BID_NOTICES)
             .on(BID_NOTICES.ID.eq(BID_OPENING_ANALYSES.BID_NOTICE_ID))
+            .leftJoin(BID_NOTICE_RESULTS)
+            .on(BID_NOTICE_RESULTS.ID.eq(BID_OPENING_ANALYSES.BID_RESULT_ID))
             .leftJoin(BID_NOTICE_RATE_FORECASTS)
             .on(BID_NOTICE_RATE_FORECASTS.BID_NOTICE_ID.eq(BID_NOTICES.ID))
             .where(isNext)
@@ -62,7 +65,6 @@ internal class BidForecastSourcePersistenceAdapter(
             .orderBy(BID_OPENING_ANALYSES.OPENED_AT, BID_OPENING_ANALYSES.BID_RESULT_ID)
             .limit(limit)
             .fetch { row ->
-                val bidRates = requireNotNull(row[BID_OPENING_ANALYSES.BID_RATES])
                 ForecastOpeningReadModel(
                     bidResultId = requireNotNull(row[BID_OPENING_ANALYSES.BID_RESULT_ID]),
                     openedAt = requireNotNull(row[BID_OPENING_ANALYSES.OPENED_AT]),
@@ -72,7 +74,7 @@ internal class BidForecastSourcePersistenceAdapter(
                     lowerLimitRate = requireNotNull(row[BID_NOTICES.LOWER_BOUND_RATE]),
                     baseAmount = requireNotNull(row[BID_OPENING_ANALYSES.BASE_AMOUNT]),
                     aValue = requireNotNull(row[BID_OPENING_ANALYSES.A_VALUE]),
-                    bidRates = DoubleArray(bidRates.size) { requireNotNull(bidRates[it]).toRate().toDouble() },
+                    bidRates = requireNotNull(row[BID_OPENING_ANALYSES.BID_RATES]).mapNotNull { it?.toRate()?.toDouble() }.toDoubleArray(),
                     needsForecast = row[needsForecast] == true,
                 )
             }
@@ -85,17 +87,22 @@ internal class BidForecastSourcePersistenceAdapter(
      */
     private fun isRankedByRate(): Condition {
         val (baseAmount, aValue) = BID_OPENING_ANALYSES.BASE_AMOUNT to BID_OPENING_ANALYSES.A_VALUE
-        val highestBid = (baseAmount * 1.03 - aValue) * BID_NOTICES.LOWER_BOUND_RATE / 100 + aValue
-        val isNearCostRuleLimit = baseAmount.between(BigDecimal(9_700_000_000), BigDecimal(10_310_000_000))
-        val hasOneRule = BID_OPENING_ANALYSES.BID_TYPE.ne(BidType.CONSTRUCTION.name).or(DSL.not(isNearCostRuleLimit))
-        return (highestBid * 100).le(baseAmount * 97.5).and(hasOneRule)
+        val byLowerLimit = (baseAmount * 1.03 - aValue) * BID_NOTICES.LOWER_BOUND_RATE / 100 + aValue
+        val isConstruction = BID_OPENING_ANALYSES.BID_TYPE.eq(BidType.CONSTRUCTION.name)
+        // 순공사원가는 개찰 분석처럼 기초금액이나 예정가격에서 찾는다. 모르거나 100억 원 이상이면 비어 있고, greatest는 빈 값을 건너뛴다.
+        val cost = DSL.field(selectOfBaseAmounts(DSL.max(BID_NOTICE_BASE_AMOUNTS.PURE_CONSTRUCTION_COST.cast(BigDecimal::class.java))))
+        val resultCost = BID_NOTICE_RESULTS.PLANNED_PRICE_PURE_CONSTRUCTION_COST * 1_000_000 / BID_OPENING_ANALYSES.PLANNED_PRICE_RATE
+        val byCost = DSL.`when`(isConstruction.and(baseAmount.lt(BigDecimal(10_000_000_000))), DSL.greatest(cost, resultCost) * 1.03 * 0.98)
+        val isNearCostRuleLimit = isConstruction.and(baseAmount.between(BigDecimal(9_700_000_000), BigDecimal(10_310_000_000)))
+        return (DSL.greatest(byLowerLimit, byCost) * 100).le(baseAmount * 97.5).andNot(isNearCostRuleLimit)
     }
 
-    /** 투찰할 수 있는 모든 입찰분류의 기초금액이 이 개찰과 같은 예비가격 범위와 함께 투찰이 끝나기 전에 공개됐다. */
+    /** 투찰할 수 있는 모든 입찰분류에 이 개찰과 같은 기초금액(원 아래는 빼고 견준다)과 예비가격 범위가 투찰이 끝나기 전에 공개됐다. */
     private fun isPublishedInTime(): Condition {
         val range = BID_OPENING_ANALYSES.RESERVE_PRICE_RANGE.cast(BigDecimal::class.java)
         val published =
             selectOfBaseAmounts(BID_NOTICE_BASE_AMOUNTS.BID_CLASSIFICATION_NO)
+                .and(DSL.abs(BID_NOTICE_BASE_AMOUNTS.BASE_AMOUNT - BID_OPENING_ANALYSES.BASE_AMOUNT).lt(BigDecimal.ONE))
                 .and(BID_NOTICE_BASE_AMOUNTS.BASE_AMOUNT_OPENED_AT.lt(DSL.coalesce(BID_NOTICES.BID_END_DATE, BID_NOTICES.OPEN_DATE)))
                 .and(BID_NOTICE_BASE_AMOUNTS.RESERVE_PRICE_RANGE_BEGIN_RATE.eq(range.neg()))
                 .and(BID_NOTICE_BASE_AMOUNTS.RESERVE_PRICE_RANGE_END_RATE.eq(range))

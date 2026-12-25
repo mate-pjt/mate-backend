@@ -26,19 +26,14 @@ internal class CompanyCountModel private constructor(
 
     /** 열린 순서대로 개찰을 모아 두고, 그때까지 모은 것으로 모델을 만든다. */
     class History {
-        private class Sample(
-            val case: BidForecastCase,
-            val logCount: Double,
-        )
-
         private val past = CompanyCountMeans()
-        private val recent = ArrayDeque<Sample>()
+        private val recentLogCounts = ArrayDeque<Pair<BidForecastCase, Double>>()
 
         fun add(
             case: BidForecastCase,
             companyCount: Int,
         ) {
-            recent += Sample(case, ln(companyCount + 1.0))
+            recentLogCounts += case to ln(companyCount + 1.0)
         }
 
         /**
@@ -48,14 +43,14 @@ internal class CompanyCountModel private constructor(
          * @return 모은 개찰이 모자라거나, 앞선 개찰과 업무가 같은 최근 개찰이 모자라면 null
          */
         fun toModel(): CompanyCountModel? {
-            val recentCount = minOf(MAXIMUM_RECENT, (past.size + recent.size) / 2)
-            while (recent.size > recentCount) recent.removeFirst().let { past.add(it.case, it.logCount) }
-            val answers = recent.mapNotNull { sample -> past.inputsOf(sample.case)?.let { sample to it } }
+            val recentCount = minOf(MAXIMUM_RECENT, (past.size + recentLogCounts.size) / 2)
+            while (recentLogCounts.size > recentCount) recentLogCounts.removeFirst().let { (case, logCount) -> past.add(case, logCount) }
+            val answers = recentLogCounts.mapNotNull { (case, logCount) -> past.inputsOf(case)?.let { Triple(case.bidType, it, logCount) } }
             if (answers.size < MINIMUM_RECENT) return null
-            val weights = ridgeRegression(answers.map { (sample, inputs) -> inputs to sample.logCount })
-            val errors = answers.map { (sample, inputs) -> sample.case.bidType to sample.logCount - inputs.dot(weights) }
+            val weights = ridgeRegression(answers.map { (_, inputs, logCount) -> inputs to logCount })
+            val errors = answers.map { (bidType, inputs, logCount) -> bidType to logCount - inputs.dot(weights) }
             val all = past.copy()
-            recent.forEach { all.add(it.case, it.logCount) }
+            recentLogCounts.forEach { (case, logCount) -> all.add(case, logCount) }
             return CompanyCountModel(all, weights, BidType.entries.associateWith { deviationOf(it, errors) })
         }
 
@@ -64,8 +59,7 @@ internal class CompanyCountModel private constructor(
             bidType: BidType,
             errors: List<Pair<BidType, Double>>,
         ): Double {
-            val ofType = errors.filter { it.first == bidType }.ifEmpty { errors }
-            val values = (if (ofType.size < MINIMUM_ERRORS) errors else ofType).map { it.second }
+            val values = (errors.filter { it.first == bidType }.takeIf { it.size >= MINIMUM_ERRORS } ?: errors).map { it.second }
             val mean = values.average()
             return sqrt(values.sumOf { (it - mean) * (it - mean) } / values.size)
         }

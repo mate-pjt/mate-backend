@@ -18,7 +18,7 @@ class RateForecastTrainer {
     private val curves = SimilarOpeningCurves()
     private val calibrations = HashMap<BidType, Double>()
     private val scores = HashMap<BidType, Score>()
-    private var learnedFrom: Instant? = null
+    private var learnedFrom: Instant = Instant.MAX
 
     /** 배운 개찰은 모두 이 시각 전에 열렸다. 개찰 결과는 늦게 들어오므로 배우는 시각보다 며칠에서 몇 주까지 이르다. */
     private var learnedUntil: Instant = Instant.MIN
@@ -55,18 +55,15 @@ class RateForecastTrainer {
         }
         val forecast = weekModel?.forecast(case)
         if (forecast != null) score(forecast, case, bidRates)
-        learnedFrom = learnedFrom ?: openedAt
+        learnedFrom = minOf(learnedFrom, openedAt)
         learnedUntil = openedAt.plusSeconds(1)
         companyCounts.add(case, bidRates.size)
         curves.add(case, bidRates)
         return forecast
     }
 
-    private fun toModel(): RateForecastModel? {
-        val from = learnedFrom ?: return null
-        val counts = companyCounts.toModel() ?: return null
-        return RateForecastModel(counts, curves.copy(), calibrations.toMap(), from, learnedUntil)
-    }
+    private fun toModel(): RateForecastModel? =
+        companyCounts.toModel()?.let { RateForecastModel(it, curves.copy(), calibrations.toMap(), learnedFrom, learnedUntil) }
 
     private fun score(
         forecast: RateForecast,
