@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.adapter.out.persistence.bid.relatednotice
 
 import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeSupersededRoundConditionFactory
 import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeUserPublicationConditionFactory
+import kr.co.mate.mate_api.adapter.out.persistence.bid.bidNoticeClosingAt
 import kr.co.mate.mate_api.adapter.out.persistence.bid.classification.BidNoticeClassificationObservationRelation
 import kr.co.mate.mate_api.adapter.out.persistence.bid.classification.BidNoticeClassificationSqlOrder
 import kr.co.mate.mate_api.adapter.out.persistence.bid.restriction.BidNoticeParticipationRegionCurrentPublicationReader
@@ -210,7 +211,7 @@ internal class RelatedBidNoticeCandidatePersistenceAdapter(
     private fun activeTargetCondition(requestedAt: OffsetDateTime): Condition =
         BID_NOTICES.DELETED_AT.isNull
             .and(BID_NOTICES.STATUS.ne(BidNoticeStatus.CANCELLED.name))
-            .and(BID_NOTICES.BID_END_DATE.isNull.or(BID_NOTICES.BID_END_DATE.gt(requestedAt)))
+            .and(bidNoticeClosingAt().isNull.or(bidNoticeClosingAt().gt(requestedAt)))
             .and(publicationConditionFactory.existsFor(BID_NOTICES.ID))
             .and(supersededRoundConditionFactory.notSuperseded())
 

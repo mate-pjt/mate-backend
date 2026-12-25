@@ -86,9 +86,9 @@ class BidNoticeBaseAmountCollectionTargetRecoveryServiceTest {
     }
 
     @Test
-    @DisplayName("입찰마감일이 없으면 C007이며 상태를 갱신하지 않는다")
-    fun resume_missingBidEndAt_rejectsWithC007() {
-        val fixture = Fixture(target = technicalTarget(bidEndAt = null))
+    @DisplayName("입찰마감일과 개찰일이 모두 없으면 C007이며 상태를 갱신하지 않는다")
+    fun resume_missingRecheckBaseDate_rejectsWithC007() {
+        val fixture = Fixture(target = technicalTarget(recheckBaseDate = null))
 
         assertError(GlobalErrorCode.RESOURCE_CONFLICT) { fixture.service.resume(command()) }
 
@@ -149,13 +149,13 @@ class BidNoticeBaseAmountCollectionTargetRecoveryServiceTest {
         private val TARGET_TYPE = BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT
 
         fun technicalTarget(
-            bidEndAt: OffsetDateTime? = OffsetDateTime.parse("2026-07-01T10:00:00+09:00"),
+            recheckBaseDate: OffsetDateTime? = OffsetDateTime.parse("2026-07-01T10:00:00+09:00"),
             technicalStatus: BidNoticeBaseAmountTechnicalStatus = BidNoticeBaseAmountTechnicalStatus.NEEDS_REVIEW,
             consecutiveFailureCount: Int = 4,
         ) = BidNoticeBaseAmountTechnicalStateResumeLockResult(
             bidNoticeId = BID_NOTICE_ID,
             targetType = TARGET_TYPE,
-            bidEndAt = bidEndAt,
+            recheckBaseDate = recheckBaseDate,
             technicalStatus = technicalStatus,
             consecutiveFailureCount = consecutiveFailureCount,
         )

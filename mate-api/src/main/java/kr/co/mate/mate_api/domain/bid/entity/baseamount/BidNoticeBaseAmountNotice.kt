@@ -9,10 +9,10 @@ data class BidNoticeBaseAmountNoticeKey(
     val bidNtceOrd: String,
 )
 
-/** 정규화 정책에 필요한 활성 공고 식별자, 업무 유형과 입찰 종료 시각이다. */
+/** 정규화 정책에 필요한 활성 공고 식별자, 업무 유형과 재확인 기준일(마감일, 없으면 개찰일)이다. */
 data class BidNoticeBaseAmountNotice(
     val id: Long,
     val key: BidNoticeBaseAmountNoticeKey,
     val businessType: BidType,
-    val bidEndDate: OffsetDateTime?,
+    val recheckBaseDate: OffsetDateTime?,
 )
