@@ -158,18 +158,21 @@ class BidForecastPersistenceAdapterTest {
         // 기초금액을 아직 정하지 않은 0원 줄에도 순공사원가는 있을 수 있다.
         insertOpening(id = 13, openedAt = NOW.minusDays(1))
         insertBaseAmount(noticeId = 1_013, amount = 0, cost = 97_000_000)
-        // 개찰 결과에만 있는 순공사원가는 예정가격에 맞춘 값이다. 기초금액에 맞추면 96,592,034원과 96,592,035원이고 그 사이에서 97.5%를 넘는다.
+        // 개찰 결과에만 있는 순공사원가는 예정가격에 맞춘 값이다. 기초금액에 맞춰 원 아래를 버리면 96,592,033원과 96,592,034원이고,
+        // 103%와 98%를 곱할 때마다 원 단위로 올리면 97,499,999원과 97,500,001원이 되어 둘째만 97.5%를 넘는다.
         for (id in 14L..16L) insertOpening(id, openedAt = NOW.minusDays(1))
         jdbc.update(
             """
             INSERT INTO bid_notice_results
                 (id, bid_notice_id, bid_clsfc_no, rbid_no, result_status, planned_price, planned_price_pure_construction_cost)
-            VALUES (14, 1014, '1', '000', 'OPENED', 100000060, 96592092), (15, 1015, '1', '000', 'OPENED', 100000060, 96592093),
+            VALUES (14, 1014, '1', '000', 'OPENED', 100000060.05, 96592092), (15, 1015, '1', '000', 'OPENED', 100000060, 96592092),
                    (16, 1016, '1', '000', 'OPENED', 100000060, 99000000)
             """,
         )
         // 기초금액과 함께 공개된 순공사원가가 있으면 개찰 결과의 값은 보지 않는다.
         insertBaseAmount(noticeId = 1_016, cost = 90_000_000)
+        // 낙찰하한가는 0.01원 단위로 올린다. 975.972998원이 975.98원이 되어 가장 낮은 예정가격 975.975원을 넘는다.
+        insertOpening(id = 17, openedAt = NOW.minusDays(1), lowerLimitRate = "94.66", baseAmount = 1_001)
 
         val openings = source.findOpenings(openedFrom = NOW.minusDays(2), after = null, limit = 20)
 

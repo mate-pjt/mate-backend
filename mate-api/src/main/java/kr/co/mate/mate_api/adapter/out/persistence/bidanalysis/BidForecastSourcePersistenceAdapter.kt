@@ -80,12 +80,13 @@ internal class BidForecastSourcePersistenceAdapter(
             }
     }
 
-    /** 사정률만으로 1순위를 가릴 수 있다. 사정률 103%의 투찰금액이 가장 낮은 예정가격(기초금액의 97.5%)을 넘거나 100억 원을 넘나드는 공사는 추첨마다 규칙이 다르다. */
+    /** 사정률만으로 1순위를 가릴 수 있다. 사정률 103%의 탈락선이 가장 낮은 예정가격(기초금액의 97.5%)을 넘거나 100억 원을 넘나드는 공사는 추첨마다 규칙이 다르다. */
     private fun isRankedByRate(): Condition {
         val (baseAmount, aValue) = BID_OPENING_ANALYSES.BASE_AMOUNT to BID_OPENING_ANALYSES.A_VALUE
-        val byLowerLimit = (baseAmount * 1.03 - aValue) * BID_NOTICES.LOWER_BOUND_RATE / 100 + aValue
+        val byLowerLimit = DSL.ceil((baseAmount * 1.03 - aValue) * BID_NOTICES.LOWER_BOUND_RATE + aValue * 100) / 100
         val isConstruction = BID_OPENING_ANALYSES.BID_TYPE.eq(BidType.CONSTRUCTION.name)
-        val byCost = DSL.`when`(isConstruction.and(baseAmount.lt(BigDecimal(10_000_000_000))), pureConstructionCost() * 1.03 * 0.98)
+        val costLimit = DSL.ceil(DSL.ceil(pureConstructionCost() * 1.03) * 0.98)
+        val byCost = DSL.`when`(isConstruction.and(baseAmount.lt(BigDecimal(10_000_000_000))), costLimit)
         val isNearCostRuleLimit = isConstruction.and(baseAmount.between(BigDecimal(9_700_000_000), BigDecimal(10_310_000_000)))
         return (DSL.greatest(byLowerLimit, DSL.coalesce(byCost, byLowerLimit)) * 100).le(baseAmount * 97.5).andNot(isNearCostRuleLimit)
     }
@@ -134,14 +135,12 @@ internal class BidForecastSourcePersistenceAdapter(
         )
 
     private companion object {
-        const val INDUSTRY_NAME_LENGTH = 20
-
-        /** 업종 코드가 없는 옛 업종은 이름의 앞부분으로 구분한다. */
+        /** 업종 코드가 없는 옛 업종은 이름의 앞 20자로 구분한다. */
         private val INDUSTRIES =
             distinctOfNotice(
                 DSL.coalesce(
                     BID_NOTICE_LICENSE_LIMIT_CURRENT_INDUSTRIES.INDUSTRY_CODE,
-                    DSL.left(BID_NOTICE_LICENSE_LIMIT_CURRENT_INDUSTRIES.INDUSTRY_NAME, INDUSTRY_NAME_LENGTH),
+                    DSL.left(BID_NOTICE_LICENSE_LIMIT_CURRENT_INDUSTRIES.INDUSTRY_NAME, 20),
                 ),
                 BID_NOTICE_LICENSE_LIMIT_CURRENT_INDUSTRIES.BID_NOTICE_ID,
             ).`as`("industries")
