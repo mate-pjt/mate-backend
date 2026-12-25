@@ -4,6 +4,7 @@ import kr.co.mate.mate_api.adapter.out.persistence.bid.classification.BidNoticeC
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidForecastSourcePort
 import kr.co.mate.mate_api.application.port.out.bid.analysis.ForecastNoticeReadModel
 import kr.co.mate.mate_api.application.port.out.bid.analysis.ForecastOpeningReadModel
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNTS
@@ -11,6 +12,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_LICENSE_L
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_PARTICIPATION_REGION_CURRENT_ITEMS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RATE_FORECASTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RESULTS
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_USER_PUBLICATIONS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_OPENING_ANALYSES
 import org.jooq.Condition
 import org.jooq.DSLContext
@@ -22,7 +24,7 @@ import org.springframework.stereotype.Repository
 import java.math.BigDecimal
 import java.time.OffsetDateTime
 
-/** 계산해 둔 개찰을 공고의 조건과 함께 PostgreSQL에서 묶음으로 읽는다. */
+/** 계산해 둔 개찰과 투찰이 끝나지 않은 공고를 PostgreSQL에서 묶음으로 읽는다. */
 @Repository
 internal class BidForecastSourcePersistenceAdapter(
     private val dsl: DSLContext,
@@ -36,6 +38,7 @@ internal class BidForecastSourcePersistenceAdapter(
         val place = DSL.row(BID_OPENING_ANALYSES.OPENED_AT, BID_OPENING_ANALYSES.BID_RESULT_ID)
         val isNext = after?.let { place.gt(it.openedAt, it.bidResultId) } ?: BID_OPENING_ANALYSES.OPENED_AT.ge(openedFrom)
         val needsForecast = DSL.field(BID_NOTICE_RATE_FORECASTS.BID_NOTICE_ID.isNull.and(isPublishedInTime()))
+        val constructionCost = DSL.`when`(BID_OPENING_ANALYSES.BID_TYPE.eq(BidType.CONSTRUCTION.name), pureConstructionCost())
         return dsl
             .select(
                 BID_OPENING_ANALYSES.BID_RESULT_ID,
@@ -46,6 +49,7 @@ internal class BidForecastSourcePersistenceAdapter(
                 BID_OPENING_ANALYSES.A_VALUE,
                 BID_OPENING_ANALYSES.BID_RATES,
                 BID_NOTICES.LOWER_BOUND_RATE,
+                constructionCost,
                 needsForecast,
             ).select(NOTICE_FIELDS)
             .from(BID_OPENING_ANALYSES)
@@ -59,7 +63,6 @@ internal class BidForecastSourcePersistenceAdapter(
             .and(isCalculated())
             .and(BID_OPENING_ANALYSES.RESERVE_PRICE_RANGE.isNotNull)
             .and(BID_NOTICES.LOWER_BOUND_RATE.gt(BigDecimal.ZERO))
-            .and(isRankedByRate())
             // 입찰분류마다 기초금액이 다른 공고는 금액 하나를 추천할 수 없고, 참여 수도 유난히 적어 배우지 않는다.
             .and(DSL.field(selectOfBaseAmounts(DSL.countDistinct(DSL.nullif(BID_NOTICE_BASE_AMOUNTS.BASE_AMOUNT, BigDecimal.ZERO)))).le(1))
             .orderBy(BID_OPENING_ANALYSES.OPENED_AT, BID_OPENING_ANALYSES.BID_RESULT_ID)
@@ -74,22 +77,33 @@ internal class BidForecastSourcePersistenceAdapter(
                     lowerLimitRate = requireNotNull(row[BID_NOTICES.LOWER_BOUND_RATE]),
                     baseAmount = requireNotNull(row[BID_OPENING_ANALYSES.BASE_AMOUNT]),
                     aValue = requireNotNull(row[BID_OPENING_ANALYSES.A_VALUE]),
+                    pureConstructionCost = row[constructionCost],
                     bidRates = requireNotNull(row[BID_OPENING_ANALYSES.BID_RATES]).mapNotNull { it?.toRate()?.toDouble() }.toDoubleArray(),
                     needsForecast = row[needsForecast] == true,
                 )
             }
     }
 
-    /** 사정률만으로 1순위를 가릴 수 있다. 사정률 103%의 탈락선이 가장 낮은 예정가격(기초금액의 97.5%)을 넘거나 100억 원을 넘나드는 공사는 추첨마다 규칙이 다르다. */
-    private fun isRankedByRate(): Condition {
-        val (baseAmount, aValue) = BID_OPENING_ANALYSES.BASE_AMOUNT to BID_OPENING_ANALYSES.A_VALUE
-        val byLowerLimit = DSL.ceil((baseAmount * 1.03 - aValue) * BID_NOTICES.LOWER_BOUND_RATE + aValue * 100) / 100
-        val isConstruction = BID_OPENING_ANALYSES.BID_TYPE.eq(BidType.CONSTRUCTION.name)
-        val costLimit = DSL.ceil(DSL.ceil(pureConstructionCost() * 1.03) * 0.98)
-        val byCost = DSL.`when`(isConstruction.and(baseAmount.lt(BigDecimal(10_000_000_000))), costLimit)
-        val isNearCostRuleLimit = isConstruction.and(baseAmount.between(BigDecimal(9_700_000_000), BigDecimal(10_310_000_000)))
-        return (DSL.greatest(byLowerLimit, DSL.coalesce(byCost, byLowerLimit)) * 100).le(baseAmount * 97.5).andNot(isNearCostRuleLimit)
-    }
+    override fun findDueNotices(
+        now: OffsetDateTime,
+        generatedBefore: OffsetDateTime,
+    ): List<ForecastNoticeReadModel> =
+        dsl
+            .select(NOTICE_FIELDS)
+            .from(BID_NOTICES)
+            .join(BID_NOTICE_USER_PUBLICATIONS)
+            .on(BID_NOTICE_USER_PUBLICATIONS.BID_NOTICE_ID.eq(BID_NOTICES.ID))
+            .leftJoin(BID_NOTICE_RATE_FORECASTS)
+            .on(BID_NOTICE_RATE_FORECASTS.BID_NOTICE_ID.eq(BID_NOTICES.ID))
+            .where(BID_NOTICES.DELETED_AT.isNull)
+            .and(BID_NOTICES.STATUS.ne(BidNoticeStatus.CANCELLED.name))
+            .and(BID_NOTICES.PRICE_DECISION_METHOD_NAME.eq(RESERVE_PRICE_METHOD))
+            .and(BID_NOTICES.LOWER_BOUND_RATE.gt(BigDecimal.ZERO))
+            .and(BID_NOTICES.BID_END_DATE.gt(now).or(BID_NOTICES.BID_END_DATE.isNull.and(BID_NOTICES.OPEN_DATE.gt(now))))
+            .and(DSL.exists(selectOfBaseAmounts(BID_NOTICE_BASE_AMOUNTS.ID).and(BID_NOTICE_BASE_AMOUNTS.BASE_AMOUNT.gt(BigDecimal.ZERO))))
+            .and(BID_NOTICE_RATE_FORECASTS.BID_NOTICE_ID.isNull.or(BID_NOTICE_RATE_FORECASTS.GENERATED_AT.lt(generatedBefore)))
+            .orderBy(BID_NOTICES.ID)
+            .fetch { it.toNotice() }
 
     /** 개찰 분석과 같은 순공사원가다. 기초금액과 함께 공개된 값이 없으면 개찰 결과의 값을 기초금액에 맞춰 되돌리고, 둘 다 없으면 null이다. */
     private fun pureConstructionCost(): Field<BigDecimal?> {

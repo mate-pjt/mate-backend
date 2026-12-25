@@ -7,7 +7,7 @@ import org.slf4j.LoggerFactory
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
 
-/** 지난 개찰을 다시 배울 때가 됐는지 10분마다 확인한다. */
+/** 새로 기초금액이 공개된 공고의 AI 투찰가를 10분마다 만든다. */
 @Component
 class BidForecastRefreshScheduler(
     private val useCase: BidForecastRefreshUseCase,
@@ -21,10 +21,11 @@ class BidForecastRefreshScheduler(
     )
     fun refresh() {
         try {
-            val forecastCount = useCase.refresh()
-            if (forecastCount > 0) AppLog.info(log, "BID_FORECAST_REFRESHED", "지난 개찰의 예측을 채웠습니다. count=$forecastCount")
+            val (backtestCount, forecastCount) = useCase.refresh()
+            val message = "AI 투찰가를 만들었습니다. forecastCount=$forecastCount, backtestCount=$backtestCount"
+            if (backtestCount + forecastCount > 0) AppLog.info(log, "BID_FORECAST_REFRESHED", message)
         } catch (exception: RuntimeException) {
-            AppLog.error(log, "BID_FORECAST_REFRESH_FAILED", "예측 scheduler가 실패했습니다.", exception)
+            AppLog.error(log, "BID_FORECAST_REFRESH_FAILED", "AI 투찰가 scheduler가 실패했습니다.", exception)
         }
     }
 

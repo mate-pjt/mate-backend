@@ -1,11 +1,20 @@
 package kr.co.mate.mate_api.application.port.input.bid.analysis
 
-/** 지난 개찰을 배워 1순위 확률이 높은 사정률을 예측한다. */
+/** 지난 개찰을 배워 공고마다 AI 투찰가를 만든다. */
 fun interface BidForecastRefreshUseCase {
     /**
-     * 하루가 지났으면 지난 개찰을 열린 순서대로 다시 배운다. 배우다가 예측이 없는 개찰을 만나면 그 개찰 전까지의 자료만으로 채운다.
+     * 하루가 지났으면 지난 개찰을 다시 배우고, 투찰이 끝나지 않은 공고의 AI 투찰가를 만든다.
      *
-     * @return 채운 예측 수. 아직 다시 배울 때가 아니면 0이다.
+     * 배우다가 예측 없이 지나간 개찰을 만나면 그 개찰 전까지의 자료만으로 예측을 채운다. 이미 투찰이 끝난 공고의 예측은 고치지 않는다.
+     *
+     * @return 만든 예측 수
      */
-    fun refresh(): Int
+    fun refresh(): BidForecastRefreshResult
 }
+
+data class BidForecastRefreshResult(
+    /** 끝난 개찰에 채운 예측 */
+    val backtestCount: Int,
+    /** 투찰이 끝나지 않은 공고에 만든 예측 */
+    val forecastCount: Int,
+)

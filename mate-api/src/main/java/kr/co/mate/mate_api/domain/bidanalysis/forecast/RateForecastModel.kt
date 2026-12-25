@@ -65,4 +65,11 @@ class RateForecast(
     val learnedFrom: Instant,
     /** 배운 개찰은 모두 이 시각 전에 열렸다. */
     val learnedUntil: Instant,
-)
+) {
+    /** 조건이 같은 개찰이 적으면 다른 조건의 평균을 되풀이할 뿐이라 알려 주지 않는다. */
+    val isReliable: Boolean get() = similarOpeningCount >= MINIMUM_SIMILAR_OPENINGS
+
+    companion object {
+        const val MINIMUM_SIMILAR_OPENINGS = 30
+    }
+}
