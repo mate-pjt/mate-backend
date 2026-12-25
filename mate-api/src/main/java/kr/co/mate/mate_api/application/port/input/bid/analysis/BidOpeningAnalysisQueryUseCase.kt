@@ -129,7 +129,7 @@ data class BidOpeningCompanyResult(
     val companyName: String?,
     val ceoName: String?,
     val bidAmount: BigDecimal,
-    /** 이 금액이 낙찰하한가가 되는 예정가격의 기초금액 대비 비율(%). 실제 예정가격의 비율보다 낮으면 하한선 미달이다. */
+    /** 탈락선이 투찰금액과 같아지는 예정가격의 기초금액 대비 비율(%). 실제 예정가격의 비율보다 낮으면 하한선 미달이다. */
     val bidRate: BigDecimal,
     val position: BidAmountPosition,
     /** 탈락선에 못 미친 업체 중 탈락선에 가까운 순서(1부터). 못 미친 업체가 아니면 null이다. */

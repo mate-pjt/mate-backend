@@ -94,7 +94,9 @@ class BidOpeningAnalysisStorePersistenceAdapter(
                 versionOf(BID_NOTICE_A_VALUES.UPDATED_AT),
                 aValueComponents.field(BID_OPENING_ANALYSES.SOURCE_VERSION),
                 baseAmounts.field(BID_OPENING_ANALYSES.SOURCE_VERSION),
-            ).map { DSL.coalesce(it, BigDecimal.ZERO) }.reduce { total, version -> total.plus(version) }
+            ).map { DSL.coalesce(it, BigDecimal.ZERO) }
+                .reduce { total, version -> total.plus(version) }
+                .plus(CALCULATION_VERSION)
         val agencyName = DSL.coalesce(DSL.nullif(BID_NOTICES.DEMAND_AGENCY_NAME, ""), DSL.nullif(BID_NOTICES.ORDER_AGENCY_NAME, ""))
         val regionName = onlyRegionName()
         return dsl
@@ -266,6 +268,9 @@ class BidOpeningAnalysisStorePersistenceAdapter(
     }
 
     private companion object {
+        /** 계산 방법을 고쳐 이미 저장한 결과가 틀리게 되면 1을 더한다. 자료의 버전에 들어가므로 모든 개찰을 한 번 다시 계산한다. */
+        const val CALCULATION_VERSION = 1
+
         /** 재입찰이 정해지면 다음 회차를 이 상태로 미리 만든다. */
         const val NOT_PUBLISHED = "NOT_PUBLISHED"
 
