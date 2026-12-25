@@ -1440,7 +1440,7 @@ class BidNoticeQueryPersistenceAdapterTest {
     }
 
     @Test
-    @DisplayName("전체 목록 지역 필터는 선택 지역의 상·하위와 현재 승인된 이력 지역만 포함한다")
+    @DisplayName("전체·결과 목록 지역 필터는 선택 지역의 상·하위와 현재 승인된 이력 지역만 포함한다")
     fun findPublicRowPage_regionFilterUsesHierarchyAndCurrentApprovedMappings() {
         ensureRegion("TEST_PARENT", "테스트도")
         ensureRegion("TEST_CHILD", "테스트시", parentCode = "TEST_PARENT")
@@ -1486,6 +1486,27 @@ class BidNoticeQueryPersistenceAdapterTest {
         assertThat(childRestricted.items.map { it.notice.id }).containsExactly(1L, 2L, 5L)
         assertThat(parentRestricted.items.map { it.notice.id }).containsExactly(1L, 2L)
         assertThat(unknownCode.items).isEmpty()
+
+        // 결과 목록은 같은 조건을 다른 방식으로 읽으므로 고르는 공고가 같은지 본다.
+        (1L..7L).forEach {
+            insertResult(
+                it,
+                id = it,
+                status = BidNoticeResultStatus.OPENED,
+                actualOpenAt = closeAt("2026-06-21T11:00:00+09:00"),
+            )
+        }
+
+        fun resultIds(
+            regionCode: String,
+            regionOnly: Boolean,
+        ) = publicBidNoticeListRowQueryPort
+            .findPage(publicRowPageQuery(view = BidNoticeListView.RESULT, regionCodes = setOf(regionCode), regionOnly = regionOnly))
+            .items
+            .map { it.notice.id }
+        assertThat(resultIds("TEST_CHILD", regionOnly = false)).containsExactly(1L, 2L, 4L, 5L)
+        assertThat(resultIds("TEST_CHILD", regionOnly = true)).containsExactly(1L, 2L, 5L)
+        assertThat(resultIds("테스트시", regionOnly = false)).isEmpty()
     }
 
     @Test
@@ -1699,7 +1720,7 @@ class BidNoticeQueryPersistenceAdapterTest {
     }
 
     @Test
-    @DisplayName("전체 목록 업종 필터는 현재 공개된 대체 허용 업종과 업종 제한 없음만 포함한다")
+    @DisplayName("전체·결과 목록 업종 필터는 현재 공개된 대체 허용 업종과 업종 제한 없음만 포함한다")
     fun findPublicRowPage_industryFilterIncludesAllowedAndUnrestrictedNotUnknown() {
         insertNotice(id = 1L, bidNtceNo = "IND-ALLOWED")
         insertNotice(id = 2L, bidNtceNo = "IND-UNRESTRICTED")
@@ -1715,8 +1736,21 @@ class BidNoticeQueryPersistenceAdapterTest {
             publicBidNoticeListRowQueryPort.findPage(
                 publicRowPageQuery(industryCodes = setOf("1399")),
             )
+        (1L..3L).forEach {
+            insertResult(
+                it,
+                id = it,
+                status = BidNoticeResultStatus.OPENED,
+                actualOpenAt = closeAt("2026-06-21T11:00:00+09:00"),
+            )
+        }
+        val opened =
+            publicBidNoticeListRowQueryPort.findPage(
+                publicRowPageQuery(view = BidNoticeListView.RESULT, industryCodes = setOf("1399")),
+            )
 
         assertThat(result.items.map { it.notice.id }).containsExactly(1L, 2L)
+        assertThat(opened.items.map { it.notice.id }).containsExactly(1L, 2L)
     }
 
     @Test

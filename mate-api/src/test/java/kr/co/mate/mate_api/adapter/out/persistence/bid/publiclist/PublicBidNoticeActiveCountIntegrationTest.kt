@@ -8,10 +8,14 @@ import kr.co.mate.mate_api.application.port.out.bid.notice.PublicBidNoticeListRo
 import kr.co.mate.mate_api.application.port.out.bid.notice.PublicBidNoticeListRowQueryPort
 import kr.co.mate.mate_api.application.port.out.bid.notice.query.BidNoticePageQuery
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeProgressState
+import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
+import kr.co.mate.mate_api.domain.bid.personalfilter.PersonalBidNoticeAmountType
+import kr.co.mate.mate_api.domain.bid.personalfilter.PersonalBidNoticeDateType
 import kr.co.mate.mate_api.domain.bid.personalfilter.PersonalBidNoticeJointContract
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
 import org.assertj.core.api.Assertions.assertThat
 import org.jooq.DSLContext
+import org.jooq.impl.DSL
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -21,6 +25,7 @@ import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.transaction.annotation.Transactional
+import java.time.LocalDate
 import java.time.OffsetDateTime
 
 /** 전체 목록의 건수 조건이 원래 뜻과 같은 공고를 고르고, 공고 표 전체를 읽지 않는지 확인한다. */
@@ -34,6 +39,9 @@ class PublicBidNoticeActiveCountIntegrationTest {
 
     @Autowired
     private lateinit var spec: PublicBidNoticeListRowQuerySpecFactory
+
+    @Autowired
+    private lateinit var resultRows: PublicBidNoticeLatestResultRowSource
 
     @Autowired
     private lateinit var progress: BidNoticeProgressConditionFactory
@@ -86,8 +94,7 @@ class PublicBidNoticeActiveCountIntegrationTest {
     @Test
     @DisplayName("건수 조건은 새 차수·진행 중·결과 발표 인덱스를 쓴다")
     fun candidateCondition_usesNarrowIndexes() {
-        // 표가 작으면 통째로 읽는 편이 싸므로, 인덱스를 쓸 수 있는 식인지만 보려고 다른 읽기 방법을 끈다.
-        listOf("enable_seqscan", "enable_bitmapscan", "enable_hashjoin", "enable_mergejoin").forEach { jdbc.execute("SET LOCAL $it = off") }
+        forceIndexes()
 
         val plan =
             dsl
@@ -99,10 +106,68 @@ class PublicBidNoticeActiveCountIntegrationTest {
                 ).plan()
 
         assertThat(plan)
-            .contains("Index Only Scan using idx_bid_notices_upcoming_or_open")
+            .contains("Index Only Scan using idx_bid_notices_upcoming_or_open on")
             .contains("Index Only Scan using idx_bid_notices_later_round")
             .contains("idx_bn_result_available_notice")
     }
+
+    @Test
+    @DisplayName("검색어·계약방법·금액·공동수급·날짜 필터와 정렬은 공고 본문을 읽지 않는다")
+    fun candidateCondition_filters_useNarrowIndexes() {
+        forceIndexes()
+        val query = filteredQuery(BidNoticeListView.ALL)
+
+        val plan =
+            dsl
+                .explain(
+                    dsl
+                        .select(BID_NOTICES.ID, BID_NOTICES.BID_TYPE, BID_NOTICES.NOTICE_PUBLISHED_AT, BID_NOTICES.BID_END_DATE)
+                        .from(BID_NOTICES)
+                        .where(spec.candidateCondition(query)),
+                ).plan()
+
+        assertThat(plan).contains("Index Only Scan using idx_bid_notices_upcoming_or_open_filter")
+    }
+
+    @Test
+    @DisplayName("결과 목록 필터는 공고 본문을 읽지 않고, 1순위 업체는 전용 인덱스로 찾는다")
+    fun resultCandidates_filters_useNarrowIndexes() {
+        forceIndexes()
+        val query = filteredQuery(BidNoticeListView.RESULT)
+        val candidates = resultRows.candidates(spec.resultNoticeCondition(query), DSL.trueCondition())
+
+        val plan = dsl.explain(dsl.select(candidates.bidResultId, candidates.firstPlaceName).from(candidates.table)).plan()
+
+        assertThat(plan)
+            .contains("Index Only Scan using idx_bid_notices_result_candidate")
+            .contains("Index Only Scan using idx_bn_result_participants_first_place")
+    }
+
+    /** 표가 작으면 통째로 읽는 편이 싸므로, 인덱스를 쓸 수 있는 식인지만 보려고 다른 읽기 방법을 끈다. */
+    private fun forceIndexes() {
+        listOf("enable_seqscan", "enable_bitmapscan", "enable_hashjoin", "enable_mergejoin").forEach { jdbc.execute("SET LOCAL $it = off") }
+        // 운영처럼 정리된 표여야 인덱스만 읽는 편이 싸다. VACUUM은 트랜잭션 안에서 돌릴 수 없어 정리됐다는 표시만 바꾼다.
+        jdbc.execute("UPDATE pg_class SET relallvisible = relpages WHERE oid = 'bid_notices'::regclass")
+    }
+
+    private fun filteredQuery(view: BidNoticeListView) =
+        allQuery().let {
+            it.copy(
+                noticeQuery =
+                    it.noticeQuery.copy(
+                        keyword = "공고",
+                        regionCodes = setOf("11"),
+                        industryCodes = setOf("0037"),
+                        contractMethods = setOf(ContractMethod.LIMITED),
+                    ),
+                view = view,
+                dateType = PersonalBidNoticeDateType.PARTICIPATION_DEADLINE,
+                dateFrom = LocalDate.parse("2026-07-01"),
+                amountType = PersonalBidNoticeAmountType.ESTIMATED_PRICE,
+                amountMin = 1,
+                jointContract = PersonalBidNoticeJointContract.AVAILABLE,
+            )
+        }
 
     private fun allQuery() =
         PublicBidNoticeListRowPageQuery(

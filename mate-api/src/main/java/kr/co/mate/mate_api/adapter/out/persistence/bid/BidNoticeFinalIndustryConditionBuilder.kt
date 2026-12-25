@@ -1,7 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bid
 
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
-import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_LICENSE_LIMIT_CURRENT_INDUSTRIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS
 import org.jooq.Condition
@@ -16,7 +15,12 @@ class BidNoticeFinalIndustryConditionBuilder {
         currentItemExists(BID_NOTICE_LICENSE_LIMIT_CURRENT_INDUSTRIES.INDUSTRY_CODE.`in`(industryCodes))
 
     /** 선택 업종으로 참가할 수 있거나 업종 제한이 없는 공고 조건을 만든다. */
-    fun eligibleFor(industryCodes: Set<String>): Condition = unrestricted().or(codeExists(industryCodes))
+    internal fun eligibleFor(
+        industryCodes: Set<String>,
+        match: BidNoticeIdMatch,
+    ): Condition =
+        unrestricted(match)
+            .or(currentItemExists(BID_NOTICE_LICENSE_LIMIT_CURRENT_INDUSTRIES.INDUSTRY_CODE.`in`(industryCodes), match))
 
     /** SQL wildcard 문자를 일반 문자로 취급해 공식 업종 코드나 이름에서 검색하는 조건을 만든다. */
     fun keywordExists(keyword: String): Condition {
@@ -32,25 +36,25 @@ class BidNoticeFinalIndustryConditionBuilder {
     /** 업종 제한으로 공식 게시되었고 표시할 업종이 한 건 이상인 공고 조건을 만든다. */
     fun itemExists(): Condition = currentItemExists(DSL.trueCondition())
 
-    private fun currentItemExists(itemCondition: Condition): Condition =
-        DSL.exists(
-            DSL
-                .selectOne()
-                .from(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS)
-                .join(BID_NOTICE_LICENSE_LIMIT_CURRENT_INDUSTRIES)
-                .on(BID_NOTICE_LICENSE_LIMIT_CURRENT_INDUSTRIES.BID_NOTICE_ID.eq(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.BID_NOTICE_ID))
-                .where(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.BID_NOTICE_ID.eq(BID_NOTICES.ID))
-                .and(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.OUTCOME.eq(BidNoticeEnrichmentStatus.HAS_ROWS.name))
+    private fun currentItemExists(
+        itemCondition: Condition,
+        match: BidNoticeIdMatch = BidNoticeIdMatch.PER_NOTICE,
+    ): Condition =
+        match.condition(
+            BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.BID_NOTICE_ID,
+            BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.OUTCOME
+                .eq(BidNoticeEnrichmentStatus.HAS_ROWS.name)
                 .and(itemCondition),
+            BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS
+                .join(BID_NOTICE_LICENSE_LIMIT_CURRENT_INDUSTRIES)
+                .on(BID_NOTICE_LICENSE_LIMIT_CURRENT_INDUSTRIES.BID_NOTICE_ID.eq(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.BID_NOTICE_ID)),
         )
 
     /** 마지막 정상 수집 결과가 업종 제한 없음으로 발행된 공고인지 확인한다. */
-    private fun unrestricted(): Condition =
-        DSL.exists(
-            DSL
-                .selectOne()
-                .from(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS)
-                .where(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.BID_NOTICE_ID.eq(BID_NOTICES.ID))
-                .and(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.OUTCOME.eq(BidNoticeEnrichmentStatus.NO_ROWS.name)),
+    private fun unrestricted(match: BidNoticeIdMatch): Condition =
+        match.condition(
+            BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.BID_NOTICE_ID,
+            BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.OUTCOME.eq(BidNoticeEnrichmentStatus.NO_ROWS.name),
+            BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS,
         )
 }
