@@ -92,17 +92,19 @@ class BidOpeningAnalysisStorePersistenceAdapterTest {
     }
 
     @Test
-    fun `먼저 시작한 수집이 계산한 뒤에 저장되면, 마지막 자료에서 한 시간이 지난 뒤 한 번만 더 고른다`() {
+    fun `계산한 뒤에 저장된 자료는 적힌 시각이 이미 본 자료보다 앞서도 한 번 더 고른다`() {
         val opening = insertOpening(openedAt = OPENED_AT)
-        insertSourceState(opening.bidResultId, "GET_OPENG_RESULT_LIST_INFO_CNSTWK", updatedAt = OPENED_AT.plusMinutes(5))
-        val calculatedAt = OPENED_AT.plusMinutes(10)
-        port.save(commandOf(findDue(now = calculatedAt).single(), analyzedAt = calculatedAt))
-        insertSourceState(opening.bidResultId, "GET_OPENG_RESULT_LIST_INFO_OPENG_COMPT", updatedAt = OPENED_AT.plusMinutes(4))
+        insertSourceState(opening.bidResultId, "GET_OPENG_RESULT_LIST_INFO_CNSTWK", updatedAt = OPENED_AT.plusHours(1))
+        saveDue()
+        assertThat(findDue()).isEmpty()
 
-        assertThat(findDue(now = OPENED_AT.plusMinutes(64))).isEmpty()
-        val settledAt = OPENED_AT.plusMinutes(65)
-        port.save(commandOf(findDue(now = settledAt).single(), analyzedAt = settledAt))
-        assertThat(findDue(now = settledAt.plusDays(1))).isEmpty()
+        // 수집은 시작한 시각을 자료에 적고 나중에 저장한다. 얼마나 늦게 저장되든 가장 최근 시각은 그대로다.
+        insertSourceState(opening.bidResultId, "GET_OPENG_RESULT_LIST_INFO_OPENG_COMPT", updatedAt = OPENED_AT.plusMinutes(50))
+        assertThat(saveDue()).isEqualTo(OPENED_AT.plusHours(1))
+        assertThat(findDue()).isEmpty()
+        insertAValue(opening, updatedAt = OPENED_AT.plusMinutes(40))
+        assertThat(saveDue()).isEqualTo(OPENED_AT.plusHours(1))
+        assertThat(findDue()).isEmpty()
     }
 
     @Test
@@ -146,11 +148,7 @@ class BidOpeningAnalysisStorePersistenceAdapterTest {
         port.save(commandOf(findDue().single(), BidOpeningAnalysisStatus.A_VALUE_UNKNOWN, calculation = null))
         assertThat(findDue()).isEmpty()
 
-        jdbc.update(
-            "INSERT INTO bid_notice_a_values (bid_notice_id, acquisition_status, updated_at) VALUES (?, 'PUBLISHED', ?)",
-            opening.bidNoticeId,
-            OPENED_AT.plusHours(1),
-        )
+        insertAValue(opening, updatedAt = OPENED_AT.plusHours(1))
         assertThat(saveDue()).isEqualTo(OPENED_AT.plusHours(1))
         // 관리자가 구성 항목을 승인하면 항목만 바뀌고 A값 표의 시각은 그대로다.
         jdbc.update(
@@ -249,10 +247,7 @@ class BidOpeningAnalysisStorePersistenceAdapterTest {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM bid_opening_bidders", Int::class.java)).isEqualTo(12_000)
     }
 
-    private fun findDue(
-        limit: Int = 10,
-        now: OffsetDateTime = OPENED_AT,
-    ) = port.findDue(now, limit)
+    private fun findDue(limit: Int = 10) = port.findDue(OPENED_AT, limit)
 
     /** 회차마다 저장한 상태, 업체 수, 참여 업체와 값이 있는 계산 열의 수 */
     private fun storedCalculations(): Map<Long, String> =
@@ -280,8 +275,7 @@ class BidOpeningAnalysisStorePersistenceAdapterTest {
         status: BidOpeningAnalysisStatus = BidOpeningAnalysisStatus.AVAILABLE,
         bidders: List<Bidder> = BIDDERS,
         calculation: Calculation? = CALCULATION.copy(companies = CALCULATION.companies.take(bidders.size)),
-        analyzedAt: OffsetDateTime = ANALYZED_AT,
-    ) = BidOpeningAnalysisSaveCommand(opening, status, bidders, calculation, analyzedAt)
+    ) = BidOpeningAnalysisSaveCommand(opening, status, bidders, calculation, ANALYZED_AT)
 
     private fun analysisRow(): Map<String, Any?> =
         jdbc.queryForMap(
@@ -340,6 +334,17 @@ class BidOpeningAnalysisStorePersistenceAdapterTest {
             regionId,
             "합성 지역 $order",
             order,
+        )
+    }
+
+    private fun insertAValue(
+        opening: Opening,
+        updatedAt: OffsetDateTime,
+    ) {
+        jdbc.update(
+            "INSERT INTO bid_notice_a_values (bid_notice_id, acquisition_status, updated_at) VALUES (?, 'PUBLISHED', ?)",
+            opening.bidNoticeId,
+            updatedAt,
         )
     }
 
