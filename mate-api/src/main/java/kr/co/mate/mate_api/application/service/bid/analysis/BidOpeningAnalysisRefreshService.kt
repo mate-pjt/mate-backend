@@ -25,7 +25,7 @@ class BidOpeningAnalysisRefreshService(
 ) : BidOpeningAnalysisRefreshUseCase {
     override fun refreshDue(): Int {
         val now = OffsetDateTime.now(clock)
-        store.deleteWithdrawn(now)
+        store.clearWithdrawn(now)
         return store.findDue(now, BATCH_SIZE).count { refresh(it, now) }
     }
 

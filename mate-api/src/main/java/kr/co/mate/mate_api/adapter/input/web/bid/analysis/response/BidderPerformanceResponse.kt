@@ -72,17 +72,7 @@ fun BidderPerformanceResult.toResponse() =
         from = from,
         to = to,
         summary = summary?.toResponse(),
-        rateBands =
-            rateBands.map {
-                BidderPerformanceResponse.RateBand(
-                    it.fromRate,
-                    it.toRate,
-                    it.bidCount,
-                    it.companyShare,
-                    it.averageMultiple,
-                    it.belowMinimumCount,
-                )
-            },
+        rateBands = rateBands.map { it.toResponse() },
         history = history.map { it.toResponse() },
         agencies =
             agencies.map {
@@ -101,6 +91,9 @@ private fun BidderPerformanceResult.Summary.toResponse() =
         belowMinimumCount = belowMinimumCount,
         medianCompanyCount = medianCompanyCount,
     )
+
+private fun BidderPerformanceResult.RateBand.toResponse() =
+    BidderPerformanceResponse.RateBand(fromRate, toRate, bidCount, companyShare, averageMultiple, belowMinimumCount)
 
 private fun BidderBidResult.toResponse() =
     BidderPerformanceResponse.Bid(

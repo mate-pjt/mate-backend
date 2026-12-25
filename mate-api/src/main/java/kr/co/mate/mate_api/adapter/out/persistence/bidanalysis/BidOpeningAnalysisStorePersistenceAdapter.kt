@@ -1,10 +1,12 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bidanalysis
 
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidAmountPosition
+import kr.co.mate.mate_api.application.port.input.bid.analysis.BidOpeningAnalysisStatus
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidOpeningAnalysisStorePort
 import kr.co.mate.mate_api.application.port.out.bid.analysis.DueBidOpeningReadModel
 import kr.co.mate.mate_api.application.port.out.bid.analysis.command.BidOpeningAnalysisSaveCommand
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
+import kr.co.mate.mate_api.generated.jooq.tables.records.BidOpeningAnalysesRecord
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_A_VALUES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_A_VALUE_COMPONENTS
@@ -36,10 +38,19 @@ import java.time.OffsetDateTime
 class BidOpeningAnalysisStorePersistenceAdapter(
     private val dsl: DSLContext,
 ) : BidOpeningAnalysisStorePort {
-    override fun deleteWithdrawn(now: OffsetDateTime) {
+    override fun clearWithdrawn(now: OffsetDateTime) {
+        val row = dsl.newRecord(BID_OPENING_ANALYSES)
+        row.status = BidOpeningAnalysisStatus.PARTICIPANT_MISSING.name
+        row.companyCount = 0
+        row.bidderIds = emptyArray()
+        row.setCalculation(null)
+        // 어느 자료보다 오래된 시각으로 두어, 결과가 다시 공개되면 findDue가 반드시 고르게 한다.
+        row.sourceUpdatedAt = OffsetDateTime.parse("1970-01-01T00:00:00Z")
         dsl
-            .deleteFrom(BID_OPENING_ANALYSES)
-            .whereNotExists(
+            .update(BID_OPENING_ANALYSES)
+            .set(row)
+            .where(BID_OPENING_ANALYSES.COMPANY_COUNT.gt(0))
+            .andNotExists(
                 DSL
                     .selectOne()
                     .from(BID_NOTICE_RESULTS)
@@ -152,20 +163,7 @@ class BidOpeningAnalysisStorePersistenceAdapter(
         row.status = command.status.name
         row.companyCount = command.bidders.size
         row.bidderIds = command.bidders.map { bidderIds[it.businessNumber] }.toTypedArray()
-        // 계산할 수 없게 된 회차에 전에 계산한 값이 남지 않도록 NULL도 직접 넣는다.
-        val calculation = command.calculation
-        val companies = calculation?.companies
-        row.openingRanks = companies?.map { it.openingRank }?.toTypedArray()
-        row.bidRates = companies?.map { it.bidRate.toStoredRate() }?.toTypedArray()
-        row.combinationCounts = companies?.map { it.combinationCount }?.toTypedArray()
-        row.sameAmountCounts = companies?.map { it.sameAmountCompanyCount }?.toTypedArray()
-        row.belowMinimumCount = companies?.count { it.position == BidAmountPosition.BELOW_MINIMUM }
-        row.abovePlannedPriceCount = companies?.count { it.position == BidAmountPosition.ABOVE_PLANNED_PRICE }
-        row.baseAmount = calculation?.baseAmount
-        row.aValue = calculation?.aValue
-        row.plannedPriceRate = calculation?.plannedPriceRate?.toStoredRate()
-        row.reservePriceRange = calculation?.reservePriceRange?.toShort()
-        row.drawnNumbers = calculation?.drawnNumbers?.toTypedArray()
+        row.setCalculation(command.calculation)
         row.sourceUpdatedAt = opening.sourceUpdatedAt
         row.analyzedAt = command.analyzedAt
         dsl
@@ -175,6 +173,22 @@ class BidOpeningAnalysisStorePersistenceAdapter(
             .doUpdate()
             .setAllToExcluded()
             .execute()
+    }
+
+    /** 계산할 수 없게 된 회차에 전에 계산한 값이 남지 않도록 NULL도 직접 넣는다. */
+    private fun BidOpeningAnalysesRecord.setCalculation(calculation: BidOpeningAnalysisSaveCommand.Calculation?) {
+        val companies = calculation?.companies
+        openingRanks = companies?.map { it.openingRank }?.toTypedArray()
+        bidRates = companies?.map { it.bidRate.toStoredRate() }?.toTypedArray()
+        combinationCounts = companies?.map { it.combinationCount }?.toTypedArray()
+        sameAmountCounts = companies?.map { it.sameAmountCompanyCount }?.toTypedArray()
+        belowMinimumCount = companies?.count { it.position == BidAmountPosition.BELOW_MINIMUM }
+        abovePlannedPriceCount = companies?.count { it.position == BidAmountPosition.ABOVE_PLANNED_PRICE }
+        baseAmount = calculation?.baseAmount
+        aValue = calculation?.aValue
+        plannedPriceRate = calculation?.plannedPriceRate?.toStoredRate()
+        reservePriceRange = calculation?.reservePriceRange?.toShort()
+        drawnNumbers = calculation?.drawnNumbers?.toTypedArray()
     }
 
     private fun saveAgency(name: String): Int {

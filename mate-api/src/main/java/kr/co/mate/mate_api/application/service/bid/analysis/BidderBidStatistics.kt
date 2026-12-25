@@ -90,14 +90,9 @@ internal class BidderBidStatistics(
             }
 
     private fun List<CalculatedBid>.expectation(): FirstPlaceExpectation =
-        FirstPlaceExpectation.of(
-            map {
-                FirstPlaceExpectation.Bid(
-                    BidAmountOutcome(it.mine.combinationCount, it.mine.sameAmountCompanyCount),
-                    it.opening.companyCount,
-                )
-            },
-        )
+        FirstPlaceExpectation.of(map { FirstPlaceExpectation.Bid(it.mine.toOutcome(), it.opening.companyCount) })
+
+    private fun BidStandingReadModel.toOutcome() = BidAmountOutcome(combinationCount, sameAmountCompanyCount)
 
     private fun FirstPlaceExpectation.roundedMultiple(): BigDecimal = averageMultiple.rounded(MULTIPLE_SCALE)
 

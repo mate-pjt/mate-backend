@@ -93,7 +93,7 @@ class BidOpeningAnalysisRefreshServiceTest {
         val saved = mutableListOf<BidOpeningAnalysisSaveCommand>()
         private var withdrawnAt: OffsetDateTime? = null
 
-        override fun deleteWithdrawn(now: OffsetDateTime) {
+        override fun clearWithdrawn(now: OffsetDateTime) {
             withdrawnAt = now
         }
 
@@ -101,7 +101,7 @@ class BidOpeningAnalysisRefreshServiceTest {
             now: OffsetDateTime,
             limit: Int,
         ): List<DueBidOpeningReadModel> {
-            // 볼 수 없게 된 회차를 먼저 지우고, 지금까지 열린 개찰만 찾는다.
+            // 볼 수 없게 된 회차를 먼저 비우고, 지금까지 열린 개찰만 찾는다.
             assertThat(listOf(now, withdrawnAt)).containsOnly(NOW)
             return due.take(limit)
         }
