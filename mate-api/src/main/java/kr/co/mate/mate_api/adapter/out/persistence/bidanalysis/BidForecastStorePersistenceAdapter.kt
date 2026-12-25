@@ -12,6 +12,7 @@ import org.jooq.DSLContext
 import org.jooq.Query
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
+import java.time.OffsetDateTime
 import java.time.ZoneOffset
 
 /** 공고마다 예측 하나를 한 줄로 저장하고 읽는다. */
@@ -24,10 +25,11 @@ internal class BidForecastStorePersistenceAdapter(
     override fun saveAll(commands: List<BidForecastSaveCommand>): Int =
         if (commands.isEmpty()) 0 else dsl.batch(commands.map { it.toQuery() }).execute().sum()
 
-    /** 예측하는 사이에 투찰이 끝났거나 취소된 공고에는 새로 넣지도, 있던 예측을 고치지도 않는다. */
+    /** 투찰이 끝났거나 취소된 공고에는 새로 넣지도, 있던 예측을 고치지도 않는다. 저장하는 동안에도 마감되므로 한 건씩 저장하는 순간의 시각으로 가린다. */
     private fun BidForecastSaveCommand.toQuery(): Query {
         val row = toRecord()
-        val isForecastable = if (isBacktest) DSL.noCondition() else notices.isOpen(generatedAt)
+        val savedAt = DSL.function("clock_timestamp", OffsetDateTime::class.java)
+        val isForecastable = if (isBacktest) DSL.noCondition() else notices.closesAt().gt(savedAt)
         return dsl
             .insertInto(BID_NOTICE_RATE_FORECASTS, *row.fields())
             .select(DSL.select(*row.valuesRow().fields()).from(BID_NOTICES).where(BID_NOTICES.ID.eq(bidNoticeId).and(isForecastable)))

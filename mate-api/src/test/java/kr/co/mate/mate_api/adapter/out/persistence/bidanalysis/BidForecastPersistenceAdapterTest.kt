@@ -19,6 +19,8 @@ import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.transaction.annotation.Transactional
 import java.time.OffsetDateTime
+import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -183,8 +185,8 @@ class BidForecastPersistenceAdapterTest {
 
         assertThat(findDue()).containsExactly(1, 2, 10, 13)
 
-        store.saveAll(listOf(forecastOf(noticeId = 2, generatedAt = NOW), forecastOf(noticeId = 10, generatedAt = NOW.minusSeconds(1))))
-        assertThat(findDue()).containsExactly(1, 10, 13)
+        store.saveAll(listOf(forecastOf(noticeId = 1, generatedAt = NOW), forecastOf(noticeId = 10, generatedAt = NOW.minusSeconds(1))))
+        assertThat(findDue()).containsExactly(2, 10, 13)
     }
 
     @Test
@@ -234,7 +236,7 @@ class BidForecastPersistenceAdapterTest {
     }
 
     @Test
-    fun `예측하는 사이에 투찰할 수 없게 된 공고에는 새로 넣지도, 있던 예측을 고치지도 않는다`() {
+    fun `저장하는 순간에 투찰할 수 없는 공고에는 새로 넣지도, 있던 예측을 고치지도 않는다`() {
         for (id in 1L..6L) insertNotice(id)
         store.saveAll((1L..5L).map { forecastOf(noticeId = it, rate = 100.525) })
         jdbc.update("UPDATE bid_notices SET bid_end_date = ? WHERE id IN (2, 6)", NOW)
@@ -242,7 +244,8 @@ class BidForecastPersistenceAdapterTest {
         jdbc.update("UPDATE bid_notices SET status = 'CANCELLED' WHERE id = 4")
         insertNextRound(id = 7, of = 5)
 
-        val savedCount = store.saveAll((1L..6L).map { forecastOf(noticeId = it, rate = 99.525) })
+        // 2번과 6번은 예측을 마친 뒤, 저장하기 전에 마감됐다.
+        val savedCount = store.saveAll((1L..6L).map { forecastOf(noticeId = it, rate = 99.525, generatedAt = NOW.minusSeconds(1)) })
 
         assertThat(savedCount).isEqualTo(1)
         val rates = jdbc.queryForList("SELECT recommended_rate FROM bid_notice_rate_forecasts ORDER BY bid_notice_id", Int::class.java)
@@ -435,7 +438,8 @@ class BidForecastPersistenceAdapterTest {
     )
 
     private companion object {
-        private val NOW = OffsetDateTime.parse("2026-12-25T00:00:00Z")
+        /** 예측을 저장할 때 데이터베이스의 현재 시각으로 마감을 가리므로 실제 시각을 쓴다. */
+        private val NOW = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.SECONDS)
         private val CLOSED_AT = NOW.minusDays(1).minusHours(2)
     }
 }
