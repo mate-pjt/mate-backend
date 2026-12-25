@@ -94,7 +94,9 @@ class BidOpeningAnalysisStorePersistenceAdapter(
                 versionOf(BID_NOTICE_A_VALUES.UPDATED_AT),
                 aValueComponents.field(BID_OPENING_ANALYSES.SOURCE_VERSION),
                 baseAmounts.field(BID_OPENING_ANALYSES.SOURCE_VERSION),
-            ).map { DSL.coalesce(it, BigDecimal.ZERO) }.reduce { total, version -> total.plus(version) }
+            ).map { DSL.coalesce(it, BigDecimal.ZERO) }
+                .reduce { total, version -> total.plus(version) }
+                .plus(costCalculationVersion())
         val agencyName = DSL.coalesce(DSL.nullif(BID_NOTICES.DEMAND_AGENCY_NAME, ""), DSL.nullif(BID_NOTICES.ORDER_AGENCY_NAME, ""))
         val regionName = onlyRegionName()
         return dsl
@@ -142,6 +144,24 @@ class BidOpeningAnalysisStorePersistenceAdapter(
      */
     private fun versionOf(updatedAt: Field<OffsetDateTime?>): Field<BigDecimal?> =
         DSL.field("extract(epoch from {0})", BigDecimal::class.java, updatedAt)
+
+    /**
+     * 순공사원가로 탈락선을 구하는 방법을 고칠 때마다 1씩 커지는 값이다. 순공사원가가 없는 개찰은 결과가 그대로라서 다시 고르지 않는다.
+     *
+     * 계산은 기초금액에 실린 순공사원가를 먼저 쓰고 없으면 개찰 결과에 실린 값을 쓰므로 둘 다 본다.
+     */
+    private fun costCalculationVersion(): Field<Int> {
+        val hasBaseCost =
+            DSL.exists(
+                DSL
+                    .selectOne()
+                    .from(BID_NOTICE_BASE_AMOUNTS)
+                    .where(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID.eq(BID_NOTICES.ID))
+                    .and(BID_NOTICE_BASE_AMOUNTS.PURE_CONSTRUCTION_COST.gt(0))
+                    .and(BID_NOTICE_BASE_AMOUNTS.DELETED_AT.isNull),
+            )
+        return DSL.`when`(BID_NOTICE_RESULTS.PLANNED_PRICE_PURE_CONSTRUCTION_COST.gt(BigDecimal.ZERO).or(hasBaseCost), 1).otherwise(0)
+    }
 
     /** 원본 표에서 [key]가 같은 행들의 가장 최근에 바뀐 시각과, 버전을 모두 더한 값을 구한다. */
     private fun latestUpdates(

@@ -78,7 +78,7 @@ internal class BidOpeningAnalysis(
         val firstPlaceZones =
             calculation.outcomes
                 .filter { it.firstPlaceAmount != null }
-                .groupBy { calculation.bidRateOf(requireNotNull(it.firstPlaceAmount)).zone() }
+                .groupBy { calculation.bidRateOf(requireNotNull(it.firstPlaceAmount), plannedPrice).zone() }
         val zones = plannedZones.keys.min()..plannedZones.keys.max()
         return BidCompetitionResult(
             baseAmount = rule.baseAmount,
@@ -200,7 +200,7 @@ internal class BidOpeningAnalysis(
         val position = positionOf(amount)
         return BidAmountOutcomeResult(
             bidAmount = amount,
-            bidRate = calculation.bidRateOf(amount),
+            bidRate = calculation.bidRateOf(amount, plannedPrice),
             position = position,
             expectedRank =
                 if (position == BidAmountPosition.ELIGIBLE) others.count { it >= minimumAmount.amount && it < amount } + 1 else null,
@@ -254,7 +254,7 @@ internal class BidOpeningAnalysis(
             companyName = companyName,
             ceoName = ceoName,
             bidAmount = amount,
-            bidRate = calculation.bidRateOf(amount),
+            bidRate = calculation.bidRateOf(amount, plannedPrice),
             position = positionOf(amount),
             belowMinimumOrder = null,
             combinationCount = outcome.combinationCount,

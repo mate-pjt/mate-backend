@@ -137,6 +137,35 @@ class BidOpeningAnalysisStorePersistenceAdapterTest {
     }
 
     @Test
+    fun `순공사원가 계산을 고치기 전에 저장한 개찰은 순공사원가가 있는 것만 한 번 다시 고른다`() {
+        insertOpening(openedAt = OPENED_AT)
+        val withPlannedCost = insertOpening(openedAt = OPENED_AT).bidResultId
+        jdbc.update("UPDATE bid_notice_results SET planned_price_pure_construction_cost = 95000000 WHERE id = ?", withPlannedCost)
+        // 계산은 기초금액에 실린 순공사원가를 먼저 쓴다. 저장된 시각은 0으로 두어 아래에서 더하지 않는다.
+        val withBaseCost = insertOpening(openedAt = OPENED_AT)
+        jdbc.update(
+            """
+            INSERT INTO bid_notice_base_amounts
+                (bid_notice_id, scope, base_amount, pure_construction_cost, source_input_at, source_payload_id, updated_at)
+            VALUES (?, 'NOTICE', 100000000, 95000000, now(), 1, to_timestamp(0))
+            """,
+            withBaseCost.bidNoticeId,
+        )
+        findDue().forEach { port.save(commandOf(it)) }
+        assertThat(findDue()).isEmpty()
+
+        // 고치기 전에는 자료가 저장된 시각만 더했다.
+        jdbc.update(
+            """
+            UPDATE bid_opening_analyses a SET source_version = extract(epoch FROM n.updated_at) + extract(epoch FROM r.updated_at)
+            FROM bid_notice_results r JOIN bid_notices n ON n.id = r.bid_notice_id WHERE r.id = a.bid_result_id
+            """,
+        )
+
+        assertThat(findDue().map { it.bidResultId }).containsExactlyInAnyOrder(withPlannedCost, withBaseCost.bidResultId)
+    }
+
+    @Test
     fun `미공개로 돌아가거나 지워지거나 개찰일시가 앞날로 바뀐 회차는 AI 채점만 남기고 비우며, 되돌아오면 다시 고른다`() {
         val opening = insertOpening(openedAt = OPENED_AT)
         val other = insertOpening(openedAt = OPENED_AT)
