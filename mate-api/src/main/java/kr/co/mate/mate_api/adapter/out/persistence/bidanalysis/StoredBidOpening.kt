@@ -36,11 +36,16 @@ internal fun BidOpeningFilter.toCondition(): Condition {
 /** 계산할 수 있던 개찰이다. */
 internal fun isCalculated(): Condition = BID_OPENING_ANALYSES.STATUS.eq(BidOpeningAnalysisStatus.AVAILABLE.name)
 
-/** 개찰 계산과 함께 읽을 AI 투찰가의 결과다. 개찰을 다시 계산했으면, 다시 넣어 볼 때까지 전의 결과를 읽지 않는다. */
+/**
+ * 개찰 계산과 함께 읽을 AI 투찰가의 결과다. 개찰을 다시 계산했으면, 다시 넣어 볼 때까지 전의 결과를 읽지 않는다.
+ *
+ * 두 작업은 따로 돌아, 넣어 보는 사이에도 개찰이 다시 계산될 수 있다. 그래서 넣어 본 시각이 아니라, 넣어 볼 때 읽은 계산의 시각을
+ * 저장해 두고 지금 계산과 같은지 본다.
+ */
 internal fun isCurrentForecastOutcome(): Condition =
     BID_OPENING_FORECAST_OUTCOMES.BID_RESULT_ID
         .eq(BID_OPENING_ANALYSES.BID_RESULT_ID)
-        .and(BID_OPENING_FORECAST_OUTCOMES.EVALUATED_AT.ge(BID_OPENING_ANALYSES.ANALYZED_AT))
+        .and(BID_OPENING_FORECAST_OUTCOMES.EVALUATED_AT.eq(BID_OPENING_ANALYSES.ANALYZED_AT))
 
 /**
  * 고른 개찰에 참여한 모든 업체의 투찰을 사정률 구간마다 센다.

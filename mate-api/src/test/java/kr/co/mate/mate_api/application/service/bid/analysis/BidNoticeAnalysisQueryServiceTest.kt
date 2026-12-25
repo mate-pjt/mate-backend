@@ -56,6 +56,23 @@ class BidNoticeAnalysisQueryServiceTest {
     }
 
     @Test
+    fun `모두 결과가 있는 개찰이면 예측을 읽지 않는다`() {
+        val outcome = ForecastOutcomeReadModel(BigDecimal("90900000"), standing(), companyCount = 4)
+        standings.latest[OPENED] = BidNoticeStandingReadModel(outcome, bidder = null)
+        val forecasts =
+            BidForecastReader(
+                forecasts = { error("읽지 않는다") },
+                conditions = BidPriceConditionReader { error("읽지 않는다") },
+                memberships = BidderBidSample.memberships(),
+                clock = BidderBidSample.CLOCK,
+            )
+        val service = BidNoticeAnalysisQueryService(forecasts, standings, BidderBidSample.myCompanyReader(BidderBidSample.FakeBids()))
+
+        val analysis = service.getAnalyses(ACCOUNT_ID, listOf(OPENED)).single()
+        assertThat(analysis.forecast?.bidAmount).isEqualByComparingTo("90900000")
+    }
+
+    @Test
     fun `공고 ID가 없거나 너무 많거나 양수가 아니면 거절한다`() {
         listOf(emptyList(), (1L..101L).toList(), listOf(1L, 0L)).forEach { ids ->
             val exception = assertThrows<MateException> { service().getAnalyses(ACCOUNT_ID, ids) }

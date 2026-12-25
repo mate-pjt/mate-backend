@@ -7,6 +7,6 @@ import java.time.OffsetDateTime
 data class BidForecastOutcomeSaveCommand(
     val bidResultId: Long,
     val outcome: BidAmountOutcomeResult,
-    /** 이 뒤에 개찰을 다시 계산하면 다시 넣어 본다. */
-    val evaluatedAt: OffsetDateTime,
+    /** 넣어 볼 회차를 고를 때 읽은 개찰 계산의 시각. 지금 저장된 계산의 시각과 다르면 다시 넣어 본다. */
+    val analyzedAt: OffsetDateTime,
 )

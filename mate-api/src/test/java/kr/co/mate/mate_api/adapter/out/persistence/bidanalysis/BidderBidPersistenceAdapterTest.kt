@@ -123,7 +123,7 @@ class BidderBidPersistenceAdapterTest {
             INSERT INTO bid_opening_forecast_outcomes
                 (bid_result_id, bid_rate, bid_amount, position, opening_rank, below_minimum_order, combination_count, same_amount_count,
                  evaluated_at)
-            VALUES (2, 1000500, 1, 'ELIGIBLE', 2, NULL, 273, 1, now()),
+            VALUES (2, 1000500, 1, 'ELIGIBLE', 2, NULL, 273, 1, (SELECT analyzed_at FROM bid_opening_analyses WHERE bid_result_id = 2)),
                    -- 개찰을 다시 계산하기 전에 넣어 본 결과다.
                    (1, 1000500, 1, 'ELIGIBLE', 2, NULL, 273, 1, '2000-01-01T00:00:00Z')
             """,

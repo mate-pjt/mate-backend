@@ -42,7 +42,7 @@ internal class StoredBidOpeningFixture(
     }
 
     /**
-     * 계산한 개찰을 넣는다.
+     * 계산한 개찰을 넣는다. 계산한 시각은 개찰일시와 같다.
      *
      * @param bids 하한선 미달, 1순위를 겨룬 업체, 예정가격을 넘은 업체 순서
      * @return 회차 ID. 공고 ID는 여기에 1,000을 더한 값이다.
@@ -60,7 +60,6 @@ internal class StoredBidOpeningFixture(
         bidType: String = "CONSTRUCTION",
         regionName: String? = null,
         isCalculated: Boolean = true,
-        analyzedAt: OffsetDateTime = openedAt,
     ): Long {
         val noticeId = id + 1_000
         jdbc.update(
@@ -101,7 +100,7 @@ internal class StoredBidOpeningFixture(
             plannedPriceRate.takeIf { isCalculated },
             reservePriceRange.takeIf { isCalculated },
             drawnNumbers?.toSqlArray().takeIf { isCalculated },
-            analyzedAt,
+            openedAt,
         )
         return id
     }
@@ -110,6 +109,7 @@ internal class StoredBidOpeningFixture(
      * 공고의 예측을 넣는다. 추천 사정률은 100.9250%다.
      *
      * @param expectedCompanyCounts 가장 적게, 가운데로, 가장 많이 본 참여 업체 수
+     * @param learnedUntil 이 시각 전에 열린 개찰까지 배웠다.
      */
     fun insertForecast(
         noticeId: Long,
@@ -118,6 +118,7 @@ internal class StoredBidOpeningFixture(
         isBacktest: Boolean = false,
         firstPlaceProbability: Double = 0.02,
         expectedCompanyCounts: Triple<Int, Int, Int> = Triple(30, 50, 90),
+        learnedUntil: OffsetDateTime = OffsetDateTime.parse("2026-11-01T15:00:00Z"),
     ) {
         val (low, middle, high) = expectedCompanyCounts
         jdbc.update(
@@ -127,7 +128,7 @@ internal class StoredBidOpeningFixture(
                  expected_company_count, expected_company_count_low, expected_company_count_high, similar_opening_count,
                  first_place_chances, company_shares, learned_from, learned_until, generated_at)
             VALUES (?, ?, ?, 1009250, ?, 0.02, ?, ?, ?, ?, array_fill(0.01::real, ARRAY[120]), array_fill(0.01::real, ARRAY[60]),
-                    now(), now(), now())
+                    '2026-05-01T00:00:00Z', ?, now())
             """,
             noticeId,
             isBacktest,
@@ -137,6 +138,7 @@ internal class StoredBidOpeningFixture(
             low,
             high,
             similarOpeningCount,
+            learnedUntil,
         )
     }
 

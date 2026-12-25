@@ -7,7 +7,6 @@ import kr.co.mate.mate_api.application.port.input.bid.analysis.BidAmountPosition
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidForecastOutcomeStorePort
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidNoticeStandingReadPort
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidStandingReadModel
-import kr.co.mate.mate_api.application.port.out.bid.analysis.DueForecastOutcomeReadModel
 import kr.co.mate.mate_api.application.port.out.bid.analysis.command.BidForecastOutcomeSaveCommand
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
@@ -54,11 +53,23 @@ class BidForecastOutcomePersistenceAdapterTest {
         insertOpening(id = 6, daysAgo = 1, isCalculated = false)
         insertOpening(id = 7, daysAgo = 1)
         fixture.insertOpening(id = 8, openedAt = NOW, bids = BIDS)
-        store.save(BidForecastOutcomeSaveCommand(3, ELIGIBLE, evaluatedAt = NOW.minusDays(3)))
-        store.save(BidForecastOutcomeSaveCommand(7, ELIGIBLE, evaluatedAt = NOW.minusDays(1)))
+        store.save(BidForecastOutcomeSaveCommand(3, ELIGIBLE, analyzedAt = NOW.minusDays(3)))
+        store.save(BidForecastOutcomeSaveCommand(7, ELIGIBLE, analyzedAt = NOW.minusDays(1)))
 
         assertThat(store.findDue(limit = 10).map { it.bidResultId }).containsExactly(2, 3, 1)
-        assertThat(store.findDue(limit = 1)).containsExactly(DueForecastOutcomeReadModel(1_002, 2, BigDecimal("100.9250")))
+        val latest = store.findDue(limit = 1).single()
+        assertThat(latest.bidNoticeId).isEqualTo(1_002)
+        assertThat(latest.recommendedRate).isEqualTo(BigDecimal("100.9250"))
+        assertThat(latest.analyzedAt).isEqualTo(NOW.minusDays(1))
+    }
+
+    @Test
+    fun `첫 개찰 뒤의 자료까지 배운 예측은 다시 입찰한 개찰에만 넣어 본다`() {
+        fixture.insertOpening(id = 1, openedAt = NOW.minusDays(7), bids = BIDS)
+        insertRebid(id = 2)
+        fixture.insertForecast(1_001, learnedUntil = NOW)
+
+        assertThat(store.findDue(limit = 10).map { it.bidResultId }).containsExactly(2)
     }
 
     @Test
@@ -91,26 +102,40 @@ class BidForecastOutcomePersistenceAdapterTest {
     }
 
     @Test
-    fun `개찰을 다시 계산했으면 다시 넣어 볼 때까지 전의 결과를 보여 주지 않는다`() {
-        fixture.insertOpening(id = 1, openedAt = NOW, bids = BIDS, analyzedAt = NOW.plusHours(1))
-        store.save(BidForecastOutcomeSaveCommand(1, ELIGIBLE, evaluatedAt = NOW))
+    fun `넣어 보는 사이에 개찰을 다시 계산했으면 그 결과를 보여 주지 않고 다시 고른다`() {
+        insertOpening(id = 1, daysAgo = 1)
+        val beforeRecalculation = store.findDue(limit = 10).single()
+        recalculate(analyzedAt = NOW, reservePriceRange = 3)
+        store.save(BidForecastOutcomeSaveCommand(1, ELIGIBLE, beforeRecalculation.analyzedAt))
 
         assertThat(standings.findForecastOutcome(1_001, 1)).isNull()
         assertThat(standings.findLatest(listOf(1_001), BIDDER).getValue(1_001).forecast).isNull()
 
-        store.save(BidForecastOutcomeSaveCommand(1, ELIGIBLE, evaluatedAt = NOW.plusHours(1)))
+        val afterRecalculation = store.findDue(limit = 10).single()
+        store.save(BidForecastOutcomeSaveCommand(1, ELIGIBLE, afterRecalculation.analyzedAt))
         assertThat(standings.findForecastOutcome(1_001, 1)).isNotNull()
         assertThat(standings.findLatest(listOf(1_001), BIDDER).getValue(1_001).forecast).isNotNull()
+        assertThat(store.findDue(limit = 10)).isEmpty()
+    }
+
+    @Test
+    fun `넣어 보는 사이에 예비가격 범위가 바뀌었으면 결과를 보여 주지도 다시 고르지도 않는다`() {
+        insertOpening(id = 1, daysAgo = 1)
+        val beforeRecalculation = store.findDue(limit = 10).single()
+        recalculate(analyzedAt = NOW, reservePriceRange = 2)
+        store.save(BidForecastOutcomeSaveCommand(1, ELIGIBLE, beforeRecalculation.analyzedAt))
+
+        assertThat(standings.findForecastOutcome(1_001, 1)).isNull()
+        assertThat(store.findDue(limit = 10)).isEmpty()
     }
 
     @Test
     fun `공고마다 가장 최근 개찰에서 AI 투찰가와 업체가 놓인 자리를 찾는다`() {
         fixture.insertOpening(id = 1, openedAt = NOW.minusDays(1), bids = BIDS, belowMinimumCount = 1)
-        fixture.insertOpening(id = 2, openedAt = NOW, bids = BIDS.reversed(), belowMinimumCount = 1)
-        jdbc.update("UPDATE bid_opening_analyses SET bid_notice_id = 1001 WHERE bid_result_id = 2")
+        insertRebid(id = 2, bids = BIDS.reversed(), belowMinimumCount = 1)
         fixture.insertOpening(id = 3, openedAt = NOW, bids = listOf(Bid(bidderId = null)))
         fixture.insertOpening(id = 4, openedAt = NOW, bids = BIDS, isCalculated = false)
-        store.save(BidForecastOutcomeSaveCommand(1, ELIGIBLE, NOW))
+        store.save(BidForecastOutcomeSaveCommand(1, ELIGIBLE, NOW.minusDays(1)))
         store.save(BidForecastOutcomeSaveCommand(3, ELIGIBLE, NOW))
 
         val latest = standings.findLatest(listOf(1_001, 1_003, 1_004, 1_005), BIDDER)
@@ -128,9 +153,8 @@ class BidForecastOutcomePersistenceAdapterTest {
     @Test
     fun `나중에 열린 개찰이 있어도 업체가 참여한 개찰을 먼저 찾는다`() {
         fixture.insertOpening(id = 1, openedAt = NOW.minusDays(1), bids = BIDS, belowMinimumCount = 1)
-        fixture.insertOpening(id = 2, openedAt = NOW, bids = listOf(Bid(bidderId = null)))
-        jdbc.update("UPDATE bid_opening_analyses SET bid_notice_id = 1001 WHERE bid_result_id = 2")
-        store.save(BidForecastOutcomeSaveCommand(1, ELIGIBLE, NOW))
+        insertRebid(id = 2, bids = listOf(Bid(bidderId = null)))
+        store.save(BidForecastOutcomeSaveCommand(1, ELIGIBLE, NOW.minusDays(1)))
         store.save(BidForecastOutcomeSaveCommand(2, BELOW_MINIMUM, NOW))
 
         val joined = standings.findLatest(listOf(1_001), BIDDER).getValue(1_001)
@@ -138,6 +162,27 @@ class BidForecastOutcomePersistenceAdapterTest {
         assertThat(joined.forecast?.standing?.position).isEqualTo(BidAmountPosition.ELIGIBLE)
         val latest = standings.findLatest(listOf(1_001), bidderId = null).getValue(1_001)
         assertThat(latest.forecast?.standing?.position).isEqualTo(BidAmountPosition.BELOW_MINIMUM)
+    }
+
+    /** 공고 1001을 [NOW]에 다시 입찰한 개찰이다. */
+    private fun insertRebid(
+        id: Long,
+        bids: List<Bid> = BIDS,
+        belowMinimumCount: Int = 0,
+    ) {
+        fixture.insertOpening(id, NOW, bids, belowMinimumCount)
+        jdbc.update("UPDATE bid_opening_analyses SET bid_notice_id = 1001 WHERE bid_result_id = ?", id)
+    }
+
+    private fun recalculate(
+        analyzedAt: OffsetDateTime,
+        reservePriceRange: Int,
+    ) {
+        jdbc.update(
+            "UPDATE bid_opening_analyses SET analyzed_at = ?, reserve_price_range = ? WHERE bid_result_id = 1",
+            analyzedAt,
+            reservePriceRange,
+        )
     }
 
     private fun insertOpening(

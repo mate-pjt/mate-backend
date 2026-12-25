@@ -21,8 +21,12 @@ class BidForecastOutcomePersistenceAdapter(
     BidNoticeStandingReadPort {
     override fun findDue(limit: Int): List<DueForecastOutcomeReadModel> =
         dsl
-            .select(BID_OPENING_ANALYSES.BID_NOTICE_ID, BID_OPENING_ANALYSES.BID_RESULT_ID, BID_NOTICE_RATE_FORECASTS.RECOMMENDED_RATE)
-            .from(BID_OPENING_ANALYSES)
+            .select(
+                BID_OPENING_ANALYSES.BID_NOTICE_ID,
+                BID_OPENING_ANALYSES.BID_RESULT_ID,
+                BID_OPENING_ANALYSES.ANALYZED_AT,
+                BID_NOTICE_RATE_FORECASTS.RECOMMENDED_RATE,
+            ).from(BID_OPENING_ANALYSES)
             .join(BID_NOTICE_RATE_FORECASTS)
             .on(BID_NOTICE_RATE_FORECASTS.BID_NOTICE_ID.eq(BID_OPENING_ANALYSES.BID_NOTICE_ID))
             .leftJoin(BID_OPENING_FORECAST_OUTCOMES)
@@ -30,6 +34,8 @@ class BidForecastOutcomePersistenceAdapter(
             .where(isCalculated())
             .and(BID_NOTICE_RATE_FORECASTS.RESERVE_PRICE_RANGE.eq(BID_OPENING_ANALYSES.RESERVE_PRICE_RANGE))
             .and(BID_NOTICE_RATE_FORECASTS.SIMILAR_OPENING_COUNT.ge(RateForecast.MINIMUM_SIMILAR_OPENINGS))
+            // 재입찰의 예측은 첫 개찰 뒤의 자료까지 배웠을 수 있어, 그때는 첫 개찰에 넣어 보지 않는다.
+            .and(BID_NOTICE_RATE_FORECASTS.LEARNED_UNTIL.le(BID_OPENING_ANALYSES.OPENED_AT))
             .and(BID_OPENING_FORECAST_OUTCOMES.BID_RESULT_ID.isNull)
             .orderBy(BID_OPENING_ANALYSES.OPENED_AT.desc(), BID_OPENING_ANALYSES.BID_RESULT_ID.desc())
             .limit(limit)
@@ -38,6 +44,7 @@ class BidForecastOutcomePersistenceAdapter(
                     bidNoticeId = requireNotNull(row[BID_OPENING_ANALYSES.BID_NOTICE_ID]),
                     bidResultId = requireNotNull(row[BID_OPENING_ANALYSES.BID_RESULT_ID]),
                     recommendedRate = requireNotNull(row[BID_NOTICE_RATE_FORECASTS.RECOMMENDED_RATE]).toRate(),
+                    analyzedAt = requireNotNull(row[BID_OPENING_ANALYSES.ANALYZED_AT]),
                 )
             }
 
@@ -52,7 +59,7 @@ class BidForecastOutcomePersistenceAdapter(
         row.belowMinimumOrder = command.outcome.belowMinimumOrder
         row.combinationCount = command.outcome.combinationCount
         row.sameAmountCount = command.outcome.sameAmountCompanyCount
-        row.evaluatedAt = command.evaluatedAt
+        row.evaluatedAt = command.analyzedAt
         dsl
             .insertInto(BID_OPENING_FORECAST_OUTCOMES)
             .set(row)

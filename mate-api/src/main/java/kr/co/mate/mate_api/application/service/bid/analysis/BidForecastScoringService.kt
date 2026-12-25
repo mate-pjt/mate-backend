@@ -8,32 +8,24 @@ import kr.co.mate.mate_api.application.port.out.bid.analysis.command.BidForecast
 import kr.co.mate.mate_api.global.logging.AppLog
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
-import java.time.Clock
-import java.time.OffsetDateTime
 
 /** 실제 업체들의 금액은 그대로 두고 AI 투찰가를 한 곳 더 넣어, 공고 상세와 같은 방법으로 결과를 계산한다. */
 @Service
 class BidForecastScoringService(
     private val outcomes: BidForecastOutcomeStorePort,
     private val openings: BidOpeningAnalysisReader,
-    private val clock: Clock,
 ) : BidForecastScoringUseCase {
-    override fun scoreDue(): Int {
-        val now = OffsetDateTime.now(clock)
-        return outcomes.findDue(BATCH_SIZE).count { score(it, now) }
-    }
+    override fun scoreDue(): Int = outcomes.findDue(BATCH_SIZE).count { score(it) }
 
     /** 저장하지 못한 회차는 다음 실행에서 다시 고른다. 원본이 바뀌어 이제 계산할 수 없는 회차는 개찰 계산을 고칠 때까지 기다린다. */
-    private fun score(
-        opening: DueForecastOutcomeReadModel,
-        evaluatedAt: OffsetDateTime,
-    ): Boolean =
+    private fun score(opening: DueForecastOutcomeReadModel): Boolean =
         try {
             val reading = openings.read(BidOpeningQuery(opening.bidNoticeId, opening.bidResultId))
             if (reading is BidOpeningReading.Available) {
-                val bidAmount = reading.analysis.rule.bidAmountAt(opening.recommendedRate)
+                // 금액은 투찰할 때 알 수 있던 조건으로 구하고, 순위와 탈락은 개찰 뒤에 알게 된 조건까지 써서 가린다.
+                val bidAmount = reading.ruleBeforeOpening.bidAmountAt(opening.recommendedRate)
                 val outcome = reading.analysis.amountOutcome(bidAmount, replacedAmount = null)
-                outcomes.save(BidForecastOutcomeSaveCommand(opening.bidResultId, outcome, evaluatedAt))
+                outcomes.save(BidForecastOutcomeSaveCommand(opening.bidResultId, outcome, opening.analyzedAt))
             }
             reading is BidOpeningReading.Available
         } catch (exception: RuntimeException) {
