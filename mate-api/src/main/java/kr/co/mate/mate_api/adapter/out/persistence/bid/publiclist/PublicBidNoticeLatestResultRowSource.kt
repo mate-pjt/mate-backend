@@ -153,7 +153,8 @@ class PublicBidNoticeLatestResultRowSource internal constructor(
             .from(participants)
             .where(participants.BID_RESULT_ID.eq(bidResultId))
             .and(participants.DELETED_AT.isNull)
-            .and(participants.OPENING_RANK.eq("1"))
+            // 1순위 인덱스의 조건과 글자까지 같아야 쓰이므로 값을 SQL에 직접 적는다.
+            .and(participants.OPENING_RANK.eq(DSL.inline("1")))
             .orderBy(participants.SOURCE_ROW_ORDER, participants.ID)
             .limit(1)
     }
