@@ -15,7 +15,6 @@ import kr.co.mate.mate_api.domain.bid.personalfilter.PersonalBidNoticeJointContr
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
 import org.assertj.core.api.Assertions.assertThat
 import org.jooq.DSLContext
-import org.jooq.impl.DSL
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -130,17 +129,29 @@ class PublicBidNoticeActiveCountIntegrationTest {
     }
 
     @Test
-    @DisplayName("결과 목록 필터는 공고 본문을 읽지 않고, 1순위 업체는 전용 인덱스로 찾는다")
+    @DisplayName("검색어 없는 결과 목록 필터는 공고 본문을 읽지 않는다")
     fun resultCandidates_filters_useNarrowIndexes() {
         forceIndexes()
-        val query = filteredQuery(BidNoticeListView.RESULT)
-        val candidates = resultRows.candidates(spec.resultNoticeCondition(query), DSL.trueCondition())
 
-        val plan = dsl.explain(dsl.select(candidates.bidResultId, candidates.firstPlaceName).from(candidates.table)).plan()
-
-        assertThat(plan)
+        assertThat(resultPlan(filteredQuery(BidNoticeListView.RESULT, keyword = null)))
             .contains("Index Only Scan using idx_bid_notices_result_candidate")
+    }
+
+    @Test
+    @DisplayName("결과 목록을 검색하면 1순위 업체는 전용 인덱스로 찾는다")
+    fun resultCandidates_keyword_usesFirstPlaceIndex() {
+        forceIndexes()
+
+        assertThat(resultPlan(filteredQuery(BidNoticeListView.RESULT)))
             .contains("Index Only Scan using idx_bn_result_participants_first_place")
+    }
+
+    /** 실제 결과 목록과 같은 공고 조건·검색 조건·결과 조건을 모두 넣은 실행 계획이다. */
+    private fun resultPlan(query: PublicBidNoticeListRowPageQuery): String {
+        val candidates = resultRows.candidates(spec.resultNoticeCondition(query), spec.resultNoticeKeywordCondition(query))
+        return dsl
+            .explain(dsl.select(candidates.bidResultId).from(candidates.table).where(spec.resultCondition(query, candidates)))
+            .plan()
     }
 
     /** 표가 작으면 통째로 읽는 편이 싸므로, 인덱스를 쓸 수 있는 식인지만 보려고 다른 읽기 방법을 끈다. */
@@ -150,24 +161,26 @@ class PublicBidNoticeActiveCountIntegrationTest {
         jdbc.execute("UPDATE pg_class SET relallvisible = relpages WHERE oid = 'bid_notices'::regclass")
     }
 
-    private fun filteredQuery(view: BidNoticeListView) =
-        allQuery().let {
-            it.copy(
-                noticeQuery =
-                    it.noticeQuery.copy(
-                        keyword = "공고",
-                        regionCodes = setOf("11"),
-                        industryCodes = setOf("0037"),
-                        contractMethods = setOf(ContractMethod.LIMITED),
-                    ),
-                view = view,
-                dateType = PersonalBidNoticeDateType.PARTICIPATION_DEADLINE,
-                dateFrom = LocalDate.parse("2026-07-01"),
-                amountType = PersonalBidNoticeAmountType.ESTIMATED_PRICE,
-                amountMin = 1,
-                jointContract = PersonalBidNoticeJointContract.AVAILABLE,
-            )
-        }
+    private fun filteredQuery(
+        view: BidNoticeListView,
+        keyword: String? = "공고",
+    ) = allQuery().let {
+        it.copy(
+            noticeQuery =
+                it.noticeQuery.copy(
+                    keyword = keyword,
+                    regionCodes = setOf("11"),
+                    industryCodes = setOf("0037"),
+                    contractMethods = setOf(ContractMethod.LIMITED),
+                ),
+            view = view,
+            dateType = PersonalBidNoticeDateType.PARTICIPATION_DEADLINE,
+            dateFrom = LocalDate.parse("2026-07-01"),
+            amountType = PersonalBidNoticeAmountType.ESTIMATED_PRICE,
+            amountMin = 1,
+            jointContract = PersonalBidNoticeJointContract.AVAILABLE,
+        )
+    }
 
     private fun allQuery() =
         PublicBidNoticeListRowPageQuery(
