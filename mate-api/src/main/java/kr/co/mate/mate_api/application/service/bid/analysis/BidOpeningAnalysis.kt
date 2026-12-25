@@ -41,7 +41,7 @@ internal class BidOpeningAnalysis(
             AnnouncedDraw(plannedPrice, drawnNumbers = reservePrices.filter { it.isDrawn }.map { it.number }.toSet()),
         )
     private val calculation = BidOpeningCalculation(rule, draw, competitors.mapNotNull { it.bidAmount })
-    private val minimumAmount = calculation.minimumAmountOf(plannedPrice)
+    private val minimumAmount = rule.minimumAmountOf(plannedPrice)
 
     /** 실제 예정가격이 기초금액의 몇 %인지 */
     val plannedPriceRate: BigDecimal = calculation.priceRateOf(plannedPrice)

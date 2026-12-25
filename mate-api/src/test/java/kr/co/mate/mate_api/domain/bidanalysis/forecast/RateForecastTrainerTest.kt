@@ -98,6 +98,19 @@ class RateForecastTrainerTest {
         assertThat(trainer.learn(monday(1), CASE, BID_RATES)).isNull()
     }
 
+    @Test
+    fun `배우기를 마치면 마지막 주의 개찰까지 배운 모델을 만들고, 마지막 개찰의 시각을 알려 준다`() {
+        val trainer = trainerAfter(weeks = 5)
+        // 개찰 결과는 몇 주씩 늦게 들어온다.
+        val now = monday(8)
+
+        val forecast = requireNotNull(trainer.finish(now)?.forecast(CASE))
+
+        assertThat(forecast.learnedUntil).isEqualTo(endOfLearning(lastWeek = 4))
+        assertThat(forecast.similarOpeningCount).isEqualTo(5 * 42 * PER_TIME)
+        assertThat(RateForecastTrainer().finish(now)).isNull()
+    }
+
     private fun trainerAfter(
         weeks: Int,
         bidRates: DoubleArray = BID_RATES,

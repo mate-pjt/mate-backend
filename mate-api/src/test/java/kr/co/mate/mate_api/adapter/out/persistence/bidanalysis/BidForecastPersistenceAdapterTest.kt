@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.adapter.out.persistence.bidanalysis
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.adapter.out.persistence.bidanalysis.StoredBidOpeningFixture.Bid
+import kr.co.mate.mate_api.application.port.out.bid.analysis.BidForecastReadPort
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidForecastSourcePort
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidForecastStorePort
 import kr.co.mate.mate_api.application.port.out.bid.analysis.ForecastNoticeReadModel
@@ -18,6 +19,8 @@ import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.transaction.annotation.Transactional
 import java.time.OffsetDateTime
+import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -29,6 +32,9 @@ class BidForecastPersistenceAdapterTest {
 
     @Autowired
     private lateinit var store: BidForecastStorePort
+
+    @Autowired
+    private lateinit var forecasts: BidForecastReadPort
 
     @Autowired
     private lateinit var jdbc: JdbcTemplate
@@ -81,7 +87,7 @@ class BidForecastPersistenceAdapterTest {
         jdbc.update("UPDATE bid_notices SET bid_end_date = ?, open_date = ?", CLOSED_AT, CLOSED_AT.plusHours(1))
         insertBaseAmount(noticeId = 1_001)
         insertBaseAmount(noticeId = 1_002)
-        store.saveAll(listOf(forecastOf(noticeId = 1_002)))
+        store.saveAll(listOf(forecastOf(noticeId = 1_002, isBacktest = true)))
         insertBaseAmount(noticeId = 1_003, publishedAt = CLOSED_AT)
         insertBaseAmount(noticeId = 1_004, publishedAt = null)
         insertBaseAmount(noticeId = 1_005, range = 2)
@@ -136,55 +142,77 @@ class BidForecastPersistenceAdapterTest {
     }
 
     @Test
-    fun `추첨한 예정가격에 따라 1순위를 가리는 규칙이 달라지는 개찰은 배우지 않는다`() {
-        // 사정률 103%로 투찰한 금액이 가장 낮은 예정가격인 기초금액의 97.5%를 넘으면 예정가격을 넘는 추첨이 생긴다.
-        insertOpening(id = 1, openedAt = NOW.minusDays(1), lowerLimitRate = "94.6")
-        insertOpening(id = 2, openedAt = NOW.minusDays(1), lowerLimitRate = "94.7")
-        insertOpening(id = 3, openedAt = NOW.minusDays(1), aValue = 50_000_000)
-        insertOpening(id = 4, openedAt = NOW.minusDays(1), aValue = 60_000_000)
-        // 순공사원가 규칙은 예정가격이 100억 원 미만인 공사에만 있고, 예정가격은 기초금액의 97%부터 103%까지다.
-        insertOpening(id = 5, openedAt = NOW.minusDays(1), baseAmount = 9_699_000_000)
-        insertOpening(id = 6, openedAt = NOW.minusDays(1), baseAmount = 9_700_000_000)
-        insertOpening(id = 7, openedAt = NOW.minusDays(1), baseAmount = 10_310_000_000)
-        insertOpening(id = 8, openedAt = NOW.minusDays(1), baseAmount = 10_311_000_000)
-        insertOpening(id = 9, openedAt = NOW.minusDays(1), baseAmount = 10_000_000_000, bidType = "GOODS")
-        // 순공사원가의 98%도 탈락선이다. 순공사원가가 기초금액의 97%면 103%일 때 97.9%가 되어 가장 낮은 예정가격을 넘는다.
-        insertOpening(id = 10, openedAt = NOW.minusDays(1))
-        insertBaseAmount(noticeId = 1_010, cost = 96_000_000)
-        insertOpening(id = 11, openedAt = NOW.minusDays(1))
-        insertBaseAmount(noticeId = 1_011, cost = 97_000_000)
-        insertOpening(id = 12, openedAt = NOW.minusDays(1), baseAmount = 10_311_000_000)
-        insertBaseAmount(noticeId = 1_012, amount = 10_311_000_000, cost = 10_311_000_000)
+    fun `공사의 순공사원가는 기초금액과 함께 공개된 값을 읽고 없으면 개찰 결과의 값을 기초금액에 맞춘다`() {
+        for (id in 1L..4L) insertOpening(id, openedAt = NOW.minusDays(1))
+        insertOpening(id = 5, openedAt = NOW.minusDays(1), bidType = "GOODS")
+        insertBaseAmount(noticeId = 1_001, cost = 90_000_000)
         // 기초금액을 아직 정하지 않은 0원 줄에도 순공사원가는 있을 수 있다.
-        insertOpening(id = 13, openedAt = NOW.minusDays(1))
-        insertBaseAmount(noticeId = 1_013, amount = 0, cost = 97_000_000)
-        // 개찰 결과에만 있는 순공사원가는 예정가격에 맞춘 값이다. 기초금액에 맞춰 원 아래를 버리면 96,592,033원과 96,592,034원이고,
-        // 103%와 98%를 곱할 때마다 원 단위로 올리면 97,499,999원과 97,500,001원이 되어 둘째만 97.5%를 넘는다.
-        for (id in 14L..16L) insertOpening(id, openedAt = NOW.minusDays(1))
+        insertBaseAmount(noticeId = 1_002, amount = 0, cost = 80_000_000)
+        insertBaseAmount(noticeId = 1_005, cost = 90_000_000)
+        // 개찰 결과의 순공사원가는 예정가격에 맞춘 값이다: 96,592,093 × 1억 ÷ 100,000,060의 원 아래를 버린다.
         jdbc.update(
             """
             INSERT INTO bid_notice_results
                 (id, bid_notice_id, bid_clsfc_no, rbid_no, result_status, planned_price, planned_price_pure_construction_cost)
-            VALUES (14, 1014, '1', '000', 'OPENED', 100000060.05, 96592092), (15, 1015, '1', '000', 'OPENED', 100000060, 96592092),
-                   (16, 1016, '1', '000', 'OPENED', 100000060, 99000000)
+            VALUES (1, 1001, '1', '000', 'OPENED', 100000060, 96592093), (3, 1003, '1', '000', 'OPENED', 100000060, 96592093)
             """,
         )
-        // 기초금액과 함께 공개된 순공사원가가 있으면 개찰 결과의 값은 보지 않는다.
-        insertBaseAmount(noticeId = 1_016, cost = 90_000_000)
-        // 낙찰하한가는 0.01원 단위로 올린다. 975.972998원이 975.98원이 되어 가장 낮은 예정가격 975.975원을 넘는다.
-        insertOpening(id = 17, openedAt = NOW.minusDays(1), lowerLimitRate = "94.66", baseAmount = 1_001)
 
-        val openings = source.findOpenings(openedFrom = NOW.minusDays(2), after = null, limit = 20)
+        val openings = source.findOpenings(openedFrom = NOW.minusDays(2), after = null, limit = 10)
 
-        assertThat(openings.map { it.bidResultId }).containsExactly(1, 3, 5, 8, 9, 10, 12, 14, 16)
+        assertThat(openings.map { it.pureConstructionCost?.toLong() }).containsExactly(90_000_000, 80_000_000, 96_592_035, null, null)
     }
 
     @Test
-    fun `예측을 공고마다 한 번만 저장하고 이미 있으면 그대로 둔다`() {
+    fun `지금 투찰할 수 있고 예측이 없거나 오래된 공고만 찾는다`() {
         insertNotice(id = 1)
-        store.saveAll(emptyList())
-        store.saveAll(listOf(forecastOf(noticeId = 1)))
-        store.saveAll(listOf(forecastOf(noticeId = 1, rate = 101.025)))
+        insertNotice(id = 2, bidEndDate = null, openDate = NOW.plusSeconds(1))
+        insertNotice(id = 3, bidEndDate = NOW, openDate = NOW.plusDays(1))
+        insertNotice(id = 4, bidEndDate = null, openDate = NOW)
+        insertNotice(id = 5, isPublished = false)
+        insertNotice(id = 6, status = "CANCELLED")
+        insertNotice(id = 7, priceMethod = "단일예가")
+        insertNotice(id = 8, lowerLimitRate = "0")
+        insertNotice(id = 9, baseAmount = 0)
+        insertNotice(id = 10)
+        // 마감이 남았어도 결과가 먼저 발표될 수 있다.
+        insertNotice(id = 11)
+        announceResult(noticeId = 11)
+        insertNotice(id = 12)
+        insertNextRound(id = 13, of = 12)
+        insertNotice(id = 14)
+        insertNextRound(id = 15, of = 14, status = "CANCELLED")
+
+        assertThat(findDue()).containsExactly(1, 2, 10, 13)
+
+        store.saveAll(listOf(forecastOf(noticeId = 1, generatedAt = NOW), forecastOf(noticeId = 10, generatedAt = NOW.minusSeconds(1))))
+        assertThat(findDue()).containsExactly(2, 10, 13)
+    }
+
+    @Test
+    fun `예측한 뒤에 예비가격 범위가 바뀐 공고는 오래되지 않았어도 다시 찾는다`() {
+        insertNotice(id = 1)
+        insertNotice(id = 2)
+        store.saveAll(listOf(forecastOf(noticeId = 1), forecastOf(noticeId = 2)))
+        assertThat(findDue()).isEmpty()
+
+        jdbc.update(
+            """
+            UPDATE bid_notice_base_amounts SET reserve_price_range_begin_rate = -2, reserve_price_range_end_rate = 2
+            WHERE bid_notice_id = 1
+            """,
+        )
+        assertThat(findDue()).containsExactly(1)
+
+        store.saveAll(listOf(forecastOf(noticeId = 1, reservePriceRange = 2)))
+        assertThat(findDue()).isEmpty()
+    }
+
+    @Test
+    fun `투찰이 끝나기 전의 예측은 새것으로 바꾸고 끝난 뒤에 채우는 예측은 있는 것을 지킨다`() {
+        insertNotice(id = 1)
+        assertThat(store.saveAll(emptyList())).isZero()
+        assertThat(store.saveAll(listOf(forecastOf(noticeId = 1, rate = 100.525, isBacktest = true)))).isEqualTo(1)
 
         val row = jdbc.queryForMap("SELECT * FROM bid_notice_rate_forecasts")
         assertThat(row["is_backtest"]).isEqualTo(true)
@@ -198,7 +226,58 @@ class BidForecastPersistenceAdapterTest {
         assertThat(row["similar_opening_count"]).isEqualTo(700)
         assertThat(jdbc.queryForObject("SELECT first_place_chances[2] FROM bid_notice_rate_forecasts", Double::class.java)).isEqualTo(0.5)
         assertThat(jdbc.queryForObject("SELECT company_shares[60] FROM bid_notice_rate_forecasts", Double::class.java)).isEqualTo(59.0)
+
+        store.saveAll(listOf(forecastOf(noticeId = 1, rate = 101.025)))
+        assertThat(savedRate()).isEqualTo(1_010_250)
+        assertThat(store.saveAll(listOf(forecastOf(noticeId = 1, rate = 99.025, isBacktest = true)))).isZero()
+        assertThat(savedRate()).isEqualTo(1_010_250)
+        store.saveAll(listOf(forecastOf(noticeId = 1, rate = 99.525)))
+        assertThat(savedRate()).isEqualTo(995_250)
     }
+
+    @Test
+    fun `저장하는 순간에 투찰할 수 없는 공고에는 새로 넣지도, 있던 예측을 고치지도 않는다`() {
+        for (id in 1L..6L) insertNotice(id)
+        store.saveAll((1L..5L).map { forecastOf(noticeId = it, rate = 100.525) })
+        jdbc.update("UPDATE bid_notices SET bid_end_date = ? WHERE id IN (2, 6)", NOW)
+        announceResult(noticeId = 3)
+        jdbc.update("UPDATE bid_notices SET status = 'CANCELLED' WHERE id = 4")
+        insertNextRound(id = 7, of = 5)
+
+        // 2번과 6번은 예측을 마친 뒤, 저장하기 전에 마감됐다.
+        val savedCount = store.saveAll((1L..6L).map { forecastOf(noticeId = it, rate = 99.525, generatedAt = NOW.minusSeconds(1)) })
+
+        assertThat(savedCount).isEqualTo(1)
+        val rates = jdbc.queryForList("SELECT recommended_rate FROM bid_notice_rate_forecasts ORDER BY bid_notice_id", Int::class.java)
+        assertThat(rates).containsExactly(995_250, 1_005_250, 1_005_250, 1_005_250, 1_005_250)
+        // 끝난 개찰에 채우는 예측은 투찰이 끝난 공고에 저장한다.
+        assertThat(store.saveAll(listOf(forecastOf(noticeId = 6, isBacktest = true)))).isEqualTo(1)
+    }
+
+    @Test
+    fun `투찰이 끝나기 전에 만든 예측을 공고 여러 개씩 그대로 되읽는다`() {
+        for (id in 1L..6L) insertNotice(id)
+        val saved = forecastOf(noticeId = 1)
+        store.saveAll(listOf(saved, forecastOf(noticeId = 2, rate = 99.525), forecastOf(noticeId = 4, isBacktest = true)))
+        store.saveAll(listOf(forecastOf(noticeId = 5), forecastOf(noticeId = 6)))
+        // 투찰이 끝난 뒤에는 그대로 읽지만, 취소되거나 새 차수로 바뀐 공고의 예측은 읽지 않는다.
+        jdbc.update("UPDATE bid_notices SET bid_end_date = ? WHERE id = 1", NOW)
+        jdbc.update("UPDATE bid_notices SET status = 'CANCELLED' WHERE id = 5")
+        insertNextRound(id = 7, of = 6)
+
+        val read = forecasts.findAll(listOf(1, 3, 4, 5, 6))
+
+        assertThat(read).containsOnlyKeys(1)
+        val stored = read.getValue(1)
+        assertThat(stored.reservePriceRange).isEqualTo(3)
+        assertThat(stored.generatedAt).isEqualTo(NOW)
+        assertThat(stored.forecast).usingRecursiveComparison().isEqualTo(saved.forecast)
+    }
+
+    private fun savedRate() =
+        jdbc.queryForObject("SELECT recommended_rate FROM bid_notice_rate_forecasts WHERE NOT is_backtest", Int::class.java)
+
+    private fun findDue() = source.findDueNotices(NOW, generatedBefore = NOW).map { it.bidNoticeId }
 
     private fun insertOpening(
         id: Long,
@@ -207,14 +286,9 @@ class BidForecastPersistenceAdapterTest {
         isCalculated: Boolean = true,
         lowerLimitRate: String = "87.745",
         bidType: String = "CONSTRUCTION",
-        baseAmount: Long = 100_000_000,
-        aValue: Long = 0,
     ) {
         val bids = listOf(Bid(bidderId = null, rate = 995_000), Bid(bidderId = null, rate = 1_002_500))
         fixture.insertOpening(id, openedAt, bids, reservePriceRange = reservePriceRange, bidType = bidType, isCalculated = isCalculated)
-        if (isCalculated) {
-            jdbc.update("UPDATE bid_opening_analyses SET base_amount = ?, a_value = ? WHERE bid_result_id = ?", baseAmount, aValue, id)
-        }
         jdbc.update(
             """
             UPDATE bid_notices
@@ -252,14 +326,48 @@ class BidForecastPersistenceAdapterTest {
         )
     }
 
-    private fun insertNotice(id: Long) {
+    private fun insertNotice(
+        id: Long,
+        bidEndDate: OffsetDateTime? = NOW.plusDays(1),
+        openDate: OffsetDateTime? = NOW.plusDays(1),
+        isPublished: Boolean = true,
+        status: String = "NORMAL",
+        priceMethod: String = "복수예가",
+        lowerLimitRate: String = "87.745",
+        baseAmount: Long = 1_000,
+    ) {
         jdbc.update(
             """
-            INSERT INTO bid_notices (id, bid_ntce_no, bid_ntce_ord, notice_name, bid_type, status)
-            VALUES (?, 'FORECAST-' || ?, '000', '예측할 공고', 'CONSTRUCTION', 'NORMAL')
+            INSERT INTO bid_notices
+                (id, bid_ntce_no, bid_ntce_ord, notice_name, bid_type, status, bid_end_date, open_date, price_decision_method_name,
+                 lower_bound_rate)
+            VALUES (?, 'FORECAST-' || ?, '000', '예측할 공고', 'CONSTRUCTION', ?, ?, ?, ?, ?::numeric)
             """,
             id,
             id,
+            status,
+            bidEndDate,
+            openDate,
+            priceMethod,
+            lowerLimitRate,
+        )
+        insertBaseAmount(noticeId = id, amount = baseAmount)
+        if (isPublished) jdbc.update("INSERT INTO bid_notice_user_publications (bid_notice_id, published_at) VALUES (?, now())", id)
+    }
+
+    private fun insertNextRound(
+        id: Long,
+        of: Long,
+        status: String = "NORMAL",
+    ) {
+        insertNotice(id, status = status)
+        jdbc.update("UPDATE bid_notices SET bid_ntce_no = 'FORECAST-' || ?, bid_ntce_ord = '001' WHERE id = ?", of, id)
+    }
+
+    private fun announceResult(noticeId: Long) {
+        jdbc.update(
+            "INSERT INTO bid_notice_results (bid_notice_id, bid_clsfc_no, rbid_no, result_status) VALUES (?, '1', '000', 'AWARDED')",
+            noticeId,
         )
     }
 
@@ -305,9 +413,13 @@ class BidForecastPersistenceAdapterTest {
     private fun forecastOf(
         noticeId: Long,
         rate: Double = 100.525,
+        isBacktest: Boolean = false,
+        generatedAt: OffsetDateTime = NOW,
+        reservePriceRange: Int = 3,
     ) = BidForecastSaveCommand(
         bidNoticeId = noticeId,
-        reservePriceRange = 3,
+        isBacktest = isBacktest,
+        reservePriceRange = reservePriceRange,
         forecast =
             RateForecast(
                 recommendedRate = rate,
@@ -322,11 +434,12 @@ class BidForecastPersistenceAdapterTest {
                 learnedFrom = NOW.minusDays(60).toInstant(),
                 learnedUntil = NOW.minusDays(1).toInstant(),
             ),
-        generatedAt = NOW,
+        generatedAt = generatedAt,
     )
 
     private companion object {
-        private val NOW = OffsetDateTime.parse("2026-12-25T00:00:00Z")
+        /** 예측을 저장할 때 데이터베이스의 현재 시각으로 마감을 가리므로 실제 시각을 쓴다. */
+        private val NOW = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.SECONDS)
         private val CLOSED_AT = NOW.minusDays(1).minusHours(2)
     }
 }

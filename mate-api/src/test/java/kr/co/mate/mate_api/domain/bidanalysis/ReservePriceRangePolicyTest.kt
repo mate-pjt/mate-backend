@@ -31,4 +31,14 @@ class ReservePriceRangePolicyTest {
 
         assertThat(ReservePriceRangePolicy.infer(rates)).isEqualTo(expected)
     }
+
+    @ParameterizedTest(name = "공고에 적힌 {0}%부터 {1}%까지 → {2}")
+    @CsvSource("-2.000000, 2, 2", "-3, 3.0, 3", "-2.5, 2.5, ", "-2, 0, ", "-2, 3, ", "0, 3, ", ", 3, ", "-3, , ")
+    fun `공고에 적힌 범위는 양쪽이 같은 2나 3일 때만 고른다`(
+        beginRate: BigDecimal?,
+        endRate: BigDecimal?,
+        expected: Int?,
+    ) {
+        assertThat(ReservePriceRangePolicy.of(beginRate, endRate)).isEqualTo(expected)
+    }
 }

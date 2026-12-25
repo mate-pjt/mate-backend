@@ -62,6 +62,17 @@ class RateForecastTrainer {
         return forecast
     }
 
+    /**
+     * 배운 개찰을 모두 쓰는 모델을 만든다.
+     *
+     * @param now 지금 시각. 마지막으로 배운 주가 끝났으면 그 주의 예측이 어긋난 만큼도 고친다.
+     * @return 개찰이 모자라면 null
+     */
+    fun finish(now: Instant): RateForecastModel? {
+        if (now >= nextMonday) calibrate()
+        return toModel()
+    }
+
     private fun toModel(): RateForecastModel? =
         companyCounts.toModel()?.let { RateForecastModel(it, curves.copy(), calibrations.toMap(), learnedFrom, learnedUntil) }
 
