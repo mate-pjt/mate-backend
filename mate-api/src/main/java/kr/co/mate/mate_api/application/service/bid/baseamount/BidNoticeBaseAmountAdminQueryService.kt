@@ -201,10 +201,10 @@ class BidNoticeBaseAmountCollectionTargetRecoveryService(
             throw MateException(GlobalErrorCode.RESOURCE_CONFLICT, "NEEDS_REVIEW 상태만 재개할 수 있습니다.")
         }
         val currentAt = OffsetDateTime.now(clock)
-        val bidEndAt =
-            target.bidEndAt
-                ?: throw MateException(GlobalErrorCode.RESOURCE_CONFLICT, "입찰마감일이 없어 자동 재확인을 재개할 수 없습니다.")
-        if (BidNoticeBaseAmountRecheckPolicy.isExpired(currentAt, bidEndAt)) {
+        val recheckBaseDate =
+            target.recheckBaseDate
+                ?: throw MateException(GlobalErrorCode.RESOURCE_CONFLICT, "입찰마감일과 개찰일이 모두 없어 자동 재확인을 재개할 수 없습니다.")
+        if (BidNoticeBaseAmountRecheckPolicy.isExpired(currentAt, recheckBaseDate)) {
             throw MateException(GlobalErrorCode.RESOURCE_CONFLICT, "입찰마감 후 재확인 가능 기간이 지났습니다.")
         }
         recoveryPort.resumeTechnicalState(

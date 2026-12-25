@@ -40,7 +40,7 @@ interface BidNoticeBaseAmountCollectionRecoveryPort {
     /** 기존 기술 상태가 있으면 성공 상태로 초기화하고 마지막 실패 감사 정보는 보존한다. */
     fun resetTechnicalState(command: BidNoticeBaseAmountTechnicalStateResetCommand)
 
-    /** 운영자 재개를 위해 기술 상태와 활성 공고 마감일을 같은 transaction에서 잠가 조회한다. */
+    /** 운영자 재개를 위해 기술 상태와 활성 공고의 재확인 기준일을 같은 transaction에서 잠가 조회한다. */
     fun findResumeTargetForUpdate(
         bidNoticeId: Long,
         targetType: BidNoticeBaseAmountCollectionTargetType,

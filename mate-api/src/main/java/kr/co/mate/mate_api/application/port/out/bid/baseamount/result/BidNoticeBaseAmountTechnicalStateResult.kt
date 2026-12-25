@@ -12,10 +12,11 @@ data class BidNoticeBaseAmountTechnicalStateResult(
     val needsReviewAt: OffsetDateTime?,
 )
 
+/** @property recheckBaseDate 재확인 기간을 세는 기준일. 마감일이고, 마감일이 없으면 개찰일이다. */
 data class BidNoticeBaseAmountTechnicalStateResumeLockResult(
     val bidNoticeId: Long,
     val targetType: BidNoticeBaseAmountCollectionTargetType,
-    val bidEndAt: OffsetDateTime?,
+    val recheckBaseDate: OffsetDateTime?,
     val technicalStatus: BidNoticeBaseAmountTechnicalStatus,
     val consecutiveFailureCount: Int,
 )

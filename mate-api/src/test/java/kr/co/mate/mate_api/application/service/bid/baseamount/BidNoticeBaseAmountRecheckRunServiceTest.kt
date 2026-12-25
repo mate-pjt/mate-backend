@@ -339,7 +339,7 @@ class BidNoticeBaseAmountRecheckRunServiceTest {
             bidNoticeId = id,
             bidNtceNo = "R26BK${id.toString().padStart(6, '0')}",
             bidNtceOrd = "00",
-            bidEndDate = NOW.plusDays(1),
+            recheckBaseDate = NOW.plusDays(1),
             nextCheckAt = NOW.minusMinutes(10),
             targetType = BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT,
             businessType = BidType.CONSTRUCTION,

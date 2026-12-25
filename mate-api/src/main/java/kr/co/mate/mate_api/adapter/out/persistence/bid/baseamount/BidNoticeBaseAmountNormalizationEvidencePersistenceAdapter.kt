@@ -44,6 +44,7 @@ class BidNoticeBaseAmountNormalizationEvidencePersistenceAdapter(
                 BID_NOTICES.BID_NTCE_ORD,
                 BID_NOTICES.BID_TYPE,
                 BID_NOTICES.BID_END_DATE,
+                BID_NOTICES.OPEN_DATE,
             ).from(BID_NOTICES)
             .where(row(BID_NOTICES.BID_NTCE_NO, BID_NOTICES.BID_NTCE_ORD).`in`(rows))
             .and(BID_NOTICES.DELETED_AT.isNull)
@@ -60,6 +61,7 @@ class BidNoticeBaseAmountNormalizationEvidencePersistenceAdapter(
                 BID_NOTICES.BID_NTCE_ORD,
                 BID_NOTICES.BID_TYPE,
                 BID_NOTICES.BID_END_DATE,
+                BID_NOTICES.OPEN_DATE,
             ).from(BID_NOTICES)
             .where(BID_NOTICES.ID.eq(bidNoticeId))
             .and(BID_NOTICES.DELETED_AT.isNull)
@@ -75,7 +77,7 @@ class BidNoticeBaseAmountNormalizationEvidencePersistenceAdapter(
                     bidNtceOrd = required(get(BID_NOTICES.BID_NTCE_ORD), "$context 차수가 없습니다."),
                 ),
             businessType = parseBusinessType(get(BID_NOTICES.BID_TYPE), context),
-            bidEndDate = get(BID_NOTICES.BID_END_DATE),
+            recheckBaseDate = get(BID_NOTICES.BID_END_DATE) ?: get(BID_NOTICES.OPEN_DATE),
         )
 
     /** DB 공고 업무 유형을 domain enum으로 복원하고 손상된 값은 C006 경계로 거부한다. */

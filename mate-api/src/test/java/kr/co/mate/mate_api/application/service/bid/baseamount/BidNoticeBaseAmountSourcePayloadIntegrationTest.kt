@@ -35,12 +35,17 @@ import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.context.TestPropertySource
 import org.springframework.test.context.bean.override.mockito.MockitoBean
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.TransactionDefinition
+import org.springframework.transaction.support.TransactionTemplate
 import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import java.math.BigDecimal
 import java.time.OffsetDateTime
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 
 /**
  * 이 테스트는 migration이 넣은 A값 구성요소 정의를 기준 데이터로 쓴다.
@@ -78,6 +83,9 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
 
     @Autowired
     private lateinit var jdbcTemplate: JdbcTemplate
+
+    @Autowired
+    private lateinit var transactionManager: PlatformTransactionManager
 
     @MockitoBean
     private lateinit var dispatcher: NaraSourcePayloadJobDispatcher
@@ -887,6 +895,35 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
     }
 
     @Test
+    @DisplayName("마감일이 없는 공고의 단건 정상 0건은 개찰일을 기준으로 다음 확인을 하루 뒤로 잡는다")
+    fun process_targetedEmptyWithoutBidEndDate_schedulesByOpenDate() {
+        val collectionRunId = insertCollectionRun()
+        val bidNoticeId = insertBidNoticeWithoutEndDate(SAVED_AT.minusDays(1), "000")
+        insertInitialStates(bidNoticeId)
+        val requestKey = automaticRequestKey(collectionRunId, bidNoticeId)
+        insertAutomaticSnapshot(collectionRunId, bidNoticeId, requestKey)
+
+        ingestionService.ingest(
+            command(
+                requestKey = requestKey,
+                collectionRunId = collectionRunId,
+                requestScope = BidNoticeBaseAmountRequestScope.BID_NOTICE,
+                pageNo = null,
+                targetBidNoticeId = bidNoticeId,
+                requestedBidNtceNo = "R26BK000001",
+                requestedBidNtceOrd = "000",
+                fetchedAt = SAVED_AT,
+                payloadJson = emptyPayload(),
+            ),
+        )
+        coordinator.process(findJobId(requestKey))
+
+        assertThat(findBaseStatus(bidNoticeId)).isEqualTo("UNCHECKED")
+        assertThat(findBaseLifecycleAt(bidNoticeId, "last_checked_at")).isEqualTo(SAVED_AT)
+        assertThat(findBaseLifecycleAt(bidNoticeId, "next_check_at")).isEqualTo(SAVED_AT.plusDays(1))
+    }
+
+    @Test
     @DisplayName("늦게 완료된 과거 단건 Job은 이미 갱신된 재확인 일정을 뒤로 돌리지 않는다")
     fun process_olderTargetedEmptyJob_doesNotRegressLifecycle() {
         val newerCollectionRunId = insertCollectionRun()
@@ -1154,10 +1191,9 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
     }
 
     @Test
-    @DisplayName("기초금액과 A 재조회가 동시에 도래하면 서로 다른 대상 유형으로 모두 반환한다")
+    @DisplayName("기초금액 첫 확인과 A 재조회가 동시에 도래하면 첫 확인을 앞에 두고 서로 다른 대상 유형으로 모두 반환한다")
     fun findTargets_dueBaseAmountAndAValue_returnsBothTargetTypes() {
-        val bidNoticeId = insertBidNotice()
-        insertInitialStates(bidNoticeId)
+        val bidNoticeId = insertDueNotice("000", nextCheckAt = SAVED_AT, firstOutcome = null)
         jdbcTemplate.update(
             """
             UPDATE bid_notice_a_values
@@ -1174,7 +1210,7 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
             )
 
         assertThat(result.items.map { it.targetType.name })
-            .containsExactly("A_VALUE", "BASE_AMOUNT")
+            .containsExactly("BASE_AMOUNT", "A_VALUE")
     }
 
     @Test
@@ -1263,7 +1299,7 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
     }
 
     @Test
-    @DisplayName("마감일이 없는 공고는 개찰일이 기간을 넘기면 재확인을 끝내고, 기간 안이면 대상으로 고르지 않으며, 두 날짜가 모두 없을 때만 누락으로 센다")
+    @DisplayName("마감일이 없는 공고는 개찰일이 기간을 넘기면 재확인을 끝내고, 기간 안이면 대상으로 고르며, 두 날짜가 모두 없을 때만 누락으로 센다")
     fun findTargets_withoutBidEndDate_expiresByOpenDateOnly() {
         val openDateExpired = insertBidNoticeWithoutEndDate(OffsetDateTime.parse("2026-07-01T10:00:00+09:00"), "000")
         val openDateInGrace = insertBidNoticeWithoutEndDate(OffsetDateTime.parse("2026-07-20T10:00:00+09:00"), "001")
@@ -1278,7 +1314,8 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
                 ),
             )
 
-        assertThat(result.items).isEmpty()
+        assertThat(result.items.map { it.bidNoticeId to it.targetType })
+            .containsExactly(openDateInGrace to BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT)
         assertThat(findBaseStatus(openDateExpired)).isEqualTo("RECHECK_EXHAUSTED")
         assertThat(findAStatus(openDateExpired)).isEqualTo("RECHECK_EXHAUSTED")
         assertThat(findBaseStatus(openDateInGrace)).isEqualTo("UNCHECKED")
@@ -1288,15 +1325,17 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
     }
 
     @Test
-    @DisplayName("마감일이 없는 공고의 A값 적용 여부 미확인·보완 필요 상태도 개찰일이 기간을 넘기면 재확인을 끝내고, 기간 안이면 그대로 둔다")
+    @DisplayName("마감일이 없는 공고의 A값 적용 여부 미확인·보완 필요 상태도 개찰일이 기간을 넘기면 재확인을 끝내고, 기간 안이면 대상으로 고른다")
     fun findTargets_withoutBidEndDate_expiresPendingAValueByOpenDate() {
         val unknownExpired = insertBidNoticeWithoutEndDate(OffsetDateTime.parse("2026-07-01T10:00:00+09:00"), "010")
         val reconciliationExpired = insertBidNoticeWithoutEndDate(OffsetDateTime.parse("2026-07-01T10:00:00+09:00"), "011")
         val unknownInGrace = insertBidNoticeWithoutEndDate(OffsetDateTime.parse("2026-07-20T10:00:00+09:00"), "012")
+        val reconciliationInGrace = insertBidNoticeWithoutEndDate(OffsetDateTime.parse("2026-07-20T10:00:00+09:00"), "013")
         mapOf(
             unknownExpired to "APPLICABILITY_UNKNOWN",
             reconciliationExpired to "RECONCILIATION_REQUIRED",
             unknownInGrace to "APPLICABILITY_UNKNOWN",
+            reconciliationInGrace to "RECONCILIATION_REQUIRED",
         ).forEach { (bidNoticeId, aStatus) ->
             insertInitialStates(bidNoticeId)
             // 기초금액 재확인은 이미 끝났고 A값만 남은 상태를 만든다.
@@ -1312,16 +1351,84 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
             )
         }
 
-        collectionTargetPort.refreshLockAndFindTargets(
-            BidNoticeBaseAmountCollectionTargetReadQuery(
-                currentAt = OffsetDateTime.parse("2026-08-01T00:00:00+09:00"),
-                limit = 100,
-            ),
-        )
+        val result =
+            collectionTargetPort.refreshLockAndFindTargets(
+                BidNoticeBaseAmountCollectionTargetReadQuery(
+                    currentAt = OffsetDateTime.parse("2026-08-01T00:00:00+09:00"),
+                    limit = 100,
+                ),
+            )
 
+        assertThat(result.items.map { it.bidNoticeId to it.targetType }).containsExactlyInAnyOrder(
+            unknownInGrace to BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT,
+            reconciliationInGrace to BidNoticeBaseAmountCollectionTargetType.A_VALUE,
+        )
         assertThat(findAStatus(unknownExpired)).isEqualTo("RECHECK_EXHAUSTED")
         assertThat(findAStatus(reconciliationExpired)).isEqualTo("RECHECK_EXHAUSTED")
         assertThat(findAStatus(unknownInGrace)).isEqualTo("APPLICABILITY_UNKNOWN")
+        assertThat(findAStatus(reconciliationInGrace)).isEqualTo("RECONCILIATION_REQUIRED")
+    }
+
+    @Test
+    @DisplayName("처음 확인하는 공고를 최근 것부터 고르고, 남은 자리에 재확인할 공고를 오래 기다린 것부터 고른다")
+    fun findTargets_firstChecksNewestFirst_thenRechecksOldestFirst() {
+        val oldRecheck = insertDueNotice("000", nextCheckAt = SAVED_AT.minusDays(3), firstOutcome = "NO_ROWS")
+        val oldFirstCheck = insertDueNotice("001", nextCheckAt = SAVED_AT.minusDays(2), firstOutcome = null)
+        val newFirstCheck = insertDueNotice("002", nextCheckAt = SAVED_AT.minusMinutes(5), firstOutcome = null)
+        val retryAfterFailedFirstAttempt = insertDueNotice("003", nextCheckAt = SAVED_AT, firstOutcome = "FAILED")
+
+        fun select(limit: Int) =
+            collectionTargetPort
+                .refreshLockAndFindTargets(BidNoticeBaseAmountCollectionTargetReadQuery(SAVED_AT, limit))
+                .items
+                .map { it.bidNoticeId }
+
+        assertThat(select(limit = 100)).containsExactly(newFirstCheck, oldFirstCheck, oldRecheck, retryAfterFailedFirstAttempt)
+        assertThat(select(limit = 1)).containsExactly(newFirstCheck)
+    }
+
+    @Test
+    @DisplayName("대상을 잠그는 사이에 새 공고가 저장돼도 이미 고른 대상을 그대로 돌려준다")
+    fun findTargets_newNoticeCommittedWhileLocking_keepsLockedTargets() {
+        val selected = insertDueNotice("000", nextCheckAt = SAVED_AT.minusDays(1), firstOutcome = "NO_ROWS")
+        val holder = TransactionTemplate(transactionManager)
+        val separate =
+            TransactionTemplate(transactionManager).apply {
+                propagationBehavior = TransactionDefinition.PROPAGATION_REQUIRES_NEW
+            }
+
+        val finding =
+            holder.execute {
+                jdbcTemplate.queryForList(
+                    "SELECT id FROM bid_notice_base_amount_collection_states WHERE bid_notice_id = ? FOR UPDATE",
+                    selected,
+                )
+                val holderPid = jdbcTemplate.queryForObject("SELECT pg_backend_pid()", Int::class.java)
+                val finding =
+                    CompletableFuture.supplyAsync {
+                        separate.execute {
+                            collectionTargetPort.refreshLockAndFindTargets(
+                                BidNoticeBaseAmountCollectionTargetReadQuery(SAVED_AT, limit = 1),
+                            )
+                        }
+                    }
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+                var blocked = false
+                while (!blocked && System.nanoTime() < deadline) {
+                    blocked =
+                        jdbcTemplate.queryForObject(
+                            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE ? = ANY(pg_blocking_pids(pid)))",
+                            Boolean::class.java,
+                            holderPid,
+                        ) == true
+                    if (!blocked) Thread.sleep(20)
+                }
+                assertThat(blocked).isTrue()
+                separate.executeWithoutResult { insertDueNotice("001", nextCheckAt = SAVED_AT, firstOutcome = null) }
+                finding
+            }!!
+
+        assertThat(finding.get(10, TimeUnit.SECONDS)!!.items.map { it.bidNoticeId }).containsExactly(selected)
     }
 
     @Test
@@ -1363,6 +1470,33 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
     private fun insertDueNotice(bidNtceOrd: String): Long {
         val bidNoticeId = insertBidNotice(bidNtceOrd = bidNtceOrd)
         insertInitialStates(bidNoticeId)
+        return bidNoticeId
+    }
+
+    /** 확인할 때가 된 공고를 만들고 공개 기록에 첫 기초금액 시도 결과를 남긴다. 아직 시도하지 않았으면 비운다. */
+    private fun insertDueNotice(
+        bidNtceOrd: String,
+        nextCheckAt: OffsetDateTime,
+        firstOutcome: String?,
+    ): Long {
+        val bidNoticeId = insertDueNotice(bidNtceOrd)
+        jdbcTemplate.update(
+            "UPDATE bid_notice_base_amount_collection_states SET next_check_at = ? WHERE bid_notice_id = ?",
+            nextCheckAt,
+            bidNoticeId,
+        )
+        jdbcTemplate.update(
+            """
+            INSERT INTO bid_notice_user_publication_requirements (
+                bid_notice_id, requirement_type, first_attempted_at, first_outcome, evidence_kind, evidence_collection_run_id
+            ) VALUES (?, 'BASE_AMOUNT', ?, ?, ?, ?)
+            """.trimIndent(),
+            bidNoticeId,
+            firstOutcome?.let { SAVED_AT.minusDays(4) },
+            firstOutcome,
+            firstOutcome?.let { "BASE_AMOUNT_TARGET" },
+            firstOutcome?.let { insertCollectionRun() },
+        )
         return bidNoticeId
     }
 

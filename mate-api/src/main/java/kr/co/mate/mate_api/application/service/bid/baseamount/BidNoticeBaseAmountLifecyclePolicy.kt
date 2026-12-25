@@ -10,11 +10,11 @@ import java.time.OffsetDateTime
 
 /** 기초금액 collection state와 A state의 재확인 lifecycle 전진을 계산하는 application 정책이다. */
 object BidNoticeBaseAmountLifecyclePolicy {
-    /** 기초금액 공개 상태와 공고 종료 시각을 기준으로 저장할 lifecycle과 A 대기 종료 여부를 계산한다. */
+    /** 기초금액 공개 상태와 재확인 기준일(마감일, 없으면 개찰일)을 기준으로 저장할 lifecycle과 A 대기 종료 여부를 계산한다. */
     fun advanceCollectionState(
         state: BidNoticeBaseAmountCollectionState,
         checkedAt: OffsetDateTime,
-        bidEndDate: OffsetDateTime?,
+        recheckBaseDate: OffsetDateTime?,
     ): BidNoticeBaseAmountCollectionLifecycleDecision {
         if (state.publicationStatus == BidNoticeBaseAmountPublicationStatus.PUBLISHED) {
             return BidNoticeBaseAmountCollectionLifecycleDecision(
@@ -31,11 +31,11 @@ object BidNoticeBaseAmountLifecyclePolicy {
         if (
             state.publicationStatus == BidNoticeBaseAmountPublicationStatus.RECHECK_EXHAUSTED ||
             !checkedAt.isStrictlyAfter(state.lastCheckedAt) ||
-            bidEndDate == null
+            recheckBaseDate == null
         ) {
             return BidNoticeBaseAmountCollectionLifecycleDecision(state = null, exhaustWaitingAValue = false)
         }
-        return when (val schedule = BidNoticeBaseAmountRecheckPolicy.nextSchedule(checkedAt, bidEndDate)) {
+        return when (val schedule = BidNoticeBaseAmountRecheckPolicy.nextSchedule(checkedAt, recheckBaseDate)) {
             is BidNoticeBaseAmountRecheckSchedule.Next ->
                 BidNoticeBaseAmountCollectionLifecycleDecision(
                     state =
@@ -63,11 +63,11 @@ object BidNoticeBaseAmountLifecyclePolicy {
         }
     }
 
-    /** A 획득 상태와 공고 종료 시각을 기준으로 저장할 재확인 lifecycle을 계산한다. */
+    /** A 획득 상태와 재확인 기준일(마감일, 없으면 개찰일)을 기준으로 저장할 재확인 lifecycle을 계산한다. */
     fun advanceAValueState(
         state: BidNoticeAValueState,
         checkedAt: OffsetDateTime,
-        bidEndDate: OffsetDateTime?,
+        recheckBaseDate: OffsetDateTime?,
     ): BidNoticeAValueState? {
         if (
             state.acquisitionStatus == BidNoticeAValueAcquisitionStatus.PUBLISHED ||
@@ -83,11 +83,11 @@ object BidNoticeBaseAmountLifecyclePolicy {
         if (
             state.acquisitionStatus !in RECHECKABLE_A_STATUSES ||
             !checkedAt.isStrictlyAfter(state.lastCheckedAt) ||
-            bidEndDate == null
+            recheckBaseDate == null
         ) {
             return null
         }
-        return when (val schedule = BidNoticeBaseAmountRecheckPolicy.nextSchedule(checkedAt, bidEndDate)) {
+        return when (val schedule = BidNoticeBaseAmountRecheckPolicy.nextSchedule(checkedAt, recheckBaseDate)) {
             is BidNoticeBaseAmountRecheckSchedule.Next ->
                 state.copy(
                     lastCheckedAt = checkedAt,

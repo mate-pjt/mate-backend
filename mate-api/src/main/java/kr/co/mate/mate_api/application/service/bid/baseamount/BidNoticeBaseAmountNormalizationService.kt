@@ -317,7 +317,7 @@ class BidNoticeBaseAmountNormalizationService(
         aValues: MutableMap<Long, BidNoticeAValueState>,
     ) {
         val current = required(states[notice.id], "공고 기초금액 collection state가 없습니다. bidNoticeId=${notice.id}")
-        val decision = BidNoticeBaseAmountLifecyclePolicy.advanceCollectionState(current, command.checkedAt, notice.bidEndDate)
+        val decision = BidNoticeBaseAmountLifecyclePolicy.advanceCollectionState(current, command.checkedAt, notice.recheckBaseDate)
         decision.state?.let { state ->
             collectionStatePort.saveLifecycle(state.toSaveCommand(command.normalizedAt))
             states[notice.id] = state
@@ -338,7 +338,7 @@ class BidNoticeBaseAmountNormalizationService(
         aValues: MutableMap<Long, BidNoticeAValueState>,
     ) {
         val current = required(aValues[notice.id], "공고 A state가 없습니다. bidNoticeId=${notice.id}")
-        BidNoticeBaseAmountLifecyclePolicy.advanceAValueState(current, command.checkedAt, notice.bidEndDate)?.let { state ->
+        BidNoticeBaseAmountLifecyclePolicy.advanceAValueState(current, command.checkedAt, notice.recheckBaseDate)?.let { state ->
             aValueStatePort.saveState(BidNoticeAValueStateSaveCommand(state, command.normalizedAt))
             aValues[notice.id] = state
         }
