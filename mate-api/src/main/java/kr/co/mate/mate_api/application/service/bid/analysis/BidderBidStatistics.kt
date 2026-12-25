@@ -52,18 +52,23 @@ internal class BidderBidStatistics(
         )
     }
 
-    /** @return 예정가격이 나올 수 있는 0.1%p 구간마다의 예정가격 비율과 이 업체의 투찰 비율. 예비가격 범위를 모르면 빈 목록 */
+    /** @return 예정가격이 나올 수 있는 구간과 이 업체가 투찰한 구간을 모두 담아 이어진 0.1%p 구간. 예비가격 범위를 모르면 빈 목록 */
     fun rateZones(): List<BidderPerformanceResult.RateZone> {
+        val reservePriceRanges = bids.mapNotNull { it.calculation.reservePriceRange }
+        if (reservePriceRanges.isEmpty()) return emptyList()
         val bidCounts = bids.groupingBy { PlannedPriceZones.startOf(it.mine.rate) }.eachCount()
         return PlannedPriceZones.STARTS
-            .zip(PlannedPriceZones.plannedPriceShares(bids.mapNotNull { it.calculation.reservePriceRange })) { from, plannedPriceShare ->
+            .zip(PlannedPriceZones.plannedPriceShares(reservePriceRanges)) { from, plannedPriceShare ->
                 BidderPerformanceResult.RateZone(
                     fromRate = from,
                     plannedPriceShare = plannedPriceShare.rounded(SHARE_SCALE),
                     bidShare = ((bidCounts[from] ?: 0).toDouble() / bids.size).rounded(SHARE_SCALE),
                 )
-            }.filter { it.plannedPriceShare.signum() > 0 }
+            }.dropWhile { it.isEmpty() }
+            .dropLastWhile { it.isEmpty() }
     }
+
+    private fun BidderPerformanceResult.RateZone.isEmpty(): Boolean = plannedPriceShare.signum() == 0 && bidShare.signum() == 0
 
     /**
      * 투찰을 큰 사정률 구간으로 나눈다.

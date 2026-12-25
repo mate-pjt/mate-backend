@@ -45,7 +45,7 @@ data class BidderOpeningResult(
     val bid: BidderBidResult,
     val agencyName: String,
     val companyCount: Int,
-    /** 원본 자료에서 금액이 사라졌으면 null이다. */
+    /** 원본 자료에서 금액이 사라졌거나, 순위와 확률을 계산한 뒤에 바뀌어 다시 계산하기 전이면 null이다. */
     val bidAmount: BigDecimal?,
     val belowMinimumOrder: Int?,
     val firstPlaceProbability: BigDecimal,

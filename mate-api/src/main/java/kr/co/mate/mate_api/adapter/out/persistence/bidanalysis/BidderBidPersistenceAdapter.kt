@@ -142,6 +142,7 @@ class BidderBidPersistenceAdapter(
         bidderId: Int,
         bidResultIds: Collection<Long>,
     ): Map<Long, BigDecimal> {
+        if (bidResultIds.isEmpty()) return emptyMap()
         val businessNumber = DSL.replace(BID_NOTICE_RESULT_PARTICIPANTS.PARTICIPANT_BUSINESS_NO, "-", "")
         val bidAmount = DSL.min(BID_NOTICE_RESULT_PARTICIPANTS.BID_AMOUNT)
         return dsl
@@ -149,10 +150,14 @@ class BidderBidPersistenceAdapter(
             .from(BID_NOTICE_RESULT_PARTICIPANTS)
             .join(BID_OPENING_BIDDERS)
             .on(BID_OPENING_BIDDERS.BUSINESS_NUMBER.eq(businessNumber))
+            .join(BID_OPENING_ANALYSES)
+            .on(BID_OPENING_ANALYSES.BID_RESULT_ID.eq(BID_NOTICE_RESULT_PARTICIPANTS.BID_RESULT_ID))
             .where(BID_OPENING_BIDDERS.ID.eq(bidderId))
             .and(BID_NOTICE_RESULT_PARTICIPANTS.BID_RESULT_ID.`in`(bidResultIds))
             .and(BID_NOTICE_RESULT_PARTICIPANTS.DELETED_AT.isNull)
-            .and(BID_NOTICE_RESULT_PARTICIPANTS.BID_AMOUNT.isNotNull)
+            .and(BID_NOTICE_RESULT_PARTICIPANTS.BID_AMOUNT.gt(BigDecimal.ZERO))
+            // 계산한 뒤에 바뀐 금액은 저장해 둔 순위, 확률과 맞지 않는다.
+            .and(BID_NOTICE_RESULT_PARTICIPANTS.UPDATED_AT.le(BID_OPENING_ANALYSES.SOURCE_UPDATED_AT))
             .groupBy(BID_NOTICE_RESULT_PARTICIPANTS.BID_RESULT_ID)
             .fetch()
             .associate { requireNotNull(it[BID_NOTICE_RESULT_PARTICIPANTS.BID_RESULT_ID]) to requireNotNull(it[bidAmount]) }

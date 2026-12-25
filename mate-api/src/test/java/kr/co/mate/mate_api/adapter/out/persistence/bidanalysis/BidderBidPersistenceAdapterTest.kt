@@ -142,13 +142,16 @@ class BidderBidPersistenceAdapterTest {
     }
 
     @Test
-    fun `원본 개찰 결과에서 실제로 낸 금액을 찾는다`() {
+    fun `원본 개찰 결과에서 실제로 낸 금액을 찾고, 계산한 뒤에 바뀐 금액은 알려 주지 않는다`() {
         insertParticipant(resultId = 1, businessNumber = "999-99-99911", amount = "89000000.50")
         insertParticipant(resultId = 1, businessNumber = "9999999912", amount = "88000000")
         insertParticipant(resultId = 2, businessNumber = "9999999911", amount = null)
+        insertParticipant(resultId = 3, businessNumber = "9999999911", amount = "0")
 
-        assertThat(port.findBidAmounts(MINE, listOf(1L, 2L))).containsExactlyEntriesOf(mapOf(1L to BigDecimal("89000000.50")))
+        assertThat(port.findBidAmounts(MINE, listOf(1L, 2L, 3L))).containsExactlyEntriesOf(mapOf(1L to BigDecimal("89000000.50")))
         assertThat(port.findBidAmounts(MINE, emptyList())).isEmpty()
+        jdbc.update("UPDATE bid_notice_result_participants SET updated_at = updated_at + interval '1 second'")
+        assertThat(port.findBidAmounts(MINE, listOf(1L))).isEmpty()
     }
 
     private fun insertParticipant(

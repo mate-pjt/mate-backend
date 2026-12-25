@@ -50,7 +50,10 @@ data class BidderPerformanceResult(
     val to: LocalDate,
     /** 계산할 수 있는 투찰이 하나도 없으면 null이고, 아래 목록은 모두 비어 있다. */
     val summary: Summary?,
-    /** 예정가격이 나올 수 있는 범위를 0.1%p씩 나눈 분포. 낮은 구간부터 온다. */
+    /**
+     * 사정률을 0.1%p씩 나눈 분포. 예정가격이 나올 수 있는 구간과 이 업체가 투찰한 구간을 모두 담아 낮은 구간부터 끊기지 않고 이어진다.
+     * 97% 미만과 103% 이상의 투찰은 [rateBands]에서만 센다.
+     */
     val rateZones: List<RateZone>,
     val rateBands: List<RateBand>,
     /** 최근 투찰을 오래된 것부터 최대 100건 */

@@ -72,7 +72,7 @@ interface BidderBidReadPort {
      *
      * @param bidderId 업체 ID
      * @param bidResultIds 개찰 회차 ID
-     * @return 회차 ID마다의 투찰금액(원). 원본에 금액이 없는 회차는 빠진다.
+     * @return 회차 ID마다의 투찰금액(원). 원본에 금액이 없거나 계산한 뒤에 바뀐 회차는 빠진다.
      */
     fun findBidAmounts(
         bidderId: Int,

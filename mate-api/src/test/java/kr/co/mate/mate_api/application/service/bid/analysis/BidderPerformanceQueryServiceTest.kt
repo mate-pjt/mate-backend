@@ -5,6 +5,7 @@ import kr.co.mate.mate_api.application.port.input.bid.analysis.BidAnalysisPeriod
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidderPerformanceResult.Agency
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidderPerformanceResult.Bidder
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidderPerformanceResult.RateBand
+import kr.co.mate.mate_api.application.port.input.bid.analysis.BidderPerformanceResult.RateZone
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidderPerformanceResult.Rival
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidderPerformanceResult.Summary
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidOpeningFilter
@@ -83,6 +84,21 @@ class BidderPerformanceQueryServiceTest {
         assertThat(performance.rateZones.sumOf { it.plannedPriceShare }.toDouble()).isBetween(0.9999, 1.0001)
         // ±3%에서만 나올 수 있는 낮은 구간도 들어 있다.
         assertThat(performance.rateZones.first().fromRate).isEqualTo(BigDecimal("97.6"))
+    }
+
+    @Test
+    fun `예정가격이 나올 수 없는 구간에 넣은 투찰도 끊기지 않게 잇고, 표시 범위를 벗어난 투찰은 큰 구간에서만 센다`() {
+        // ±2%의 예정가격은 98.4%보다 낮거나 101.6%보다 높을 수 없다.
+        val rates = listOf("96.9999", "97", "102.9999", "103")
+        val bids = rates.mapIndexed { index, rate -> bid(index + 1L, standing(rate), reservePriceRange = 2) }
+
+        val performance = service(FakeBids(bids)).getBidderPerformance(BIDDER_ID, PERIOD)
+
+        val zones = performance.rateZones
+        assertThat(zones.map { it.fromRate }).isEqualTo((970L..1029L).map { BigDecimal.valueOf(it, 1) })
+        assertThat(zones.first()).isEqualTo(RateZone(BigDecimal("97.0"), plannedPriceShare = share("0"), bidShare = share("0.25")))
+        assertThat(zones.last()).isEqualTo(RateZone(BigDecimal("102.9"), plannedPriceShare = share("0"), bidShare = share("0.25")))
+        assertThat(performance.rateBands.map { it.bidCount }).containsExactly(2, 0, 0, 2)
     }
 
     @Test
