@@ -108,6 +108,25 @@ class BidOpeningAnalysisStorePersistenceAdapterTest {
     }
 
     @Test
+    fun `앞 회차의 재입찰 자료가 늦게 들어와 개찰 예정 시각만 채워진 회차도 다시 고른다`() {
+        val opening = insertOpening(openedAt = null)
+        jdbc.update("UPDATE bid_notices SET open_date = ?", OPENED_AT.minusDays(7))
+        insertSourceState(opening.bidResultId, "GET_SCSBID_LIST_STTUS_CNSTWK", updatedAt = OPENED_AT.plusHours(1))
+        saveDue()
+        assertThat(findDue()).isEmpty()
+
+        // 재입찰 자료는 수집 상태를 앞 회차에만 남기고, 이 회차는 행만 바꾼다.
+        jdbc.update(
+            "UPDATE bid_notice_results SET planned_open_at = ?, updated_at = ?",
+            OPENED_AT.minusDays(1),
+            OPENED_AT.plusMinutes(50),
+        )
+        assertThat(findDue().single().openedAt).isEqualTo(OPENED_AT.minusDays(1))
+        saveDue()
+        assertThat(findDue()).isEmpty()
+    }
+
+    @Test
     fun `자료의 버전을 남기기 전에 계산해 둔 개찰은 한 번 다시 고른다`() {
         insertOpening(openedAt = OPENED_AT)
         saveDue()
