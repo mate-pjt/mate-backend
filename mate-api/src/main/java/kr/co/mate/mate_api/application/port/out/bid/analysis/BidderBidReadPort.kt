@@ -20,6 +20,30 @@ interface BidderBidReadPort {
     fun findBidderByBusinessNumber(businessNumber: String): BidderReadModel?
 
     /**
+     * 상호에 검색어가 들어간 업체를 찾는다. 대소문자는 가리지 않는다.
+     *
+     * @param name 상호의 일부
+     * @param limit 최대 업체 수
+     * @return 상호가 검색어와 같은 업체, 검색어로 시작하는 업체, 나머지 순서. 같은 순서에서는 최근에 개찰에 참여한 업체가 먼저다.
+     */
+    fun findBiddersByName(
+        name: String,
+        limit: Int,
+    ): List<BidderReadModel>
+
+    /**
+     * 업체마다 참여한 개찰을 센다. 다시 계산할 수 없는 개찰도 센다.
+     *
+     * @param bidderIds 업체 ID
+     * @param filter 기간과 업무
+     * @return 업체 ID마다의 개찰 수. 기간 안에 참여하지 않은 업체는 0이다.
+     */
+    fun countBids(
+        bidderIds: Collection<Int>,
+        filter: BidOpeningFilter,
+    ): Map<Int, Int>
+
+    /**
      * 계산할 수 있던 개찰의 첫 개찰과 마지막 개찰을 찾는다.
      *
      * @param filter 기간과 업무

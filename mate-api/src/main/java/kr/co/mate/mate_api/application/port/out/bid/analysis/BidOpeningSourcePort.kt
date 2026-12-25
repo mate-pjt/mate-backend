@@ -52,5 +52,7 @@ data class BidOpeningSourceReadModel(
         val resultRemark: String?,
         /** 하이픈을 뺀 사업자번호. 로그인한 계정의 회사를 찾는 데만 쓰고 응답에는 넣지 않는다. */
         val businessNumber: String? = null,
+        /** 업체의 투찰 성적을 찾는 ID. 사업자번호가 없거나 아직 개찰 분석을 저장하지 않은 업체는 null이다. */
+        val bidderId: Int? = null,
     )
 }

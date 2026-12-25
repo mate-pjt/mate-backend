@@ -133,7 +133,7 @@ data class BidPlannedPriceResult(
 /** 한 업체가 어떤 금액을 냈을 때의 결과다. */
 data class BidAmountOutcomeResult(
     val bidAmount: BigDecimal,
-    /** 이 금액이 낙찰하한가가 되는 예정가격의 기초금액 대비 비율(%) */
+    /** 탈락선이 투찰금액과 같아지는 예정가격의 기초금액 대비 비율(%) */
     val bidRate: BigDecimal,
     /** 실제 예정가격에서의 자리 */
     val position: BidAmountPosition,

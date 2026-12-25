@@ -100,6 +100,16 @@ internal object BidderBidSample {
             return BIDDER.takeIf { hasBidder && isSame }
         }
 
+        override fun findBiddersByName(
+            name: String,
+            limit: Int,
+        ): List<BidderReadModel> = List(limit) { BIDDER.copy(bidderId = BIDDER_ID + it, companyName = "$name $it") }
+
+        override fun countBids(
+            bidderIds: Collection<Int>,
+            filter: BidOpeningFilter,
+        ): Map<Int, Int> = bidderIds.associateWith { it * 10 }.also { filters += filter }
+
         override fun findPeriod(filter: BidOpeningFilter): BidOpeningPeriodReadModel? {
             filters += filter
             val calculated = bids.filter { it.calculation != null }
