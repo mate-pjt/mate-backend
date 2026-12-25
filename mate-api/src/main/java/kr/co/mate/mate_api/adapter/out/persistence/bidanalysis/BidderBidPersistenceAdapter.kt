@@ -43,7 +43,23 @@ class BidderBidPersistenceAdapter(
     override fun countBids(
         bidderIds: Collection<Int>,
         filter: BidOpeningFilter,
-    ): Map<Int, Int> = bidderIds.associateWith { dsl.fetchCount(BID_OPENING_ANALYSES, isBidBy(it).and(filter.toCondition())) }
+    ): Map<Int, Int> {
+        if (bidderIds.isEmpty()) return emptyMap()
+        val bidders = DSL.unnest(bidderIds.toTypedArray()).asTable("bidders", "id")
+        val bidderId = requireNotNull(bidders.field("id", Int::class.java))
+        val isBid = BID_OPENING_ANALYSES.BIDDER_IDS.contains(DSL.array(bidderId))
+        val bids =
+            DSL
+                .selectCount()
+                .from(BID_OPENING_ANALYSES)
+                .where(isBid)
+                .and(filter.toCondition())
+        return dsl
+            .select(bidderId, DSL.field(bids))
+            .from(bidders)
+            .fetch()
+            .associate { it.value1() to it.value2() }
+    }
 
     private fun selectBidders() = dsl.select(STORED_BIDDER_FIELDS).from(BID_OPENING_BIDDERS)
 

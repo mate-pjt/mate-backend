@@ -7,12 +7,14 @@ import kr.co.mate.mate_api.application.port.out.bid.analysis.BidderRankingTable
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidderReadModel
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.assertj.core.api.Assertions.within
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
+import org.springframework.dao.DataAccessException
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.transaction.annotation.Transactional
@@ -106,6 +108,18 @@ class BidderRankingPersistenceAdapterTest {
         assertThat(port.find(all).map { it.bidder.bidderId to it.bidCount }).containsExactly(STEADY to 1)
         assertThat(port.find(goods)).hasSize(1)
         assertThat(port.find(BidderRankingTable(months = 6, bidType = null))).isEmpty()
+    }
+
+    @Test
+    fun `새 순위를 넣다가 실패하면 지운 순위를 되돌린다`() {
+        val table = BidderRankingTable(months = 3, BidType.CONSTRUCTION)
+        port.replace(table, FIRST, minimumBidCount = 2, limit = 10)
+        val before = port.find(table).also { assertThat(it).isNotEmpty() }
+
+        // LIMIT이 음수면 PostgreSQL이 INSERT를 거절한다. 앞선 DELETE는 이미 끝난 뒤다.
+        assertThatThrownBy { port.replace(table, FIRST, minimumBidCount = 2, limit = -1) }.isInstanceOf(DataAccessException::class.java)
+
+        assertThat(port.find(table)).isEqualTo(before)
     }
 
     private companion object {
