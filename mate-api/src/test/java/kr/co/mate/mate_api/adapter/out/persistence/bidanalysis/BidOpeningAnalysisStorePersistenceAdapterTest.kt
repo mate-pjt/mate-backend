@@ -92,6 +92,20 @@ class BidOpeningAnalysisStorePersistenceAdapterTest {
     }
 
     @Test
+    fun `먼저 시작한 수집이 계산한 뒤에 저장되면, 마지막 자료에서 한 시간이 지난 뒤 한 번만 더 고른다`() {
+        val opening = insertOpening(openedAt = OPENED_AT)
+        insertSourceState(opening.bidResultId, "GET_OPENG_RESULT_LIST_INFO_CNSTWK", updatedAt = OPENED_AT.plusMinutes(5))
+        val calculatedAt = OPENED_AT.plusMinutes(10)
+        port.save(commandOf(findDue(now = calculatedAt).single(), analyzedAt = calculatedAt))
+        insertSourceState(opening.bidResultId, "GET_OPENG_RESULT_LIST_INFO_OPENG_COMPT", updatedAt = OPENED_AT.plusMinutes(4))
+
+        assertThat(findDue(now = OPENED_AT.plusMinutes(64))).isEmpty()
+        val settledAt = OPENED_AT.plusMinutes(65)
+        port.save(commandOf(findDue(now = settledAt).single(), analyzedAt = settledAt))
+        assertThat(findDue(now = settledAt.plusDays(1))).isEmpty()
+    }
+
+    @Test
     fun `미공개로 돌아가거나 지워지거나 개찰일시가 앞날로 바뀐 회차는 AI 채점만 남기고 비우며, 되돌아오면 다시 고른다`() {
         val opening = insertOpening(openedAt = OPENED_AT)
         val other = insertOpening(openedAt = OPENED_AT)
@@ -235,7 +249,10 @@ class BidOpeningAnalysisStorePersistenceAdapterTest {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM bid_opening_bidders", Int::class.java)).isEqualTo(12_000)
     }
 
-    private fun findDue(limit: Int = 10) = port.findDue(OPENED_AT, limit)
+    private fun findDue(
+        limit: Int = 10,
+        now: OffsetDateTime = OPENED_AT,
+    ) = port.findDue(now, limit)
 
     /** 회차마다 저장한 상태, 업체 수, 참여 업체와 값이 있는 계산 열의 수 */
     private fun storedCalculations(): Map<Long, String> =
@@ -263,7 +280,8 @@ class BidOpeningAnalysisStorePersistenceAdapterTest {
         status: BidOpeningAnalysisStatus = BidOpeningAnalysisStatus.AVAILABLE,
         bidders: List<Bidder> = BIDDERS,
         calculation: Calculation? = CALCULATION.copy(companies = CALCULATION.companies.take(bidders.size)),
-    ) = BidOpeningAnalysisSaveCommand(opening, status, bidders, calculation, ANALYZED_AT)
+        analyzedAt: OffsetDateTime = ANALYZED_AT,
+    ) = BidOpeningAnalysisSaveCommand(opening, status, bidders, calculation, analyzedAt)
 
     private fun analysisRow(): Map<String, Any?> =
         jdbc.queryForMap(
