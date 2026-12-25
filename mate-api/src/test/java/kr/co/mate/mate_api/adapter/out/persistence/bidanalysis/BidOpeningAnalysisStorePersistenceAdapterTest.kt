@@ -108,6 +108,16 @@ class BidOpeningAnalysisStorePersistenceAdapterTest {
     }
 
     @Test
+    fun `자료의 버전을 남기기 전에 계산해 둔 개찰은 한 번 다시 고른다`() {
+        insertOpening(openedAt = OPENED_AT)
+        saveDue()
+        jdbc.update("UPDATE bid_opening_analyses SET source_version = NULL")
+
+        saveDue()
+        assertThat(findDue()).isEmpty()
+    }
+
+    @Test
     fun `미공개로 돌아가거나 지워지거나 개찰일시가 앞날로 바뀐 회차는 AI 채점만 남기고 비우며, 되돌아오면 다시 고른다`() {
         val opening = insertOpening(openedAt = OPENED_AT)
         val other = insertOpening(openedAt = OPENED_AT)

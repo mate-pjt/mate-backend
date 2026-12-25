@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.application.port.out.bid.analysis
 
 import kr.co.mate.mate_api.application.port.out.bid.analysis.command.BidOpeningAnalysisSaveCommand
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
+import java.math.BigDecimal
 import java.time.OffsetDateTime
 
 /** 끝난 개찰의 계산 결과를 모아 두고, 계산할 차례인 개찰을 찾는다. */
@@ -21,9 +22,6 @@ interface BidOpeningAnalysisStorePort {
      *
      * 아직 계산하지 않은 회차와, 계산한 뒤 나라장터 자료가 바뀐 회차가 대상이다. 개찰 결과뿐 아니라 공고의 낙찰하한율, 공사 A값,
      * 기초금액처럼 계산에 쓰는 자료가 하나라도 바뀌면 다시 고른다. 재입찰 때문에 미리 만들어 둔 회차는 결과가 나온 뒤에 고른다.
-     *
-     * 자료가 바뀌자마자 계산한 회차는 마지막 자료에서 한 시간이 지난 뒤 한 번 더 고른다. 먼저 시작했지만 늦게 저장된 수집은 자료의 시각만으로
-     * 알아낼 수 없기 때문이다.
      *
      * @param now 이 시각까지 열린 개찰만 찾는다.
      * @param limit 최대 회차 수
@@ -52,6 +50,8 @@ data class DueBidOpeningReadModel(
     val openedAt: OffsetDateTime,
     /** 한 시도의 업체만 참가할 수 있는 공고의 시도 이름. 여러 시도거나 제한이 없으면 null이다. */
     val regionName: String?,
-    /** 계산에 쓰는 나라장터 자료가 마지막으로 바뀐 시각. 계산하는 사이 자료가 바뀌면 이 값으로 다시 고르게 된다. */
+    /** 계산에 쓰는 나라장터 자료가 마지막으로 바뀐 시각 */
     val sourceUpdatedAt: OffsetDateTime,
+    /** 계산에 쓰는 나라장터 자료의 버전. 계산하는 사이 자료가 바뀌면 이 값이 달라져 다시 고르게 된다. */
+    val sourceVersion: BigDecimal,
 )

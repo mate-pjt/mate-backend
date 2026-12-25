@@ -124,6 +124,7 @@ class BidOpeningAnalysisRefreshServiceTest {
                 openedAt = NOW.minusHours(1),
                 regionName = null,
                 sourceUpdatedAt = NOW.minusMinutes(5),
+                sourceVersion = BigDecimal.ONE,
             )
     }
 }
