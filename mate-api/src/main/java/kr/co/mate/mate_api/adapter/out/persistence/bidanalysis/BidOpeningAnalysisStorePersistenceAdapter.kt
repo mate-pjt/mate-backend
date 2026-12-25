@@ -148,10 +148,20 @@ class BidOpeningAnalysisStorePersistenceAdapter(
     /**
      * 순공사원가로 탈락선을 구하는 방법을 고칠 때마다 1씩 커지는 값이다. 순공사원가가 없는 개찰은 결과가 그대로라서 다시 고르지 않는다.
      *
-     * 순공사원가는 예정가격과 함께 공개되므로 개찰 결과에 실린 값만 본다.
+     * 계산은 기초금액에 실린 순공사원가를 먼저 쓰고 없으면 개찰 결과에 실린 값을 쓰므로 둘 다 본다.
      */
-    private fun costCalculationVersion(): Field<Int> =
-        DSL.`when`(BID_NOTICE_RESULTS.PLANNED_PRICE_PURE_CONSTRUCTION_COST.gt(BigDecimal.ZERO), 1).otherwise(0)
+    private fun costCalculationVersion(): Field<Int> {
+        val hasBaseCost =
+            DSL.exists(
+                DSL
+                    .selectOne()
+                    .from(BID_NOTICE_BASE_AMOUNTS)
+                    .where(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID.eq(BID_NOTICES.ID))
+                    .and(BID_NOTICE_BASE_AMOUNTS.PURE_CONSTRUCTION_COST.gt(0))
+                    .and(BID_NOTICE_BASE_AMOUNTS.DELETED_AT.isNull),
+            )
+        return DSL.`when`(BID_NOTICE_RESULTS.PLANNED_PRICE_PURE_CONSTRUCTION_COST.gt(BigDecimal.ZERO).or(hasBaseCost), 1).otherwise(0)
+    }
 
     /** 원본 표에서 [key]가 같은 행들의 가장 최근에 바뀐 시각과, 버전을 모두 더한 값을 구한다. */
     private fun latestUpdates(

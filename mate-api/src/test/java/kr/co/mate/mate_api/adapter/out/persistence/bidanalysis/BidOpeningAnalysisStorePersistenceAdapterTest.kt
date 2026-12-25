@@ -138,9 +138,19 @@ class BidOpeningAnalysisStorePersistenceAdapterTest {
 
     @Test
     fun `순공사원가 계산을 고치기 전에 저장한 개찰은 순공사원가가 있는 것만 한 번 다시 고른다`() {
-        val withCost = insertOpening(openedAt = OPENED_AT)
         insertOpening(openedAt = OPENED_AT)
-        jdbc.update("UPDATE bid_notice_results SET planned_price_pure_construction_cost = 95000000 WHERE id = ?", withCost.bidResultId)
+        val withPlannedCost = insertOpening(openedAt = OPENED_AT).bidResultId
+        jdbc.update("UPDATE bid_notice_results SET planned_price_pure_construction_cost = 95000000 WHERE id = ?", withPlannedCost)
+        // 계산은 기초금액에 실린 순공사원가를 먼저 쓴다. 저장된 시각은 0으로 두어 아래에서 더하지 않는다.
+        val withBaseCost = insertOpening(openedAt = OPENED_AT)
+        jdbc.update(
+            """
+            INSERT INTO bid_notice_base_amounts
+                (bid_notice_id, scope, base_amount, pure_construction_cost, source_input_at, source_payload_id, updated_at)
+            VALUES (?, 'NOTICE', 100000000, 95000000, now(), 1, to_timestamp(0))
+            """,
+            withBaseCost.bidNoticeId,
+        )
         findDue().forEach { port.save(commandOf(it)) }
         assertThat(findDue()).isEmpty()
 
@@ -152,7 +162,7 @@ class BidOpeningAnalysisStorePersistenceAdapterTest {
             """,
         )
 
-        assertThat(findDue().map { it.bidResultId }).containsExactly(withCost.bidResultId)
+        assertThat(findDue().map { it.bidResultId }).containsExactlyInAnyOrder(withPlannedCost, withBaseCost.bidResultId)
     }
 
     @Test
