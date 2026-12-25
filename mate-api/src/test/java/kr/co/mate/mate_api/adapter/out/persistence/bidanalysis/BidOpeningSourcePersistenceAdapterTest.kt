@@ -44,9 +44,11 @@ class BidOpeningSourcePersistenceAdapterTest {
         insertReservePrice(resultId, number = 2, price = "200.50", isDrawn = true, drawCount = 7)
         insertReservePrice(resultId, number = 1, price = "100")
         insertReservePrice(resultId, number = 3, price = "300", isDeleted = true)
+        val bidderId = id("INSERT INTO bid_opening_bidders (business_number) VALUES ('9990000001') RETURNING id")
         insertParticipant(resultId, order = 1, rank = "1", name = "가", amount = "95.5", remark = "정상", businessNo = "999-00-00001")
         insertParticipant(resultId, order = 2, rank = null, name = "나", amount = null, remark = "서류미제출")
         insertParticipant(resultId, order = 3, rank = "2", name = "지운 업체", amount = "99", remark = "정상", isDeleted = true)
+        insertParticipant(resultId, order = 4, rank = "3", name = "다", amount = "99", remark = "정상", businessNo = "9990000002")
 
         val source = requireNotNull(port.find(noticeId, resultId))
 
@@ -60,9 +62,11 @@ class BidOpeningSourcePersistenceAdapterTest {
         assertThat(source.reservePrices)
             .containsExactly(ReservePrice(1, BigDecimal("100.00"), false, null), ReservePrice(2, BigDecimal("200.50"), true, 7))
         assertThat(source.participants.map { Triple(it.openingRank, it.companyName, it.resultRemark) })
-            .containsExactly(Triple(1, "가", "정상"), Triple(null, "나", "서류미제출"))
-        assertThat(source.participants.map { it.bidAmount }).containsExactly(BigDecimal("95.50"), null)
-        assertThat(source.participants.map { it.businessNumber }).containsExactly("9990000001", null)
+            .containsExactly(Triple(1, "가", "정상"), Triple(null, "나", "서류미제출"), Triple(3, "다", "정상"))
+        assertThat(source.participants.map { it.bidAmount }).containsExactly(BigDecimal("95.50"), null, BigDecimal("99.00"))
+        assertThat(source.participants.map { it.businessNumber }).containsExactly("9990000001", null, "9990000002")
+        // 개찰 분석을 저장한 적이 있는 업체만 투찰 성적을 볼 ID가 있다.
+        assertThat(source.participants.map { it.bidderId }).containsExactly(bidderId.toInt(), null, null)
     }
 
     @ParameterizedTest(name = "{0} {1} → {2}")

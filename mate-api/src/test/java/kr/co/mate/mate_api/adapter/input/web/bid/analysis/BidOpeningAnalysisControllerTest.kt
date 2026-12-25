@@ -64,6 +64,7 @@ class BidOpeningAnalysisControllerTest {
             .andExpect(jsonPath("$.data.competition.minimumAmountBasis").value("LOWER_LIMIT"))
             .andExpect(jsonPath("$.data.competition.lowerLimitAmount").value(90_900_000))
             .andExpect(jsonPath("$.data.competition.constructionCostAmount").value(80_000_000))
+            .andExpect(jsonPath("$.data.competition.firstPlace.bidderId").value(11))
             .andExpect(jsonPath("$.data.competition.firstPlace.companyName").value("나 업체"))
             .andExpect(jsonPath("$.data.competition.firstPlace.position").value("ELIGIBLE"))
             .andExpect(jsonPath("$.data.competition.firstPlace.combinationCount").value(364))
@@ -189,6 +190,7 @@ class BidOpeningAnalysisControllerTest {
         val FIRST_PLACE =
             BidOpeningCompanyResult(
                 openingRank = 1,
+                bidderId = 11,
                 companyName = "나 업체",
                 ceoName = "대표",
                 bidAmount = BigDecimal("90900000"),
