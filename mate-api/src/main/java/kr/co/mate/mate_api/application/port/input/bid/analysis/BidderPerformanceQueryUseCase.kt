@@ -50,11 +50,15 @@ data class BidderPerformanceResult(
     val to: LocalDate,
     /** 계산할 수 있는 투찰이 하나도 없으면 null이고, 아래 목록은 모두 비어 있다. */
     val summary: Summary?,
+    /** 예정가격이 나올 수 있는 범위를 0.1%p씩 나눈 분포. 낮은 구간부터 온다. */
+    val rateZones: List<RateZone>,
     val rateBands: List<RateBand>,
     /** 최근 투찰을 오래된 것부터 최대 100건 */
     val history: List<BidderBidResult>,
     /** 많이 투찰한 발주기관 최대 5곳 */
     val agencies: List<Agency>,
+    /** 자주 만난 업체 최대 5곳 */
+    val rivals: List<Rival>,
 ) {
     data class Bidder(
         val companyName: String,
@@ -74,6 +78,14 @@ data class BidderPerformanceResult(
         val averageMultiple: BigDecimal,
         val belowMinimumCount: Int,
         val medianCompanyCount: Int,
+    )
+
+    data class RateZone(
+        val fromRate: BigDecimal,
+        /** 추첨 확률대로라면 예정가격이 이 구간에 나올 비율 */
+        val plannedPriceShare: BigDecimal,
+        /** 이 업체가 이 구간에 투찰한 비율 */
+        val bidShare: BigDecimal,
     )
 
     /** 투찰 사정률을 크게 나눈 구간이다. 시작 값을 포함하고 끝 값은 다음 구간에 든다. */
@@ -96,6 +108,14 @@ data class BidderPerformanceResult(
         val bidCount: Int,
         val firstPlaceCount: Int,
         val averageMultiple: BigDecimal,
+    )
+
+    data class Rival(
+        val bidderId: Int,
+        val companyName: String,
+        val metCount: Int,
+        /** 두 업체 중 이 업체가 1순위에 더 가까웠던 개찰 수 */
+        val aheadCount: Int,
     )
 }
 

@@ -9,6 +9,7 @@ import kr.co.mate.mate_api.application.port.out.bid.analysis.BidOpeningFilter
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidStandingReadModel
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidderBidReadPort
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidderReadModel
+import kr.co.mate.mate_api.application.port.out.bid.analysis.BidderRivalReadModel
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
@@ -94,16 +95,19 @@ class BidderBidPersistenceAdapterTest {
     fun `배열에서의 자리로 한 업체의 결과를 되살려 오래된 개찰부터 돌려준다`() {
         val (missed, first, excluded) = port.findBids(MINE, ALL)
 
+        assertThat(missed.bidResultId).isEqualTo(1)
         assertThat(missed.bidNoticeId).isEqualTo(1001)
         assertThat(missed.noticeName).isEqualTo("공고 1001")
         assertThat(missed.agencyName).isEqualTo("합성시")
         assertThat(missed.openedAt).isEqualTo(FIRST)
         assertThat(missed.companyCount).isEqualTo(3)
         assertThat(missed.calculation?.plannedPriceRate).isEqualTo(BigDecimal("100.2818"))
-        assertThat(missed.calculation?.mine).isEqualTo(BidStandingReadModel(BigDecimal("98.9999"), BELOW_MINIMUM, null, 1001, 2))
+        assertThat(missed.calculation?.reservePriceRange).isEqualTo(3)
+        assertThat(missed.calculation?.mine).isEqualTo(BidStandingReadModel(BigDecimal("98.9999"), BELOW_MINIMUM, null, 1, 1001, 2))
         assertThat(first.agencyId).isEqualTo(2)
-        assertThat(first.calculation?.mine).isEqualTo(BidStandingReadModel(BigDecimal("100.0000"), ELIGIBLE, 1, 364, 1))
-        assertThat(excluded.bidNoticeId).isEqualTo(1003)
+        assertThat(first.calculation?.reservePriceRange).isNull()
+        assertThat(first.calculation?.mine).isEqualTo(BidStandingReadModel(BigDecimal("100.0000"), ELIGIBLE, 1, null, 364, 1))
+        assertThat(excluded.bidResultId).isEqualTo(3)
         assertThat(excluded.calculation).isNull()
         val (above) = port.findBids(OTHER, BidOpeningFilter(FIRST, BidType.GOODS))
         assertThat(above.calculation?.mine?.position).isEqualTo(ABOVE_PLANNED_PRICE)
@@ -111,8 +115,8 @@ class BidderBidPersistenceAdapterTest {
 
     @Test
     fun `기간과 업무로 개찰을 고르고 계산한 개찰의 첫날과 마지막 날을 알려 준다`() {
-        assertThat(port.findBids(MINE, BidOpeningFilter(FIRST.plusSeconds(1), null)).map { it.bidNoticeId }).containsExactly(1002, 1003)
-        assertThat(port.findBids(MINE, BidOpeningFilter(FIRST, BidType.GOODS)).map { it.bidNoticeId }).containsExactly(1002)
+        assertThat(port.findBids(MINE, BidOpeningFilter(FIRST.plusSeconds(1), null)).map { it.bidResultId }).containsExactly(2, 3)
+        assertThat(port.findBids(MINE, BidOpeningFilter(FIRST, BidType.GOODS)).map { it.bidResultId }).containsExactly(2)
         val period = port.findPeriod(ALL)
         assertThat(period?.firstOpenedAt).isEqualTo(FIRST)
         assertThat(period?.lastOpenedAt).isEqualTo(FIRST.plusDays(3))
@@ -126,6 +130,44 @@ class BidderBidPersistenceAdapterTest {
         // 98.5, 98.9999 / 없음 / 100, 100.3, 100.9999 / 101
         assertThat(port.countBidsByRateBand(MINE, ALL, edges)).containsExactly(2, 0, 3, 1)
         assertThat(port.countBidsByRateBand(MINE, BidOpeningFilter(FIRST, BidType.GOODS), edges)).containsExactly(0, 0, 2, 1)
+    }
+
+    @Test
+    fun `자주 만난 업체와 이 업체가 1순위에 더 가까웠던 횟수를 센다`() {
+        assertThat(port.findRivals(MINE, ALL, limit = 5)).containsExactly(
+            BidderRivalReadModel(RIVAL, "맞수", metCount = 2, aheadCount = 2),
+            BidderRivalReadModel(OTHER, "가끔", metCount = 1, aheadCount = 1),
+        )
+        assertThat(port.findRivals(RIVAL, ALL, limit = 1)).containsExactly(BidderRivalReadModel(MINE, "우리", metCount = 2, aheadCount = 0))
+    }
+
+    @Test
+    fun `원본 개찰 결과에서 실제로 낸 금액을 찾는다`() {
+        insertParticipant(resultId = 1, businessNumber = "999-99-99911", amount = "89000000.50")
+        insertParticipant(resultId = 1, businessNumber = "9999999912", amount = "88000000")
+        insertParticipant(resultId = 2, businessNumber = "9999999911", amount = null)
+
+        assertThat(port.findBidAmounts(MINE, listOf(1L, 2L))).containsExactlyEntriesOf(mapOf(1L to BigDecimal("89000000.50")))
+        assertThat(port.findBidAmounts(MINE, emptyList())).isEmpty()
+    }
+
+    private fun insertParticipant(
+        resultId: Long,
+        businessNumber: String,
+        amount: String?,
+    ) {
+        jdbc.update(
+            """
+            INSERT INTO bid_notice_result_participants
+                (bid_result_id, participant_business_no, participant_name, bid_amount, source_row_order, last_source_payload_id,
+                 last_target_id, source_operation)
+            VALUES (?, ?, '합성', ?::numeric, ?, 1, 1, 'GET_OPENG_RESULT_LIST_INFO_OPENG_COMPT')
+            """,
+            resultId,
+            businessNumber,
+            amount,
+            businessNumber.takeLast(1).toInt(),
+        )
     }
 
     private companion object {

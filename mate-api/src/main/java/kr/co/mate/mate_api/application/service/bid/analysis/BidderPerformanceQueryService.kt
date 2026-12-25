@@ -48,7 +48,7 @@ class BidderPerformanceQueryService(
         val found = bidder?.let { bids.findBids(it.bidderId, filter) }.orEmpty()
         val calculated = CalculatedBid.from(found)
         if (bidder == null || calculated.isEmpty()) {
-            return BidderPerformanceResult(shownBidder, from, to, null, emptyList(), emptyList(), emptyList())
+            return BidderPerformanceResult(shownBidder, from, to, null, emptyList(), emptyList(), emptyList(), emptyList(), emptyList())
         }
         val statistics = BidderBidStatistics(calculated)
         return BidderPerformanceResult(
@@ -56,14 +56,20 @@ class BidderPerformanceQueryService(
             from = from,
             to = to,
             summary = statistics.summary(excludedOpeningCount = found.size - calculated.size),
+            rateZones = statistics.rateZones(),
             rateBands = statistics.rateBands(bids.countBidsByRateBand(bidder.bidderId, filter, BidderBidStatistics.BAND_EDGES)),
             history = calculated.takeLast(HISTORY_SIZE).map { it.toBidResult() },
             agencies = statistics.agencies(),
+            rivals =
+                bids.findRivals(bidder.bidderId, filter, RIVAL_COUNT).map {
+                    BidderPerformanceResult.Rival(it.bidderId, it.companyName, it.metCount, it.aheadCount)
+                },
         )
     }
 
     private companion object {
         const val HISTORY_SIZE = 100
+        const val RIVAL_COUNT = 5
     }
 }
 

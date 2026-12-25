@@ -102,6 +102,7 @@ internal class StoredBidderColumns(
                     else -> BidAmountPosition.ELIGIBLE
                 },
             openingRank = row[openingRank],
+            belowMinimumOrder = (belowMinimumCount - place + 1).takeIf { it > 0 },
             combinationCount = requireNotNull(row[combinationCount]),
             sameAmountCompanyCount = requireNotNull(row[sameAmountCount]),
         )

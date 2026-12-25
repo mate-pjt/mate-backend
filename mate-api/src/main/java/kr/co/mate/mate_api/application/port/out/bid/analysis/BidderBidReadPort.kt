@@ -52,6 +52,32 @@ interface BidderBidReadPort {
         filter: BidOpeningFilter,
         edges: List<BigDecimal>,
     ): List<Int>
+
+    /**
+     * 같은 개찰에서 자주 만난 업체를 찾는다.
+     *
+     * @param bidderId 업체 ID
+     * @param filter 기간과 업무
+     * @param limit 최대 업체 수
+     * @return 많이 만난 업체부터
+     */
+    fun findRivals(
+        bidderId: Int,
+        filter: BidOpeningFilter,
+        limit: Int,
+    ): List<BidderRivalReadModel>
+
+    /**
+     * 한 업체가 실제로 낸 금액을 원본 개찰 결과에서 찾는다.
+     *
+     * @param bidderId 업체 ID
+     * @param bidResultIds 개찰 회차 ID
+     * @return 회차 ID마다의 투찰금액(원). 원본에 금액이 없는 회차는 빠진다.
+     */
+    fun findBidAmounts(
+        bidderId: Int,
+        bidResultIds: Collection<Long>,
+    ): Map<Long, BigDecimal>
 }
 
 /** 여러 개찰을 모을 때의 조건이다. */
@@ -76,6 +102,7 @@ data class BidOpeningPeriodReadModel(
 
 /** 개찰 하나에 넣은 투찰 하나다. */
 data class BidderBidReadModel(
+    val bidResultId: Long,
     val bidNoticeId: Long,
     val noticeName: String,
     val agencyId: Int,
@@ -87,6 +114,8 @@ data class BidderBidReadModel(
 ) {
     data class Calculation(
         val plannedPriceRate: BigDecimal,
+        /** 예비가격 범위. ±2%면 2, ±3%면 3이고 알 수 없으면 null이다. */
+        val reservePriceRange: Int?,
         val mine: BidStandingReadModel,
     )
 }
@@ -96,6 +125,14 @@ data class BidStandingReadModel(
     val rate: BigDecimal,
     val position: BidAmountPosition,
     val openingRank: Int?,
+    val belowMinimumOrder: Int?,
     val combinationCount: Int,
     val sameAmountCompanyCount: Int,
+)
+
+data class BidderRivalReadModel(
+    val bidderId: Int,
+    val companyName: String,
+    val metCount: Int,
+    val aheadCount: Int,
 )

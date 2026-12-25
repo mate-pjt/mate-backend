@@ -7,6 +7,7 @@ import kr.co.mate.mate_api.application.port.out.bid.analysis.BidStandingReadMode
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidderBidReadModel
 import kr.co.mate.mate_api.domain.bidanalysis.BidAmountOutcome
 import kr.co.mate.mate_api.domain.bidanalysis.FirstPlaceExpectation
+import kr.co.mate.mate_api.domain.bidanalysis.PlannedPriceZones
 import java.math.BigDecimal
 import java.math.RoundingMode
 
@@ -49,6 +50,19 @@ internal class BidderBidStatistics(
             belowMinimumCount = bids.count { it.mine.position == BidAmountPosition.BELOW_MINIMUM },
             medianCompanyCount = bids.map { it.opening.companyCount }.median(),
         )
+    }
+
+    /** @return 예정가격이 나올 수 있는 0.1%p 구간마다의 예정가격 비율과 이 업체의 투찰 비율. 예비가격 범위를 모르면 빈 목록 */
+    fun rateZones(): List<BidderPerformanceResult.RateZone> {
+        val bidCounts = bids.groupingBy { PlannedPriceZones.startOf(it.mine.rate) }.eachCount()
+        return PlannedPriceZones.STARTS
+            .zip(PlannedPriceZones.plannedPriceShares(bids.mapNotNull { it.calculation.reservePriceRange })) { from, plannedPriceShare ->
+                BidderPerformanceResult.RateZone(
+                    fromRate = from,
+                    plannedPriceShare = plannedPriceShare.rounded(SHARE_SCALE),
+                    bidShare = ((bidCounts[from] ?: 0).toDouble() / bids.size).rounded(SHARE_SCALE),
+                )
+            }.filter { it.plannedPriceShare.signum() > 0 }
     }
 
     /**

@@ -76,10 +76,12 @@ class BidderPerformanceControllerTest {
             .andExpect(jsonPath("$.data.bidder.companyName").value("우리"))
             .andExpect(jsonPath("$.data.from").value("2026-10-19"))
             .andExpect(jsonPath("$.data.summary.averageMultiple").value(1.33))
+            .andExpect(jsonPath("$.data.rateZones[0].plannedPriceShare").value(0.13))
             .andExpect(jsonPath("$.data.rateBands[0].fromRate").value(nullValue()))
             .andExpect(jsonPath("$.data.rateBands[0].toRate").value(99))
             .andExpect(jsonPath("$.data.history[0].position").value("BELOW_MINIMUM"))
             .andExpect(jsonPath("$.data.agencies[0].agencyId").value(3))
+            .andExpect(jsonPath("$.data.rivals[0].aheadCount").value(2))
     }
 
     @Test
@@ -119,6 +121,7 @@ class BidderPerformanceControllerTest {
                         belowMinimumCount = 2,
                         medianCompanyCount = 30,
                     ),
+                rateZones = listOf(BidderPerformanceResult.RateZone(BigDecimal("99.9"), BigDecimal("0.13"), BigDecimal("0.20"))),
                 rateBands =
                     listOf(
                         BidderPerformanceResult.RateBand(
@@ -143,6 +146,7 @@ class BidderPerformanceControllerTest {
                         ),
                     ),
                 agencies = listOf(BidderPerformanceResult.Agency(3, "합성시", bidCount = 5, firstPlaceCount = 1, BigDecimal("1.33"))),
+                rivals = listOf(BidderPerformanceResult.Rival(8, "맞수", metCount = 3, aheadCount = 2)),
             )
     }
 }
