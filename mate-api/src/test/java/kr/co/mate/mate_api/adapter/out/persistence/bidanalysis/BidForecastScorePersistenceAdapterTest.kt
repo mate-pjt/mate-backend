@@ -21,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.OffsetDateTime
+import java.time.YearMonth
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -45,11 +46,14 @@ class BidForecastScorePersistenceAdapterTest {
     }
 
     @Test
-    fun `업무와 주와 확률 구간이 같은 개찰끼리 더한다`() {
-        // 한국 시각으로 11월 30일 월요일 0시와 그 직전이다.
-        insertScored(id = 1, openedAt = "2026-11-29T15:00:00Z", outcome(combinationCount = 273, openingRank = 1), isBacktest = true)
+    fun `업무와 달과 주와 확률 구간이 같은 개찰끼리 더한다`() {
+        // 한국 시각으로 12월 1일 화요일 0시다.
+        insertScored(id = 1, openedAt = "2026-11-30T15:00:00Z", outcome(combinationCount = 273, openingRank = 1), isBacktest = true)
         insertScored(id = 2, openedAt = "2026-12-04T02:00:00Z", outcome(openingRank = 10), companyCount = 91)
         insertScored(id = 3, openedAt = "2026-12-04T03:00:00Z", outcome(openingRank = 11), abovePlannedPriceCount = 1)
+        // 같은 주지만 11월인 개찰 둘이다. 월요일 0시와 12월이 되기 직전에 열렸다.
+        insertScored(id = 10, openedAt = "2026-11-29T15:00:00Z", outcome(openingRank = 1))
+        insertScored(id = 11, openedAt = "2026-11-30T14:59:00Z", outcome(openingRank = 1))
         insertScored(id = 4, openedAt = "2026-11-29T14:59:00Z", outcome(openingRank = null))
         insertScored(id = 5, openedAt = "2026-12-04T03:00:00Z", outcome(openingRank = 1), probability = 0.0301)
         insertScored(id = 6, openedAt = "2026-12-04T03:00:00Z", outcome(openingRank = 1), bidType = "GOODS")
@@ -57,24 +61,29 @@ class BidForecastScorePersistenceAdapterTest {
         insertScored(id = 8, openedAt = "2026-12-04T03:00:00Z", outcome(openingRank = 1), isCalculated = false)
         insertScored(id = 9, openedAt = "2026-12-04T03:00:00Z", outcome(openingRank = 1), analyzedAt = "2026-12-04T02:59:59Z")
 
-        val groups = scores.summarize(OPENED_FROM, EDGES).associateBy { Triple(it.bidType, it.weekStart, it.probabilityBand) }
+        val groups = scores.summarize(OPENED_FROM, EDGES).associateBy { listOf(it.bidType, it.month, it.weekStart, it.probabilityBand) }
 
-        assertThat(groups.keys).containsExactlyInAnyOrder(
-            Triple(BidType.CONSTRUCTION, LocalDate.parse("2026-11-30"), 1),
-            Triple(BidType.CONSTRUCTION, LocalDate.parse("2026-11-23"), 1),
-            Triple(BidType.CONSTRUCTION, LocalDate.parse("2026-11-30"), 2),
-            Triple(BidType.GOODS, LocalDate.parse("2026-11-30"), 1),
+        val (november, december) = YearMonth.of(2026, 11) to YearMonth.of(2026, 12)
+        val (lastWeek, week) = LocalDate.parse("2026-11-23") to LocalDate.parse("2026-11-30")
+        assertThat(groups.mapValues { it.value.openingCount }).containsExactlyInAnyOrderEntriesOf(
+            mapOf(
+                listOf(BidType.CONSTRUCTION, december, week, 1) to 3,
+                listOf(BidType.CONSTRUCTION, november, week, 1) to 2,
+                listOf(BidType.CONSTRUCTION, november, lastWeek, 1) to 1,
+                listOf(BidType.CONSTRUCTION, december, week, 2) to 1,
+                listOf(BidType.GOODS, december, week, 1) to 1,
+            ),
         )
-        val group = groups.getValue(Triple(BidType.CONSTRUCTION, LocalDate.parse("2026-11-30"), 1))
-        assertThat(group.period.firstOpenedAt.toInstant()).isEqualTo(OffsetDateTime.parse("2026-11-29T15:00:00Z").toInstant())
+        val group = groups.getValue(listOf(BidType.CONSTRUCTION, december, week, 1))
+        assertThat(group.period.firstOpenedAt.toInstant()).isEqualTo(OffsetDateTime.parse("2026-11-30T15:00:00Z").toInstant())
         assertThat(group.period.lastOpenedAt.toInstant()).isEqualTo(OffsetDateTime.parse("2026-12-04T03:00:00Z").toInstant())
-        assertThat(listOf(group.openingCount, group.backtestCount, group.firstPlaceCount, group.topTenCount)).containsExactly(3, 1, 1, 2)
+        assertThat(listOf(group.backtestCount, group.firstPlaceCount, group.topTenCount)).containsExactly(1, 1, 2)
         // 참여 업체는 40곳, 91곳, 40곳이고 예상한 범위는 30~90곳이다.
         assertThat(group.companyCountInRange).isEqualTo(2)
         assertThat(group.expectation.expectedCount).isCloseTo(0.2, within(1e-9))
         assertThat(group.expectation.averageCount).isCloseTo(2 / 41.0 + 1 / 92.0, within(1e-9))
         assertThat(group.predictedCount).isCloseTo(0.06, within(1e-9))
-        val missed = groups.getValue(Triple(BidType.CONSTRUCTION, LocalDate.parse("2026-11-23"), 1))
+        val missed = groups.getValue(listOf(BidType.CONSTRUCTION, november, lastWeek, 1))
         assertThat(missed.belowMinimumCount).isEqualTo(1)
     }
 
@@ -103,14 +112,29 @@ class BidForecastScorePersistenceAdapterTest {
     }
 
     @Test
+    fun `실제 1순위 업체보다 1순위 확률이 높았던 개찰을 센다`() {
+        val openedAt = "2026-12-01T02:00:00Z"
+        // 실제 1순위 금액은 두 곳이 546가지를 나눠 가져 한 곳에 273가지다.
+        insertScored(id = 1, openedAt, outcome(combinationCount = 274))
+        insertScored(id = 2, openedAt, outcome(combinationCount = 273))
+        insertScored(id = 3, openedAt, outcome(combinationCount = 548).copy(sameAmountCompanyCount = 2))
+        insertScored(id = 4, openedAt, outcome(combinationCount = 500).copy(sameAmountCompanyCount = 2))
+        insertScored(id = 5, openedAt, outcome(combinationCount = 1_365), abovePlannedPriceCount = 39)
+
+        val group = scores.summarize(OPENED_FROM, EDGES).single()
+
+        assertThat(listOf(group.openingCount, group.actualFirstPlaceCount, group.betterThanActualCount)).containsExactly(5, 4, 2)
+    }
+
+    @Test
     fun `참여 업체 수 예측은 많게 본 것과 적게 본 것을 같은 배율로 센다`() {
         assertThat(scores.findCompanyCountErrorRatio(OPENED_FROM)).isNull()
-        insertScored(id = 1, openedAt = "2026-12-01T02:00:00Z", outcome(), companyCount = 24, expectedCompanyCount = 49)
-        insertScored(id = 2, openedAt = "2026-12-01T02:00:00Z", outcome(), companyCount = 149, expectedCompanyCount = 49)
-        insertScored(id = 3, openedAt = "2026-12-01T02:00:00Z", outcome(), companyCount = 49, expectedCompanyCount = 49)
+        insertScored(id = 1, openedAt = "2026-12-01T02:00:00Z", outcome(), companyCount = 2, expectedCompanyCount = 5)
+        insertScored(id = 2, openedAt = "2026-12-01T02:00:00Z", outcome(), companyCount = 150, expectedCompanyCount = 50)
+        insertScored(id = 3, openedAt = "2026-12-01T02:00:00Z", outcome(), companyCount = 50, expectedCompanyCount = 50)
 
-        // 25/50, 150/50, 50/50은 2배, 3배, 1배 빗나간 것이다.
-        assertThat(requireNotNull(scores.findCompanyCountErrorRatio(OPENED_FROM))).isCloseTo(2.0, within(1e-9))
+        // 2.5배 적었고, 3배 많았고, 꼭 맞았다.
+        assertThat(requireNotNull(scores.findCompanyCountErrorRatio(OPENED_FROM))).isCloseTo(2.5, within(1e-9))
     }
 
     @Test

@@ -22,6 +22,12 @@ internal fun BidAnalysisPeriodQuery.toFilter(clock: Clock): BidOpeningFilter {
     return BidOpeningFilter(from.atStartOfDay(KOREA).toOffsetDateTime(), bidType)
 }
 
+/** 몇 달 전 달의 1일 0시(한국 시각)다. 달마다 견줄 때 첫 달을 중간부터 세지 않게 한다. */
+internal fun Clock.startOfMonthBefore(months: Long): OffsetDateTime {
+    val firstDay = LocalDate.now(withZone(KOREA)).minusMonths(months).withDayOfMonth(1)
+    return firstDay.atStartOfDay(KOREA).toOffsetDateTime()
+}
+
 /** 실제로 분석한 개찰의 첫날과 마지막 날이다. 개찰이 없으면 고른 기간을 그대로 쓴다. */
 internal fun BidOpeningPeriodReadModel?.toDates(
     filter: BidOpeningFilter,

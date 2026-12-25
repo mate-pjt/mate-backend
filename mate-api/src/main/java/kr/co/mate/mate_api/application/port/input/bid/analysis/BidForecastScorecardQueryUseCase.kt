@@ -3,11 +3,12 @@ package kr.co.mate.mate_api.application.port.input.bid.analysis
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import java.math.BigDecimal
 import java.time.LocalDate
+import java.time.YearMonth
 
 /** AI 투찰가를 끝난 개찰에 넣어 본 결과를 모아 얼마나 맞았는지 알려 준다. */
 interface BidForecastScorecardQueryUseCase {
     /**
-     * 최근 3개월에 열린 개찰의 성적을 모은다. 잘 맞은 개찰만 고르지 않고, AI 투찰가를 넣어 본 개찰을 모두 센다.
+     * 지난 석 달과 이번 달에 열린 개찰의 성적을 모은다. 잘 맞은 개찰만 고르지 않고, AI 투찰가를 넣어 본 개찰을 모두 센다.
      *
      * @return 넣어 본 개찰이 없으면 요약이 null이고 목록이 모두 빈 성적
      */
@@ -19,6 +20,8 @@ data class BidForecastScorecardResult(
     val summary: Summary?,
     /** 개찰이 많은 업무부터 */
     val byType: List<TypeScore>,
+    /** 오래된 달부터 */
+    val byMonth: List<MonthScore>,
     /** 오래된 주부터 */
     val byWeek: List<WeekScore>,
     /** 예측한 1순위 확률이 낮은 구간부터. 개찰이 없는 구간은 뺀다. */
@@ -45,7 +48,7 @@ data class BidForecastScorecardResult(
         val firstPlaceCount: Int,
         /** 실제 1순위 업체들이 넣은 금액은 평균의 몇 배로 유리했는지. 1순위가 나온 개찰이 없으면 null이다. */
         val actualFirstPlaceMultiple: BigDecimal?,
-        /** 참여 업체 수 예측이 보통 몇 배 빗나갔는지. 1이면 꼭 맞은 것이다. */
+        /** 실제 참여 업체 수가 예측한 수에서 보통 몇 배 빗나갔는지. 1이면 꼭 맞은 것이다. */
         val companyCountErrorRatio: BigDecimal,
         /** 실제 참여 업체 수가 예상한 범위 안에 들어온 비율 */
         val companyCountCoverage: BigDecimal,
@@ -55,6 +58,18 @@ data class BidForecastScorecardResult(
         val bidType: BidType,
         val openingCount: Int,
         val averageMultiple: BigDecimal,
+        /** AI 투찰가가 낙찰하한선에 미달한 비율 */
+        val belowMinimumShare: BigDecimal,
+        /** AI 투찰가가 10위 안에 든 비율 */
+        val topTenShare: BigDecimal,
+    )
+
+    data class MonthScore(
+        val month: YearMonth,
+        val openingCount: Int,
+        val averageMultiple: BigDecimal,
+        /** AI 투찰가의 1순위 확률이 실제 1순위 업체의 금액보다 높았던 비율. 1순위가 없던 개찰은 빼고 세며, 셀 개찰이 없으면 null이다. */
+        val betterThanFirstPlaceShare: BigDecimal?,
         /** AI 투찰가가 낙찰하한선에 미달한 비율 */
         val belowMinimumShare: BigDecimal,
         /** AI 투찰가가 10위 안에 든 비율 */

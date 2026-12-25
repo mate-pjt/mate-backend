@@ -18,6 +18,7 @@ import org.springframework.stereotype.Repository
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.OffsetDateTime
+import java.time.YearMonth
 
 /** 예측, 실제 개찰, 넣어 본 결과를 한 줄로 이어 SQL로 더한다. */
 @Repository
@@ -32,7 +33,8 @@ class BidForecastScorePersistenceAdapter(
         dsl
             .fetch(
                 """
-                SELECT analysis.bid_type, date_trunc('week', analysis.opened_at AT TIME ZONE 'Asia/Seoul')::date AS week_start,
+                SELECT analysis.bid_type, date_trunc('month', analysis.opened_at AT TIME ZONE 'Asia/Seoul')::date AS month_start,
+                       date_trunc('week', analysis.opened_at AT TIME ZONE 'Asia/Seoul')::date AS week_start,
                        width_bucket(forecast.first_place_probability, {1}::float8[]) AS probability_band,
                        min(analysis.opened_at) AS first_opened_at, max(analysis.opened_at) AS last_opened_at,
                        count(*) AS opening_count, count(*) FILTER (WHERE forecast.is_backtest) AS backtest_count,
@@ -40,6 +42,9 @@ class BidForecastScorePersistenceAdapter(
                        sum(1.0::float8 / (analysis.company_count + 1)) AS average_count,
                        coalesce(sum(winner.combination_count / {2}::float8 / winner.same_amount_count), 0) AS actual_expected_count,
                        coalesce(sum(1.0::float8 / winner.company_count), 0) AS actual_average_count,
+                       count(winner.company_count) AS actual_first_place_count,
+                       count(*) FILTER (WHERE outcome.combination_count * winner.same_amount_count
+                           > winner.combination_count * outcome.same_amount_count) AS better_than_actual_count,
                        sum(forecast.first_place_probability) AS predicted_count,
                        count(*) FILTER (WHERE outcome.opening_rank = 1 AND outcome.same_amount_count = 1) AS first_place_count,
                        count(*) FILTER (WHERE outcome.opening_rank <= 10) AS top_ten_count,
@@ -53,7 +58,7 @@ class BidForecastScorePersistenceAdapter(
                     WHERE analysis.below_minimum_count + analysis.above_planned_price_count < analysis.company_count
                 ) winner ON true
                 WHERE $IS_SCORED
-                GROUP BY analysis.bid_type, week_start, probability_band
+                GROUP BY analysis.bid_type, month_start, week_start, probability_band
                 """.trimIndent(),
                 DSL.value(openedFrom),
                 DSL.value(probabilityEdges.toTypedArray()),
@@ -63,6 +68,7 @@ class BidForecastScorePersistenceAdapter(
     private fun Record.toScore() =
         ForecastScoreReadModel(
             bidType = BidType.valueOf(get("bid_type", String::class.java)),
+            month = YearMonth.from(get("month_start", LocalDate::class.java)),
             weekStart = get("week_start", LocalDate::class.java),
             probabilityBand = get("probability_band", Int::class.java),
             period =
@@ -75,6 +81,8 @@ class BidForecastScorePersistenceAdapter(
             expectation = FirstPlaceExpectation(get("expected_count", Double::class.java), get("average_count", Double::class.java)),
             actualExpectation =
                 FirstPlaceExpectation(get("actual_expected_count", Double::class.java), get("actual_average_count", Double::class.java)),
+            actualFirstPlaceCount = get("actual_first_place_count", Int::class.java),
+            betterThanActualCount = get("better_than_actual_count", Int::class.java),
             predictedCount = get("predicted_count", Double::class.java),
             firstPlaceCount = get("first_place_count", Int::class.java),
             topTenCount = get("top_ten_count", Int::class.java),
@@ -87,7 +95,7 @@ class BidForecastScorePersistenceAdapter(
             .fetchSingle(
                 """
                 SELECT exp(percentile_cont(0.5) WITHIN GROUP (
-                    ORDER BY abs(ln((analysis.company_count + 1.0::float8) / (forecast.expected_company_count + 1)))
+                    ORDER BY abs(ln(analysis.company_count::float8 / forecast.expected_company_count))
                 )) AS error_ratio
                 FROM $SCORED_OPENINGS
                 WHERE $IS_SCORED

@@ -21,6 +21,7 @@ import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPat
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import java.math.BigDecimal
 import java.time.LocalDate
+import java.time.YearMonth
 
 @WebMvcTest(BidForecastScorecardController::class)
 @AutoConfigureMockMvc
@@ -53,6 +54,10 @@ class BidForecastScorecardControllerTest {
             .andExpect(jsonPath("$.data.summary.actualFirstPlaceMultiple").value(nullValue()))
             .andExpect(jsonPath("$.data.byType[0].bidType").value("GOODS"))
             .andExpect(jsonPath("$.data.byType[0].topTenShare").value(0.655))
+            .andExpect(jsonPath("$.data.byMonth[0].month").value("2026-10"))
+            .andExpect(jsonPath("$.data.byMonth[0].betterThanFirstPlaceShare").value(0.31))
+            .andExpect(jsonPath("$.data.byMonth[0].belowMinimumShare").value(0.22))
+            .andExpect(jsonPath("$.data.byMonth[0].topTenShare").value(0.35))
             .andExpect(jsonPath("$.data.byWeek[0].weekStart").value("2026-10-19"))
             .andExpect(jsonPath("$.data.calibration[0].fromProbability").value(0.06))
             .andExpect(jsonPath("$.data.calibration[0].toProbability").value(nullValue()))
@@ -67,13 +72,14 @@ class BidForecastScorecardControllerTest {
     @Test
     fun `넣어 본 개찰이 없으면 빈 성적을 돌려준다`() {
         `when`(useCase.getScorecard()).thenReturn(
-            BidForecastScorecardResult(null, emptyList(), emptyList(), emptyList(), emptyList()),
+            BidForecastScorecardResult(null, emptyList(), emptyList(), emptyList(), emptyList(), emptyList()),
         )
 
         mockMvc
             .perform(get(PATH))
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.data.summary").value(nullValue()))
+            .andExpect(jsonPath("$.data.byMonth").isEmpty)
             .andExpect(jsonPath("$.data.recent").isEmpty)
     }
 
@@ -103,6 +109,17 @@ class BidForecastScorecardControllerTest {
                             averageMultiple = BigDecimal("2.22"),
                             belowMinimumShare = BigDecimal("0.101"),
                             topTenShare = BigDecimal("0.655"),
+                        ),
+                    ),
+                byMonth =
+                    listOf(
+                        BidForecastScorecardResult.MonthScore(
+                            month = YearMonth.of(2026, 10),
+                            openingCount = 5_100,
+                            averageMultiple = BigDecimal("1.58"),
+                            betterThanFirstPlaceShare = BigDecimal("0.31"),
+                            belowMinimumShare = BigDecimal("0.22"),
+                            topTenShare = BigDecimal("0.35"),
                         ),
                     ),
                 byWeek = listOf(BidForecastScorecardResult.WeekScore(LocalDate.parse("2026-10-19"), 2_800, BigDecimal("1.52"))),

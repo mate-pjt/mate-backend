@@ -1,6 +1,5 @@
 package kr.co.mate.mate_api.application.service.bid.analysis
 
-import kr.co.mate.mate_api.application.port.input.bid.analysis.BidAnalysisPeriodQuery
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidForecastScorecardQueryUseCase
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidForecastScorecardResult
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidForecastScoreReadPort
@@ -15,7 +14,7 @@ import java.math.BigDecimal
 import java.time.Clock
 import java.time.OffsetDateTime
 
-/** 업무, 주, 확률 구간마다 더해 둔 값을 화면이 견주는 묶음으로 다시 더한다. */
+/** 업무, 달, 주, 확률 구간마다 더해 둔 값을 화면이 견주는 묶음으로 다시 더한다. */
 @Service
 @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 class BidForecastScorecardQueryService(
@@ -23,12 +22,13 @@ class BidForecastScorecardQueryService(
     private val clock: Clock,
 ) : BidForecastScorecardQueryUseCase {
     override fun getScorecard(): BidForecastScorecardResult {
-        val openedFrom = BidAnalysisPeriodQuery(SCORED_MONTHS, bidType = null).toFilter(clock).openedFrom
+        val openedFrom = clock.startOfMonthBefore(PAST_MONTHS)
         val groups = scores.summarize(openedFrom, PROBABILITY_EDGES)
-        if (groups.isEmpty()) return BidForecastScorecardResult(null, emptyList(), emptyList(), emptyList(), emptyList())
+        if (groups.isEmpty()) return EMPTY
         return BidForecastScorecardResult(
             summary = summaryOf(groups, openedFrom),
             byType = groups.groupBy { it.bidType }.map { (_, group) -> typeScoreOf(group) }.sortedByDescending { it.openingCount },
+            byMonth = groups.groupBy { it.month }.map { (_, group) -> monthScoreOf(group) }.sortedBy { it.month },
             byWeek = groups.groupBy { it.weekStart }.map { (_, group) -> weekScoreOf(group) }.sortedBy { it.weekStart },
             calibration = groups.groupBy { it.probabilityBand }.toSortedMap().map { (_, group) -> calibrationOf(group) },
             recent = scores.findRecent(openedFrom, RECENT_COUNT).map { it.toResult() },
@@ -63,6 +63,19 @@ class BidForecastScorecardQueryService(
             bidType = groups.first().bidType,
             openingCount = openingCount,
             averageMultiple = groups.averageMultiple(),
+            belowMinimumShare = groups.shareOf(openingCount) { it.belowMinimumCount },
+            topTenShare = groups.shareOf(openingCount) { it.topTenCount },
+        )
+    }
+
+    private fun monthScoreOf(groups: List<ForecastScoreReadModel>): BidForecastScorecardResult.MonthScore {
+        val openingCount = groups.sumOf { it.openingCount }
+        val actualCount = groups.sumOf { it.actualFirstPlaceCount }
+        return BidForecastScorecardResult.MonthScore(
+            month = groups.first().month,
+            openingCount = openingCount,
+            averageMultiple = groups.averageMultiple(),
+            betterThanFirstPlaceShare = if (actualCount > 0) groups.shareOf(actualCount) { it.betterThanActualCount } else null,
             belowMinimumShare = groups.shareOf(openingCount) { it.belowMinimumCount },
             topTenShare = groups.shareOf(openingCount) { it.topTenCount },
         )
@@ -112,12 +125,14 @@ class BidForecastScorecardQueryService(
     ): BigDecimal = (sumOf(count).toDouble() / openingCount).rounded(SHARE_SCALE)
 
     private companion object {
-        /** 주마다의 성적을 한눈에 견줄 만한 기간이다. 모델이 매일 다시 배우므로 오래된 성적은 지금과 다를 수 있다. */
-        const val SCORED_MONTHS = 3
+        /** 이번 달과 견줄 지난달의 수. 모델이 매일 다시 배우므로 더 오래된 성적은 지금과 다를 수 있다. */
+        const val PAST_MONTHS = 3L
         const val RECENT_COUNT = 10
         const val COUNT_SCALE = 4
         const val MULTIPLE_SCALE = 2
         const val SHARE_SCALE = 6
+
+        private val EMPTY = BidForecastScorecardResult(null, emptyList(), emptyList(), emptyList(), emptyList(), emptyList())
 
         /** 예측한 1순위 확률의 구간을 나누는 값. 업체 100곳, 33곳, 17곳이 겨룰 때의 평균 확률과 비슷하다. */
         private val PROBABILITY_EDGES = listOf(BigDecimal("0.01"), BigDecimal("0.03"), BigDecimal("0.06"))

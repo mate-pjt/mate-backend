@@ -10,6 +10,7 @@ import java.time.LocalDate
 data class BidForecastScorecardResponse(
     val summary: Summary?,
     val byType: List<TypeScore>,
+    val byMonth: List<MonthScore>,
     val byWeek: List<WeekScore>,
     val calibration: List<Calibration>,
     val recent: List<ScoredOpening>,
@@ -32,6 +33,16 @@ data class BidForecastScorecardResponse(
         val bidType: BidType,
         val openingCount: Int,
         val averageMultiple: BigDecimal,
+        val belowMinimumShare: BigDecimal,
+        val topTenShare: BigDecimal,
+    )
+
+    data class MonthScore(
+        /** 개찰한 달. 예: 2026-12 */
+        val month: String,
+        val openingCount: Int,
+        val averageMultiple: BigDecimal,
+        val betterThanFirstPlaceShare: BigDecimal?,
         val belowMinimumShare: BigDecimal,
         val topTenShare: BigDecimal,
     )
@@ -81,6 +92,17 @@ fun BidForecastScorecardResult.toResponse() =
                     it.bidType,
                     it.openingCount,
                     it.averageMultiple,
+                    it.belowMinimumShare,
+                    it.topTenShare,
+                )
+            },
+        byMonth =
+            byMonth.map {
+                BidForecastScorecardResponse.MonthScore(
+                    it.month.toString(),
+                    it.openingCount,
+                    it.averageMultiple,
+                    it.betterThanFirstPlaceShare,
                     it.belowMinimumShare,
                     it.topTenShare,
                 )
