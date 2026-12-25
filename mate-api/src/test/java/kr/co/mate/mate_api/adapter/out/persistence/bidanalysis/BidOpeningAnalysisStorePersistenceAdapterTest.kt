@@ -127,13 +127,18 @@ class BidOpeningAnalysisStorePersistenceAdapterTest {
     }
 
     @Test
-    fun `자료의 버전을 남기기 전에 계산해 둔 개찰은 한 번 다시 고른다`() {
+    fun `자료의 버전을 남기기 전이나 계산 방법을 고치기 전에 계산해 둔 개찰은 한 번 다시 고른다`() {
         insertOpening(openedAt = OPENED_AT)
         saveDue()
-        jdbc.update("UPDATE bid_opening_analyses SET source_version = NULL")
+        // 처음에는 버전을 남기지 않았고, 그다음에는 자료가 저장된 시각만 더했다.
+        val sourceTimes =
+            "(SELECT extract(epoch FROM n.updated_at) + extract(epoch FROM r.updated_at) FROM bid_notices n, bid_notice_results r)"
+        for (storedVersion in listOf("NULL", sourceTimes)) {
+            jdbc.update("UPDATE bid_opening_analyses SET source_version = $storedVersion")
 
-        saveDue()
-        assertThat(findDue()).isEmpty()
+            saveDue()
+            assertThat(findDue()).isEmpty()
+        }
     }
 
     @Test

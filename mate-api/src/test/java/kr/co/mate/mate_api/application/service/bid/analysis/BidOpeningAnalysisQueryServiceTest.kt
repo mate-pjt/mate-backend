@@ -147,6 +147,10 @@ class BidOpeningAnalysisQueryServiceTest {
         assertThat(requireNotNull(competition.firstPlace).combinationCount).isEqualTo(364)
         assertThat(competition.mostFavorable.companyName).isEqualTo("가")
         assertThat(competition.mostFavorable.combinationCount).isEqualTo(1001)
+        // 나 업체는 탈락선과 같은 금액을 냈다. 하한율로만 되돌리면 104.4789%가 되어 분포에서 빠진다.
+        assertThat(requireNotNull(competition.firstPlace).bidRate).isEqualTo(BigDecimal("101.0000"))
+        assertThat(competition.plannedPriceRate).isEqualTo(BigDecimal("101.0000"))
+        assertThat(competition.rateZones.sumOf { it.companyCount }).isEqualTo(2)
     }
 
     @ParameterizedTest
