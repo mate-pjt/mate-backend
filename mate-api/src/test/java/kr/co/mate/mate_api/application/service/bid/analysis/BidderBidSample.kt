@@ -84,11 +84,17 @@ internal object BidderBidSample {
         private val hasBidder: Boolean = true,
     ) : BidderBidReadPort {
         val filters = mutableSetOf<BidOpeningFilter>()
+        var hasLookedUpBidder = false
+            private set
 
-        override fun findBidder(bidderId: Int): BidderReadModel? = BIDDER.takeIf { hasBidder && bidderId == BIDDER_ID }
+        override fun findBidder(bidderId: Int): BidderReadModel? = lookUp(bidderId == BIDDER_ID)
 
-        override fun findBidderByBusinessNumber(businessNumber: String): BidderReadModel? =
-            BIDDER.takeIf { hasBidder && businessNumber == BUSINESS_NUMBER }
+        override fun findBidderByBusinessNumber(businessNumber: String): BidderReadModel? = lookUp(businessNumber == BUSINESS_NUMBER)
+
+        private fun lookUp(isSame: Boolean): BidderReadModel? {
+            hasLookedUpBidder = true
+            return BIDDER.takeIf { hasBidder && isSame }
+        }
 
         override fun findPeriod(filter: BidOpeningFilter): BidOpeningPeriodReadModel? {
             filters += filter

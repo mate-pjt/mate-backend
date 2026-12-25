@@ -48,7 +48,8 @@ class BidOpeningAnalysisStorePersistenceAdapterTest {
         val recent = insertOpening(openedAt = OPENED_AT)
         insertOpening(openedAt = OPENED_AT, isPublished = false)
         insertOpening(openedAt = null)
-        insertOpening(openedAt = OPENED_AT.plusDays(7), status = "NOT_PUBLISHED")
+        insertOpening(openedAt = OPENED_AT.plusSeconds(1))
+        insertOpening(openedAt = OPENED_AT, status = "NOT_PUBLISHED")
         val deleted = insertOpening(openedAt = OPENED_AT)
         jdbc.update("UPDATE bid_notice_results SET deleted_at = now() WHERE id = ?", deleted.bidResultId)
 
@@ -88,6 +89,27 @@ class BidOpeningAnalysisStorePersistenceAdapterTest {
 
         insertSourceState(opening.bidResultId, "GET_OPENG_RESULT_LIST_INFO_OPENG_COMPT", updatedAt = OPENED_AT.plusHours(2))
         assertThat(findDue().single().sourceUpdatedAt).isEqualTo(OPENED_AT.plusHours(2))
+    }
+
+    @Test
+    fun `미공개로 돌아가거나 지워지거나 개찰일시가 앞날로 바뀐 회차는 저장한 계산을 지우고, 되돌아오면 다시 고른다`() {
+        val opening = insertOpening(openedAt = OPENED_AT)
+        val other = insertOpening(openedAt = OPENED_AT)
+        findDue().forEach { port.save(commandOf(it)) }
+
+        for ((table, withdraw, restore) in WITHDRAWALS) {
+            val id = if (table == "bid_notices") opening.bidNoticeId else opening.bidResultId
+            jdbc.update("UPDATE $table SET $withdraw WHERE id = ?", id)
+            port.deleteWithdrawn(OPENED_AT)
+            assertThat(jdbc.queryForList("SELECT bid_result_id FROM bid_opening_analyses", Long::class.java))
+                .containsExactly(other.bidResultId)
+            assertThat(findDue()).isEmpty()
+
+            jdbc.update("UPDATE $table SET $restore WHERE id = ?", id)
+            val due = findDue().single()
+            assertThat(due.bidResultId).isEqualTo(opening.bidResultId)
+            port.save(commandOf(due))
+        }
     }
 
     @Test
@@ -199,7 +221,7 @@ class BidOpeningAnalysisStorePersistenceAdapterTest {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM bid_opening_bidders", Int::class.java)).isEqualTo(12_000)
     }
 
-    private fun findDue(limit: Int = 10) = port.findDue(limit)
+    private fun findDue(limit: Int = 10) = port.findDue(OPENED_AT, limit)
 
     /** @return 다시 고른 개찰을 저장하고, 그때 본 자료의 갱신 시각 */
     private fun saveDue(): OffsetDateTime {
@@ -309,6 +331,15 @@ class BidOpeningAnalysisStorePersistenceAdapterTest {
         const val BUSINESS_NUMBER = "9990000001"
         private val OPENED_AT = OffsetDateTime.parse("2026-12-20T02:00:00Z")
         private val ANALYZED_AT = OffsetDateTime.parse("2026-12-21T02:00:00Z")
+
+        /** 표, 볼 수 없게 되는 변경, 되돌리는 변경 */
+        private val WITHDRAWALS =
+            listOf(
+                Triple("bid_notice_results", "result_status = 'NOT_PUBLISHED'", "result_status = 'OPENED'"),
+                Triple("bid_notice_results", "deleted_at = now()", "deleted_at = NULL"),
+                Triple("bid_notice_results", "actual_open_at = '2026-12-20T02:00:01Z'", "actual_open_at = '2026-12-20T02:00:00Z'"),
+                Triple("bid_notices", "deleted_at = now()", "deleted_at = NULL"),
+            )
 
         /** 사업자번호를 모르는 업체도 자리는 차지한다. */
         private val BIDDERS =

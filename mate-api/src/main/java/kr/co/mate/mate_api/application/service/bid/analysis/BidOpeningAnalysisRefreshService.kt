@@ -25,7 +25,8 @@ class BidOpeningAnalysisRefreshService(
 ) : BidOpeningAnalysisRefreshUseCase {
     override fun refreshDue(): Int {
         val now = OffsetDateTime.now(clock)
-        return store.findDue(BATCH_SIZE).count { refresh(it, now) }
+        store.deleteWithdrawn(now)
+        return store.findDue(now, BATCH_SIZE).count { refresh(it, now) }
     }
 
     /** 실패한 회차는 저장하지 않아 다음 실행에서 다시 고른다. 하나 때문에 나머지 회차가 밀리지 않게 여기서 멈춘다. */

@@ -17,6 +17,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.BID_OPENING_AGENCIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_OPENING_ANALYSES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_OPENING_BIDDERS
 import kr.co.mate.mate_api.generated.jooq.tables.references.REGIONS
+import org.jooq.Condition
 import org.jooq.DSLContext
 import org.jooq.Field
 import org.jooq.Record2
@@ -35,7 +36,31 @@ import java.time.OffsetDateTime
 class BidOpeningAnalysisStorePersistenceAdapter(
     private val dsl: DSLContext,
 ) : BidOpeningAnalysisStorePort {
-    override fun findDue(limit: Int): List<DueBidOpeningReadModel> {
+    override fun deleteWithdrawn(now: OffsetDateTime) {
+        dsl
+            .deleteFrom(BID_OPENING_ANALYSES)
+            .whereNotExists(
+                DSL
+                    .selectOne()
+                    .from(BID_NOTICE_RESULTS)
+                    .join(BID_NOTICES)
+                    .on(BID_NOTICES.ID.eq(BID_NOTICE_RESULTS.BID_NOTICE_ID))
+                    .where(BID_NOTICE_RESULTS.ID.eq(BID_OPENING_ANALYSES.BID_RESULT_ID))
+                    .and(isOpened(now)),
+            ).execute()
+    }
+
+    /** 결과가 공개되어 있고 지워지지 않은, 이미 열린 회차다. */
+    private fun isOpened(now: OffsetDateTime): Condition =
+        BID_NOTICE_RESULTS.DELETED_AT.isNull
+            .and(BID_NOTICE_RESULTS.RESULT_STATUS.ne(NOT_PUBLISHED))
+            .and(BID_NOTICES.DELETED_AT.isNull)
+            .and(OPENED_AT.le(now))
+
+    override fun findDue(
+        now: OffsetDateTime,
+        limit: Int,
+    ): List<DueBidOpeningReadModel> {
         val results = latestUpdates(BID_NOTICE_RESULT_SOURCE_STATES.BID_RESULT_ID, BID_NOTICE_RESULT_SOURCE_STATES.UPDATED_AT)
         val baseAmounts = latestUpdates(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID, BID_NOTICE_BASE_AMOUNTS.UPDATED_AT)
         val aValueComponents = latestUpdates(BID_NOTICE_A_VALUE_COMPONENTS.A_VALUE_ID, BID_NOTICE_A_VALUE_COMPONENTS.UPDATED_AT)
@@ -47,11 +72,10 @@ class BidOpeningAnalysisStorePersistenceAdapter(
                 aValueComponents.field(BID_NOTICE_A_VALUE_COMPONENTS.UPDATED_AT),
                 baseAmounts.field(BID_NOTICE_BASE_AMOUNTS.UPDATED_AT),
             )
-        val openedAt = DSL.coalesce(BID_NOTICE_RESULTS.ACTUAL_OPEN_AT, BID_NOTICE_RESULTS.PLANNED_OPEN_AT, BID_NOTICES.OPEN_DATE)
         val agencyName = DSL.coalesce(DSL.nullif(BID_NOTICES.DEMAND_AGENCY_NAME, ""), DSL.nullif(BID_NOTICES.ORDER_AGENCY_NAME, ""))
         val regionName = onlyRegionName()
         return dsl
-            .select(BID_NOTICES.ID, BID_NOTICES.BID_TYPE, BID_NOTICE_RESULTS.ID, agencyName, openedAt, regionName, sourceUpdatedAt)
+            .select(BID_NOTICES.ID, BID_NOTICES.BID_TYPE, BID_NOTICE_RESULTS.ID, agencyName, OPENED_AT, regionName, sourceUpdatedAt)
             .from(BID_NOTICE_RESULTS)
             .join(BID_NOTICES)
             .on(BID_NOTICES.ID.eq(BID_NOTICE_RESULTS.BID_NOTICE_ID))
@@ -67,13 +91,10 @@ class BidOpeningAnalysisStorePersistenceAdapter(
             .on(BID_NOTICES.ID.eq(baseAmounts.field(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID)))
             .leftJoin(BID_OPENING_ANALYSES)
             .on(BID_OPENING_ANALYSES.BID_RESULT_ID.eq(BID_NOTICE_RESULTS.ID))
-            .where(BID_NOTICE_RESULTS.DELETED_AT.isNull)
-            .and(BID_NOTICE_RESULTS.RESULT_STATUS.ne(NOT_PUBLISHED))
-            .and(BID_NOTICES.DELETED_AT.isNull)
-            .and(openedAt.isNotNull)
+            .where(isOpened(now))
             .and(agencyName.isNotNull)
             .and(BID_OPENING_ANALYSES.BID_RESULT_ID.isNull.or(BID_OPENING_ANALYSES.SOURCE_UPDATED_AT.lt(sourceUpdatedAt)))
-            .orderBy(openedAt.desc(), BID_NOTICE_RESULTS.ID.desc())
+            .orderBy(OPENED_AT.desc(), BID_NOTICE_RESULTS.ID.desc())
             .limit(limit)
             .fetch { row ->
                 DueBidOpeningReadModel(
@@ -81,7 +102,7 @@ class BidOpeningAnalysisStorePersistenceAdapter(
                     bidResultId = requireNotNull(row[BID_NOTICE_RESULTS.ID]),
                     bidType = BidType.valueOf(requireNotNull(row[BID_NOTICES.BID_TYPE])),
                     agencyName = requireNotNull(row[agencyName]),
-                    openedAt = requireNotNull(row[openedAt]),
+                    openedAt = requireNotNull(row[OPENED_AT]),
                     regionName = row[regionName],
                     sourceUpdatedAt = requireNotNull(row[sourceUpdatedAt]),
                 )
@@ -210,5 +231,7 @@ class BidOpeningAnalysisStorePersistenceAdapter(
         /** 재입찰이 정해지면 다음 회차를 이 상태로 미리 만든다. */
         const val NOT_PUBLISHED = "NOT_PUBLISHED"
         private val BUSINESS_NUMBER = Regex("[0-9]{10}")
+        private val OPENED_AT =
+            DSL.coalesce(BID_NOTICE_RESULTS.ACTUAL_OPEN_AT, BID_NOTICE_RESULTS.PLANNED_OPEN_AT, BID_NOTICES.OPEN_DATE)
     }
 }

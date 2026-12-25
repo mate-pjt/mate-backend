@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.application.service.bid.analysis
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidAnalysisPeriodQuery
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidderPerformanceQueryUseCase
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidderPerformanceResult
+import kr.co.mate.mate_api.application.port.out.bid.analysis.BidOpeningFilter
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidderBidReadPort
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidderReadModel
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
@@ -24,24 +25,25 @@ class BidderPerformanceQueryService(
         accountId: Long,
         period: BidAnalysisPeriodQuery,
     ): BidderPerformanceResult {
+        val filter = period.toFilter(clock)
         val mine = myCompany.find(accountId)
-        return performanceOf(mine?.let { BidderPerformanceResult.Bidder(it.companyName, it.bidder?.regionName) }, mine?.bidder, period)
+        return performanceOf(mine?.let { BidderPerformanceResult.Bidder(it.companyName, it.bidder?.regionName) }, mine?.bidder, filter)
     }
 
     override fun getBidderPerformance(
         bidderId: Int,
         period: BidAnalysisPeriodQuery,
     ): BidderPerformanceResult {
+        val filter = period.toFilter(clock)
         val bidder = bids.requireBidder(bidderId)
-        return performanceOf(BidderPerformanceResult.Bidder(bidder.companyName, bidder.regionName), bidder, period)
+        return performanceOf(BidderPerformanceResult.Bidder(bidder.companyName, bidder.regionName), bidder, filter)
     }
 
     private fun performanceOf(
         shownBidder: BidderPerformanceResult.Bidder?,
         bidder: BidderReadModel?,
-        period: BidAnalysisPeriodQuery,
+        filter: BidOpeningFilter,
     ): BidderPerformanceResult {
-        val filter = period.toFilter(clock)
         val (from, to) = bids.findPeriod(filter).toDates(filter, clock)
         val found = bidder?.let { bids.findBids(it.bidderId, filter) }.orEmpty()
         val calculated = CalculatedBid.from(found)
@@ -65,5 +67,7 @@ class BidderPerformanceQueryService(
     }
 }
 
-internal fun BidderBidReadPort.requireBidder(bidderId: Int): BidderReadModel =
-    findBidder(bidderId) ?: throw MateException(GlobalErrorCode.RESOURCE_NOT_FOUND, "업체를 찾을 수 없습니다. id=$bidderId")
+internal fun BidderBidReadPort.requireBidder(bidderId: Int): BidderReadModel {
+    if (bidderId <= 0) throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE, "업체 ID는 양수여야 합니다.")
+    return findBidder(bidderId) ?: throw MateException(GlobalErrorCode.RESOURCE_NOT_FOUND, "업체를 찾을 수 없습니다. id=$bidderId")
+}

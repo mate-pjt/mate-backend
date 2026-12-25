@@ -122,12 +122,22 @@ class BidderPerformanceQueryServiceTest {
     }
 
     @Test
-    fun `정하지 않은 기간과 없는 업체는 받지 않는다`() {
-        val period = assertThrows<MateException> { service(FakeBids()).getBidderPerformance(BIDDER_ID, PERIOD.copy(months = 4)) }
-        val bidder = assertThrows<MateException> { service(FakeBids()).getBidderPerformance(bidderId = 8, PERIOD) }
+    fun `정하지 않은 기간과 양수가 아닌 업체 ID는 자료를 읽기 전에 거절하고, 없는 업체는 찾을 수 없다고 알린다`() {
+        val bids = FakeBids()
+        val service = service(bids)
+        val wrongPeriod = PERIOD.copy(months = 4)
+        val rejected =
+            listOf(
+                { service.getMyCompanyPerformance(ACCOUNT_ID, wrongPeriod) },
+                { service.getBidderPerformance(UNKNOWN_BIDDER_ID, wrongPeriod) },
+                { service.getBidderPerformance(bidderId = 0, PERIOD) },
+                { service.getBidderPerformance(bidderId = -1, PERIOD) },
+            ).map { assertThrows<MateException> { it() }.errorCode }
 
-        assertThat(period.errorCode).isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE)
-        assertThat(bidder.errorCode).isEqualTo(GlobalErrorCode.RESOURCE_NOT_FOUND)
+        assertThat(rejected).containsOnly(GlobalErrorCode.INVALID_INPUT_VALUE)
+        assertThat(bids.hasLookedUpBidder).isFalse()
+        val unknown = assertThrows<MateException> { service.getBidderPerformance(UNKNOWN_BIDDER_ID, PERIOD) }
+        assertThat(unknown.errorCode).isEqualTo(GlobalErrorCode.RESOURCE_NOT_FOUND)
     }
 
     private fun service(
@@ -138,6 +148,7 @@ class BidderPerformanceQueryServiceTest {
     private fun share(value: String): BigDecimal = BigDecimal(value).setScale(6)
 
     private companion object {
+        const val UNKNOWN_BIDDER_ID = 8
         private val PERIOD = BidAnalysisPeriodQuery(months = 3, bidType = null)
     }
 }
