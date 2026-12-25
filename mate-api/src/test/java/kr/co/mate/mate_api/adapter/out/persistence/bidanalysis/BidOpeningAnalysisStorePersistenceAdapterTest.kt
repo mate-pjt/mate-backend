@@ -1,0 +1,352 @@
+package kr.co.mate.mate_api.adapter.out.persistence.bidanalysis
+
+import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.application.port.input.bid.analysis.BidAmountPosition
+import kr.co.mate.mate_api.application.port.input.bid.analysis.BidAmountPosition.ABOVE_PLANNED_PRICE
+import kr.co.mate.mate_api.application.port.input.bid.analysis.BidAmountPosition.BELOW_MINIMUM
+import kr.co.mate.mate_api.application.port.input.bid.analysis.BidAmountPosition.ELIGIBLE
+import kr.co.mate.mate_api.application.port.input.bid.analysis.BidOpeningAnalysisStatus
+import kr.co.mate.mate_api.application.port.input.bid.analysis.BidOpeningCompanyResult
+import kr.co.mate.mate_api.application.port.out.bid.analysis.BidOpeningAnalysisStorePort
+import kr.co.mate.mate_api.application.port.out.bid.analysis.DueBidOpeningReadModel
+import kr.co.mate.mate_api.application.port.out.bid.analysis.command.BidOpeningAnalysisSaveCommand
+import kr.co.mate.mate_api.application.port.out.bid.analysis.command.BidOpeningAnalysisSaveCommand.Bidder
+import kr.co.mate.mate_api.application.port.out.bid.analysis.command.BidOpeningAnalysisSaveCommand.Calculation
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
+import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.context.annotation.Import
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.test.context.ActiveProfiles
+import org.springframework.transaction.annotation.Transactional
+import java.math.BigDecimal
+import java.time.OffsetDateTime
+
+@SpringBootTest
+@ActiveProfiles("test")
+@Import(TestcontainersConfiguration::class)
+@Transactional
+class BidOpeningAnalysisStorePersistenceAdapterTest {
+    @Autowired
+    private lateinit var port: BidOpeningAnalysisStorePort
+
+    @Autowired
+    private lateinit var jdbc: JdbcTemplate
+
+    @BeforeEach
+    fun setUp() {
+        // 수집 원문·작업 행은 이 조회가 읽지 않으므로 이 transaction 안에서만 참조 검사를 끄고 넣는다.
+        jdbc.execute("SET LOCAL session_replication_role = replica")
+    }
+
+    @Test
+    fun `공개된 공고의 아직 계산하지 않은 개찰을 최근 것부터 정한 수만큼 찾는다`() {
+        val old = insertOpening(openedAt = OPENED_AT.minusDays(1))
+        val recent = insertOpening(openedAt = OPENED_AT)
+        insertOpening(openedAt = OPENED_AT, isPublished = false)
+        insertOpening(openedAt = null)
+        insertOpening(openedAt = OPENED_AT.plusDays(7), status = "NOT_PUBLISHED")
+        val deleted = insertOpening(openedAt = OPENED_AT)
+        jdbc.update("UPDATE bid_notice_results SET deleted_at = now() WHERE id = ?", deleted.bidResultId)
+
+        assertThat(findDue().map { it.bidResultId }).containsExactly(recent.bidResultId, old.bidResultId)
+        assertThat(findDue(limit = 1).map { it.bidResultId }).containsExactly(recent.bidResultId)
+    }
+
+    @Test
+    fun `발주기관은 수요기관을 먼저 쓰고, 한 시도 업체만 참가할 수 있을 때만 시도를 알려 준다`() {
+        val opening = insertOpening(openedAt = OPENED_AT, demandAgency = "합성시 교육청")
+        insertRegion(opening.bidNoticeId, regionId = DAEJEON, order = 1)
+
+        val due = findDue().single()
+        assertThat(due.bidNoticeId).isEqualTo(opening.bidNoticeId)
+        assertThat(due.bidType).isEqualTo(BidType.CONSTRUCTION)
+        assertThat(due.agencyName).isEqualTo("합성시 교육청")
+        assertThat(due.openedAt).isEqualTo(OPENED_AT)
+        assertThat(due.regionName).isEqualTo("대전광역시")
+
+        jdbc.update("UPDATE bid_notices SET demand_agency_name = '' WHERE id = ?", opening.bidNoticeId)
+        insertRegion(opening.bidNoticeId, regionId = CHUNGNAM, order = 2)
+        assertThat(findDue().single().agencyName).isEqualTo("합성시")
+        assertThat(findDue().single().regionName).isNull()
+        jdbc.update("UPDATE bid_notice_participation_region_current_items SET region_id = NULL WHERE display_order = 2")
+        assertThat(findDue().single().regionName).isNull()
+    }
+
+    @Test
+    fun `계산한 개찰은 나라장터 자료가 바뀌었을 때만 다시 고른다`() {
+        val opening = insertOpening(openedAt = OPENED_AT)
+        insertSourceState(opening.bidResultId, "GET_OPENG_RESULT_LIST_INFO_CNSTWK", updatedAt = OPENED_AT.plusHours(1))
+        val due = findDue().single()
+        assertThat(due.sourceUpdatedAt).isEqualTo(OPENED_AT.plusHours(1))
+
+        port.save(commandOf(due))
+        assertThat(findDue()).isEmpty()
+
+        insertSourceState(opening.bidResultId, "GET_OPENG_RESULT_LIST_INFO_OPENG_COMPT", updatedAt = OPENED_AT.plusHours(2))
+        assertThat(findDue().single().sourceUpdatedAt).isEqualTo(OPENED_AT.plusHours(2))
+    }
+
+    @Test
+    fun `계산에 쓰는 공고 조건, 기초금액, A값이 바뀌어도 다시 고른다`() {
+        val opening = insertOpening(openedAt = OPENED_AT)
+        port.save(commandOf(findDue().single(), BidOpeningAnalysisStatus.A_VALUE_UNKNOWN, calculation = null))
+        assertThat(findDue()).isEmpty()
+
+        jdbc.update(
+            "INSERT INTO bid_notice_a_values (bid_notice_id, acquisition_status, updated_at) VALUES (?, 'PUBLISHED', ?)",
+            opening.bidNoticeId,
+            OPENED_AT.plusHours(1),
+        )
+        assertThat(saveDue()).isEqualTo(OPENED_AT.plusHours(1))
+        // 관리자가 구성 항목을 승인하면 항목만 바뀌고 A값 표의 시각은 그대로다.
+        jdbc.update(
+            """
+            INSERT INTO bid_notice_a_value_components
+                (a_value_id, component_definition_id, amount, included, source_payload_id, source_operation, source_at, source_item_index,
+                 updated_at)
+            SELECT id, 1, 1000, TRUE, 1, 'A_VALUE', now(), 0, ? FROM bid_notice_a_values
+            """,
+            OPENED_AT.plusHours(2),
+        )
+        assertThat(saveDue()).isEqualTo(OPENED_AT.plusHours(2))
+        jdbc.update(
+            """
+            INSERT INTO bid_notice_base_amounts (bid_notice_id, scope, base_amount, source_input_at, source_payload_id, updated_at)
+            VALUES (?, 'NOTICE', 1000, now(), 1, ?)
+            """,
+            opening.bidNoticeId,
+            OPENED_AT.plusHours(3),
+        )
+        assertThat(saveDue()).isEqualTo(OPENED_AT.plusHours(3))
+        jdbc.update("UPDATE bid_notices SET lower_bound_rate = 89.745, updated_at = ?", OPENED_AT.plusHours(4))
+        assertThat(saveDue()).isEqualTo(OPENED_AT.plusHours(4))
+        assertThat(findDue()).isEmpty()
+    }
+
+    @Test
+    fun `업체마다의 결과를 같은 순서의 배열로 저장하고 다시 계산하면 덮어쓴다`() {
+        insertOpening(openedAt = OPENED_AT)
+        val due = findDue().single()
+        port.save(commandOf(due.copy(regionName = "대전광역시")))
+
+        val row = analysisRow()
+        assertThat(row["status"]).isEqualTo("AVAILABLE")
+        assertThat(row["region_name"]).isEqualTo("대전광역시")
+        assertThat(row["company_count"]).isEqualTo(4)
+        assertThat(row["names"]).isEqualTo("가,나,다")
+        assertThat(row["bidder_ids"].toString()).endsWith(",NULL}")
+        assertThat(row["opening_ranks"]).hasToString("{NULL,1,2,NULL}")
+        // 잘못 입력한 큰 금액은 정수의 끝값으로 모은다.
+        assertThat(row["bid_rates"]).hasToString("{989999,1000000,1000001,2147483647}")
+        assertThat(row["combination_counts"]).hasToString("{1001,364,0,0}")
+        assertThat(row["same_amount_counts"]).hasToString("{1,1,1,1}")
+        assertThat(row["below_minimum_count"]).isEqualTo(1)
+        assertThat(row["above_planned_price_count"]).isEqualTo(1)
+        assertThat(row["base_amount"] as BigDecimal).isEqualByComparingTo("1000")
+        assertThat(row["a_value"] as BigDecimal).isEqualByComparingTo("42")
+        assertThat(row["planned_price_rate"]).isEqualTo(1_002_818)
+        assertThat(row["reserve_price_range"].toString()).isEqualTo("3")
+        assertThat(row["drawn_numbers"]).hasToString("{1,2,3,4}")
+        assertThat(row["agency"]).isEqualTo("합성시")
+
+        port.save(commandOf(due, BidOpeningAnalysisStatus.RESULT_MISMATCH, calculation = null))
+
+        val overwritten = analysisRow()
+        assertThat(overwritten["status"]).isEqualTo("RESULT_MISMATCH")
+        assertThat(overwritten["names"]).isEqualTo("가,나,다")
+        // 참가 지역이 여러 시도로 정정되면 이 개찰의 시도도 지운다.
+        assertThat(overwritten["region_name"]).isNull()
+        assertThat(overwritten["bid_rates"]).isNull()
+        assertThat(overwritten["below_minimum_count"]).isNull()
+    }
+
+    @Test
+    fun `업체의 상호는 저장한 순서와 관계없이 상호를 알려 준 가장 최근 개찰을 따른다`() {
+        insertOpening(openedAt = OPENED_AT)
+        val due = findDue().single()
+
+        fun save(
+            openedAt: OffsetDateTime,
+            companyName: String?,
+        ): String? {
+            port.save(commandOf(due.copy(openedAt = openedAt), bidders = listOf(Bidder(BUSINESS_NUMBER, companyName))))
+            return jdbc.queryForObject("SELECT company_name FROM bid_opening_bidders", String::class.java)
+        }
+
+        // 상호가 비어 있어도 업체로 등록해 두고, 나중에 알게 되면 붙인다.
+        assertThat(save(OPENED_AT, companyName = null)).isNull()
+        assertThat(analysisRow()["bidder_ids"].toString()).doesNotContain("NULL")
+        assertThat(save(OPENED_AT.minusDays(9), "옛 상호")).isEqualTo("옛 상호")
+        assertThat(save(OPENED_AT.minusDays(8), "새 상호")).isEqualTo("새 상호")
+        assertThat(save(OPENED_AT.minusDays(10), "더 옛 상호")).isEqualTo("새 상호")
+        assertThat(save(OPENED_AT, companyName = null)).isEqualTo("새 상호")
+        // 같은 개찰의 상호가 정정되면 다시 저장할 때 따라간다.
+        assertThat(save(OPENED_AT.minusDays(8), "고친 상호")).isEqualTo("고친 상호")
+    }
+
+    @Test
+    fun `참여 업체가 만 곳을 넘어도 한 번에 저장한다`() {
+        insertOpening(openedAt = OPENED_AT)
+        val bidders = (1..12_000).map { Bidder(it.toString().padStart(10, '0'), "업체 $it") }
+
+        port.save(commandOf(findDue().single(), BidOpeningAnalysisStatus.A_VALUE_UNKNOWN, bidders, calculation = null))
+
+        assertThat(jdbc.queryForObject("SELECT array_position(bidder_ids, NULL) FROM bid_opening_analyses", Int::class.java)).isNull()
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM bid_opening_bidders", Int::class.java)).isEqualTo(12_000)
+    }
+
+    private fun findDue(limit: Int = 10) = port.findDue(limit)
+
+    /** @return 다시 고른 개찰을 저장하고, 그때 본 자료의 갱신 시각 */
+    private fun saveDue(): OffsetDateTime {
+        val due = findDue().single()
+        port.save(commandOf(due))
+        return due.sourceUpdatedAt
+    }
+
+    private fun commandOf(
+        opening: DueBidOpeningReadModel,
+        status: BidOpeningAnalysisStatus = BidOpeningAnalysisStatus.AVAILABLE,
+        bidders: List<Bidder> = BIDDERS,
+        calculation: Calculation? = CALCULATION.copy(companies = CALCULATION.companies.take(bidders.size)),
+    ) = BidOpeningAnalysisSaveCommand(opening, status, bidders, calculation, ANALYZED_AT)
+
+    private fun analysisRow(): Map<String, Any?> =
+        jdbc.queryForMap(
+            """
+            SELECT analysis.*, agency.name AS agency,
+                   (SELECT string_agg(bidder.company_name, ',' ORDER BY item.position)
+                    FROM unnest(analysis.bidder_ids) WITH ORDINALITY AS item(id, position)
+                    JOIN bid_opening_bidders bidder ON bidder.id = item.id) AS names
+            FROM bid_opening_analyses analysis JOIN bid_opening_agencies agency ON agency.id = analysis.agency_id
+            """,
+        )
+
+    private fun insertOpening(
+        openedAt: OffsetDateTime?,
+        isPublished: Boolean = true,
+        demandAgency: String? = null,
+        status: String = "OPENED",
+    ): Opening {
+        val noticeId =
+            id(
+                """
+                INSERT INTO bid_notices
+                    (bid_ntce_no, bid_ntce_ord, notice_name, bid_type, status, demand_agency_name, order_agency_name, updated_at)
+                VALUES (left(gen_random_uuid()::text, 20), '000', '개찰 저장', 'CONSTRUCTION', 'NORMAL', ?, '합성시', ?) RETURNING id
+                """,
+                demandAgency,
+                OPENED_AT.minusDays(5),
+            )
+        if (isPublished) jdbc.update("INSERT INTO bid_notice_user_publications (bid_notice_id, published_at) VALUES (?, now())", noticeId)
+        val resultId =
+            id(
+                """
+                INSERT INTO bid_notice_results (bid_notice_id, bid_clsfc_no, rbid_no, result_status, actual_open_at, updated_at)
+                VALUES (?, '1', '000', ?, ?, ?) RETURNING id
+                """,
+                noticeId,
+                status,
+                openedAt,
+                OPENED_AT.plusMinutes(5),
+            )
+        return Opening(noticeId, resultId)
+    }
+
+    private fun insertRegion(
+        noticeId: Long,
+        regionId: Long,
+        order: Int,
+    ) {
+        jdbc.update(
+            """
+            INSERT INTO bid_notice_participation_region_current_items
+                (bid_notice_id, region_id, source_payload_id, raw_region_name, mapping_status, display_order)
+            VALUES (?, ?, 1, ?, 'MATCHED_EXACT', ?)
+            """,
+            noticeId,
+            regionId,
+            "합성 지역 $order",
+            order,
+        )
+    }
+
+    private fun insertSourceState(
+        resultId: Long,
+        operation: String,
+        updatedAt: OffsetDateTime,
+    ) {
+        jdbc.update(
+            """
+            INSERT INTO bid_notice_result_source_states
+                (bid_result_id, source_operation, observation_status, source_version_at, content_fingerprint, observed_at,
+                 source_payload_id, updated_at)
+            VALUES (?, ?, 'HAS_ROWS', now(), repeat('0', 64), now(), 1, ?)
+            """,
+            resultId,
+            operation,
+            updatedAt,
+        )
+    }
+
+    private fun id(
+        sql: String,
+        vararg args: Any?,
+    ): Long = requireNotNull(jdbc.queryForObject(sql, Long::class.java, *args))
+
+    private data class Opening(
+        val bidNoticeId: Long,
+        val bidResultId: Long,
+    )
+
+    private companion object {
+        const val DAEJEON = 12L
+        const val CHUNGNAM = 18L
+        const val BUSINESS_NUMBER = "9990000001"
+        private val OPENED_AT = OffsetDateTime.parse("2026-12-20T02:00:00Z")
+        private val ANALYZED_AT = OffsetDateTime.parse("2026-12-21T02:00:00Z")
+
+        /** 사업자번호를 모르는 업체도 자리는 차지한다. */
+        private val BIDDERS =
+            listOf(Bidder(BUSINESS_NUMBER, "가"), Bidder("9990000002", "나"), Bidder("9990000003", "다"), Bidder(null, "라"))
+        private val CALCULATION =
+            Calculation(
+                baseAmount = BigDecimal("1000"),
+                aValue = BigDecimal("42"),
+                plannedPriceRate = BigDecimal("100.2818"),
+                reservePriceRange = 3,
+                drawnNumbers = listOf(1, 2, 3, 4),
+                companies =
+                    listOf(
+                        companyOf("98.9999", BELOW_MINIMUM, openingRank = null, combinationCount = 1001),
+                        companyOf("100", ELIGIBLE, openingRank = 1, combinationCount = 364),
+                        companyOf("100.0001", ELIGIBLE, openingRank = 2, combinationCount = 0),
+                        companyOf("9999999", ABOVE_PLANNED_PRICE, openingRank = null, combinationCount = 0),
+                    ),
+            )
+
+        private fun companyOf(
+            bidRate: String,
+            position: BidAmountPosition,
+            openingRank: Int?,
+            combinationCount: Int,
+        ) = BidOpeningCompanyResult(
+            openingRank = openingRank,
+            companyName = null,
+            ceoName = null,
+            bidAmount = BigDecimal.ONE,
+            bidRate = BigDecimal(bidRate),
+            position = position,
+            belowMinimumOrder = null,
+            combinationCount = combinationCount,
+            sameAmountCompanyCount = 1,
+            firstPlaceProbability = BigDecimal.ZERO,
+            averageMultiple = BigDecimal.ZERO,
+            resultRemark = null,
+        )
+    }
+}

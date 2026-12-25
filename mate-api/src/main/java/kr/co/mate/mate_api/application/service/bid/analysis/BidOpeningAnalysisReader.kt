@@ -4,6 +4,7 @@ import kr.co.mate.mate_api.application.port.input.bid.analysis.BidOpeningAnalysi
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidOpeningQuery
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidOpeningSourcePort
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidOpeningSourceReadModel
+import kr.co.mate.mate_api.application.port.out.bid.analysis.BidOpeningSourceReadModel.Participant
 import kr.co.mate.mate_api.application.service.bid.publication.BidNoticeUserPublicationGuard
 import kr.co.mate.mate_api.domain.bidanalysis.BidOpeningRule
 import kr.co.mate.mate_api.domain.bidanalysis.BidPriceCompetitorPolicy
@@ -24,17 +25,17 @@ class BidOpeningAnalysisReader(
      * 회차를 읽고 계산할 수 있는지 판단한다.
      *
      * @param query 공고와 그 공고의 개찰 결과 회차
-     * @return 계산할 수 없는 회차는 이유만 담는다.
+     * @return 계산할 수 없는 회차는 이유와 가격으로 겨룬 업체만 담는다.
      * @throws MateException ID가 양수가 아니면 입력 오류, 공개된 공고의 회차가 아니면 조회 대상 없음
      */
     internal fun read(query: BidOpeningQuery): BidOpeningReading {
         val source = load(query)
-        source.missingReason()?.let { return BidOpeningReading.Unavailable(it) }
+        source.missingReason()?.let { return BidOpeningReading.Unavailable(it, source.competitors()) }
         val analysis = source.toAnalysis()
         return if (analysis.matchesOpeningResult(announced = source.participants.filter { it.openingRank == 1 })) {
             BidOpeningReading.Available(analysis)
         } else {
-            BidOpeningReading.Unavailable(BidOpeningAnalysisStatus.RESULT_MISMATCH)
+            BidOpeningReading.Unavailable(BidOpeningAnalysisStatus.RESULT_MISMATCH, source.competitors())
         }
     }
 
@@ -121,5 +122,6 @@ internal sealed interface BidOpeningReading {
     /** status는 AVAILABLE이 아니다. */
     data class Unavailable(
         val status: BidOpeningAnalysisStatus,
+        val competitors: List<Participant>,
     ) : BidOpeningReading
 }

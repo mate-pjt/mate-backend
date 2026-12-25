@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.adapter.out.persistence.bid.publiclist
 
 import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeCommonConditionFactory
 import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeFinalIndustryConditionBuilder
+import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeIdMatch
 import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeProgressConditionFactory
 import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeSupersededRoundConditionFactory
 import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeUserPublicationConditionFactory
@@ -157,6 +158,8 @@ class PublicBidNoticeListRowQuerySpecFactory internal constructor(
                         ).and(supersededRoundConditionFactory.notSuperseded())
                         .and(dateCondition(query, noticeQuery.requestedAt))
             }
+        // 결과 목록은 결과가 있는 공고 수만 건을 모두 확인하고, 나머지는 진행 중인 공고만 확인한다.
+        val match = if (query.view == BidNoticeListView.RESULT) BidNoticeIdMatch.COLLECTED else BidNoticeIdMatch.PER_NOTICE
         if (noticeQuery.regionCodes.isNotEmpty()) {
             condition =
                 condition.and(
@@ -164,11 +167,12 @@ class PublicBidNoticeListRowQuerySpecFactory internal constructor(
                         noticeQuery.regionCodes,
                         query.regionOnly,
                         noticeQuery.requestedAt,
+                        match,
                     ),
                 )
         }
         if (noticeQuery.industryCodes.isNotEmpty()) {
-            condition = condition.and(industryConditionBuilder.eligibleFor(noticeQuery.industryCodes))
+            condition = condition.and(industryConditionBuilder.eligibleFor(noticeQuery.industryCodes, match))
         }
         condition = condition.and(amountFilter)
         condition = condition.and(jointContractCondition(query.jointContract))
