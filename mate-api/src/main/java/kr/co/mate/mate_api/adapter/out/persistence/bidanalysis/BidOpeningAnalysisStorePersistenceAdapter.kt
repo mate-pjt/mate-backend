@@ -79,7 +79,8 @@ class BidOpeningAnalysisStorePersistenceAdapter(
         val sourceUpdatedAt =
             DSL.greatest(
                 BID_NOTICES.UPDATED_AT,
-                DSL.coalesce(results.field(BID_NOTICE_RESULT_SOURCE_STATES.UPDATED_AT), BID_NOTICE_RESULTS.UPDATED_AT),
+                BID_NOTICE_RESULTS.UPDATED_AT,
+                results.field(BID_NOTICE_RESULT_SOURCE_STATES.UPDATED_AT),
                 BID_NOTICE_A_VALUES.UPDATED_AT,
                 aValueComponents.field(BID_NOTICE_A_VALUE_COMPONENTS.UPDATED_AT),
                 baseAmounts.field(BID_NOTICE_BASE_AMOUNTS.UPDATED_AT),
@@ -87,7 +88,9 @@ class BidOpeningAnalysisStorePersistenceAdapter(
         val sourceVersion =
             listOf(
                 versionOf(BID_NOTICES.UPDATED_AT),
-                DSL.coalesce(results.field(BID_OPENING_ANALYSES.SOURCE_VERSION), versionOf(BID_NOTICE_RESULTS.UPDATED_AT)),
+                // 앞 회차의 재입찰 자료는 이 회차의 수집 상태를 남기지 않고 행만 바꾼다.
+                versionOf(BID_NOTICE_RESULTS.UPDATED_AT),
+                results.field(BID_OPENING_ANALYSES.SOURCE_VERSION),
                 versionOf(BID_NOTICE_A_VALUES.UPDATED_AT),
                 aValueComponents.field(BID_OPENING_ANALYSES.SOURCE_VERSION),
                 baseAmounts.field(BID_OPENING_ANALYSES.SOURCE_VERSION),
