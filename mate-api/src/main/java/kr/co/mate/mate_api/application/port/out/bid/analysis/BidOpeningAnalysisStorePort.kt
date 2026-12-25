@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.application.port.out.bid.analysis
 
 import kr.co.mate.mate_api.application.port.out.bid.analysis.command.BidOpeningAnalysisSaveCommand
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
+import java.math.BigDecimal
 import java.time.OffsetDateTime
 
 /** 끝난 개찰의 계산 결과를 모아 두고, 계산할 차례인 개찰을 찾는다. */
@@ -49,6 +50,8 @@ data class DueBidOpeningReadModel(
     val openedAt: OffsetDateTime,
     /** 한 시도의 업체만 참가할 수 있는 공고의 시도 이름. 여러 시도거나 제한이 없으면 null이다. */
     val regionName: String?,
-    /** 계산에 쓰는 나라장터 자료가 마지막으로 바뀐 시각. 계산하는 사이 자료가 바뀌면 이 값으로 다시 고르게 된다. */
+    /** 계산에 쓰는 나라장터 자료가 마지막으로 바뀐 시각 */
     val sourceUpdatedAt: OffsetDateTime,
+    /** 계산에 쓰는 나라장터 자료의 버전. 계산하는 사이 자료가 바뀌면 이 값이 달라져 다시 고르게 된다. */
+    val sourceVersion: BigDecimal,
 )
