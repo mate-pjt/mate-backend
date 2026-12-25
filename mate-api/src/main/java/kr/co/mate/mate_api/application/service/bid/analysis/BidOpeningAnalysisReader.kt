@@ -64,18 +64,23 @@ class BidOpeningAnalysisReader(
             ?: throw MateException(GlobalErrorCode.RESOURCE_NOT_FOUND, "개찰 결과를 찾을 수 없습니다. id=${query.bidResultId}")
     }
 
-    /** 계산에 필요한 값 중 가장 먼저 빠진 것을 고른다. 모두 있으면 null이다. */
+    /** 계산에 필요한 값 중 가장 먼저 빠지거나 잘못된 것을 고른다. 모두 있으면 null이다. */
     private fun BidOpeningSourceReadModel.missingReason(): BidOpeningAnalysisStatus? =
         when {
             !hasPlannedPrice() -> BidOpeningAnalysisStatus.RESERVE_PRICE_MISSING
             competitors().isEmpty() -> BidOpeningAnalysisStatus.PARTICIPANT_MISSING
             !lowerLimitRate.isPositive() -> BidOpeningAnalysisStatus.LOWER_LIMIT_MISSING
             aValue == null -> BidOpeningAnalysisStatus.A_VALUE_UNKNOWN
+            hasScatteredReservePrices() -> BidOpeningAnalysisStatus.RESULT_MISMATCH
             else -> null
         }
 
     private fun BidOpeningSourceReadModel.hasPlannedPrice(): Boolean =
         reservePrices.size == ReservePriceDraw.RESERVE_PRICE_COUNT && baseAmount.isPositive() && plannedPrice.isPositive()
+
+    /** 예비가격은 기초금액의 위아래 몇 % 안에서 정한다. 기초금액만큼 벌어졌다면 잘못된 자료이고, 0.1%p 구간도 끝없이 늘어나 계산하지 않는다. */
+    private fun BidOpeningSourceReadModel.hasScatteredReservePrices(): Boolean =
+        reservePrices.maxOf { it.price } - reservePrices.minOf { it.price } >= requireNotNull(baseAmount)
 
     private fun BidOpeningSourceReadModel.competitors() =
         participants.filter { BidPriceCompetitorPolicy.isCompetitor(it.bidAmount, it.resultRemark) }
