@@ -108,6 +108,9 @@ class BidderBidPersistenceAdapterTest {
     @Test
     fun `업체마다 기간 안에 참여한 개찰을 계산하지 못한 것까지 센다`() {
         assertThat(port.countBids(listOf(MINE, OTHER, 99), ALL)).isEqualTo(mapOf(MINE to 3, OTHER to 3, 99 to 0))
+        // 첫 개찰은 기간에서 1초 벗어나 세지 않는다.
+        assertThat(port.countBids(listOf(MINE, OTHER), BidOpeningFilter(FIRST.plusSeconds(1), null)))
+            .isEqualTo(mapOf(MINE to 2, OTHER to 3))
         assertThat(port.countBids(listOf(MINE), BidOpeningFilter(FIRST, BidType.GOODS))).isEqualTo(mapOf(MINE to 1))
         assertThat(port.countBids(emptyList(), ALL)).isEmpty()
     }
