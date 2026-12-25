@@ -92,6 +92,51 @@ class BidOpeningAnalysisStorePersistenceAdapterTest {
     }
 
     @Test
+    fun `계산한 뒤에 저장된 자료는 적힌 시각이 이미 본 자료보다 앞서도 한 번 더 고른다`() {
+        val opening = insertOpening(openedAt = OPENED_AT)
+        insertSourceState(opening.bidResultId, "GET_OPENG_RESULT_LIST_INFO_CNSTWK", updatedAt = OPENED_AT.plusHours(1))
+        saveDue()
+        assertThat(findDue()).isEmpty()
+
+        // 수집은 시작한 시각을 자료에 적고 나중에 저장한다. 얼마나 늦게 저장되든 가장 최근 시각은 그대로다.
+        insertSourceState(opening.bidResultId, "GET_OPENG_RESULT_LIST_INFO_OPENG_COMPT", updatedAt = OPENED_AT.plusMinutes(50))
+        assertThat(saveDue()).isEqualTo(OPENED_AT.plusHours(1))
+        assertThat(findDue()).isEmpty()
+        insertAValue(opening, updatedAt = OPENED_AT.plusMinutes(40))
+        assertThat(saveDue()).isEqualTo(OPENED_AT.plusHours(1))
+        assertThat(findDue()).isEmpty()
+    }
+
+    @Test
+    fun `앞 회차의 재입찰 자료가 늦게 들어와 개찰 예정 시각만 채워진 회차도 다시 고른다`() {
+        val opening = insertOpening(openedAt = null)
+        jdbc.update("UPDATE bid_notices SET open_date = ?", OPENED_AT.minusDays(7))
+        insertSourceState(opening.bidResultId, "GET_SCSBID_LIST_STTUS_CNSTWK", updatedAt = OPENED_AT.plusHours(1))
+        saveDue()
+        assertThat(findDue()).isEmpty()
+
+        // 재입찰 자료는 수집 상태를 앞 회차에만 남기고, 이 회차는 행만 바꾼다.
+        jdbc.update(
+            "UPDATE bid_notice_results SET planned_open_at = ?, updated_at = ?",
+            OPENED_AT.minusDays(1),
+            OPENED_AT.plusMinutes(50),
+        )
+        assertThat(findDue().single().openedAt).isEqualTo(OPENED_AT.minusDays(1))
+        saveDue()
+        assertThat(findDue()).isEmpty()
+    }
+
+    @Test
+    fun `자료의 버전을 남기기 전에 계산해 둔 개찰은 한 번 다시 고른다`() {
+        insertOpening(openedAt = OPENED_AT)
+        saveDue()
+        jdbc.update("UPDATE bid_opening_analyses SET source_version = NULL")
+
+        saveDue()
+        assertThat(findDue()).isEmpty()
+    }
+
+    @Test
     fun `미공개로 돌아가거나 지워지거나 개찰일시가 앞날로 바뀐 회차는 AI 채점만 남기고 비우며, 되돌아오면 다시 고른다`() {
         val opening = insertOpening(openedAt = OPENED_AT)
         val other = insertOpening(openedAt = OPENED_AT)
@@ -132,11 +177,7 @@ class BidOpeningAnalysisStorePersistenceAdapterTest {
         port.save(commandOf(findDue().single(), BidOpeningAnalysisStatus.A_VALUE_UNKNOWN, calculation = null))
         assertThat(findDue()).isEmpty()
 
-        jdbc.update(
-            "INSERT INTO bid_notice_a_values (bid_notice_id, acquisition_status, updated_at) VALUES (?, 'PUBLISHED', ?)",
-            opening.bidNoticeId,
-            OPENED_AT.plusHours(1),
-        )
+        insertAValue(opening, updatedAt = OPENED_AT.plusHours(1))
         assertThat(saveDue()).isEqualTo(OPENED_AT.plusHours(1))
         // 관리자가 구성 항목을 승인하면 항목만 바뀌고 A값 표의 시각은 그대로다.
         jdbc.update(
@@ -322,6 +363,17 @@ class BidOpeningAnalysisStorePersistenceAdapterTest {
             regionId,
             "합성 지역 $order",
             order,
+        )
+    }
+
+    private fun insertAValue(
+        opening: Opening,
+        updatedAt: OffsetDateTime,
+    ) {
+        jdbc.update(
+            "INSERT INTO bid_notice_a_values (bid_notice_id, acquisition_status, updated_at) VALUES (?, 'PUBLISHED', ?)",
+            opening.bidNoticeId,
+            updatedAt,
         )
     }
 

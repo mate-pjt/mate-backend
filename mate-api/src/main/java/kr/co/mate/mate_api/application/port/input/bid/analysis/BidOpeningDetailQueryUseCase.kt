@@ -95,6 +95,9 @@ data class BidOpeningPageResult<T>(
 ) {
     val totalPages: Int = if (totalElements == 0) 0 else (totalElements - 1) / size + 1
     val hasNext: Boolean = page < totalPages - 1
+
+    /** 쪽 정보는 그대로 두고 항목만 바꾼다. */
+    fun <R> map(transform: (T) -> R): BidOpeningPageResult<R> = BidOpeningPageResult(items.map(transform), page, size, totalElements)
 }
 
 /** 구간을 낮은 금액부터 펼친 한 줄이다. */

@@ -22,11 +22,12 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.REGIONS
 import org.jooq.Condition
 import org.jooq.DSLContext
 import org.jooq.Field
-import org.jooq.Record2
+import org.jooq.Record3
 import org.jooq.Table
 import org.jooq.TableField
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
+import java.math.BigDecimal
 import java.time.OffsetDateTime
 
 /**
@@ -44,8 +45,8 @@ class BidOpeningAnalysisStorePersistenceAdapter(
         row.companyCount = 0
         row.bidderIds = emptyArray()
         row.setCalculation(null)
-        // 어느 자료보다 오래된 시각으로 두어, 결과가 다시 공개되면 findDue가 반드시 고르게 한다.
-        row.sourceUpdatedAt = OffsetDateTime.parse("1970-01-01T00:00:00Z")
+        // 버전을 비워 두어, 결과가 다시 공개되면 findDue가 반드시 고르게 한다.
+        row.sourceVersion = null
         dsl
             .update(BID_OPENING_ANALYSES)
             .set(row)
@@ -78,15 +79,27 @@ class BidOpeningAnalysisStorePersistenceAdapter(
         val sourceUpdatedAt =
             DSL.greatest(
                 BID_NOTICES.UPDATED_AT,
-                DSL.coalesce(results.field(BID_NOTICE_RESULT_SOURCE_STATES.UPDATED_AT), BID_NOTICE_RESULTS.UPDATED_AT),
+                BID_NOTICE_RESULTS.UPDATED_AT,
+                results.field(BID_NOTICE_RESULT_SOURCE_STATES.UPDATED_AT),
                 BID_NOTICE_A_VALUES.UPDATED_AT,
                 aValueComponents.field(BID_NOTICE_A_VALUE_COMPONENTS.UPDATED_AT),
                 baseAmounts.field(BID_NOTICE_BASE_AMOUNTS.UPDATED_AT),
             )
+        val sourceVersion =
+            listOf(
+                versionOf(BID_NOTICES.UPDATED_AT),
+                // 앞 회차의 재입찰 자료는 이 회차의 수집 상태를 남기지 않고 행만 바꾼다.
+                versionOf(BID_NOTICE_RESULTS.UPDATED_AT),
+                results.field(BID_OPENING_ANALYSES.SOURCE_VERSION),
+                versionOf(BID_NOTICE_A_VALUES.UPDATED_AT),
+                aValueComponents.field(BID_OPENING_ANALYSES.SOURCE_VERSION),
+                baseAmounts.field(BID_OPENING_ANALYSES.SOURCE_VERSION),
+            ).map { DSL.coalesce(it, BigDecimal.ZERO) }.reduce { total, version -> total.plus(version) }
         val agencyName = DSL.coalesce(DSL.nullif(BID_NOTICES.DEMAND_AGENCY_NAME, ""), DSL.nullif(BID_NOTICES.ORDER_AGENCY_NAME, ""))
         val regionName = onlyRegionName()
         return dsl
-            .select(BID_NOTICES.ID, BID_NOTICES.BID_TYPE, BID_NOTICE_RESULTS.ID, agencyName, OPENED_AT, regionName, sourceUpdatedAt)
+            .select(BID_NOTICES.ID, BID_NOTICES.BID_TYPE, BID_NOTICE_RESULTS.ID, agencyName, OPENED_AT, regionName)
+            .select(sourceUpdatedAt, sourceVersion)
             .from(BID_NOTICE_RESULTS)
             .join(BID_NOTICES)
             .on(BID_NOTICES.ID.eq(BID_NOTICE_RESULTS.BID_NOTICE_ID))
@@ -104,7 +117,8 @@ class BidOpeningAnalysisStorePersistenceAdapter(
             .on(BID_OPENING_ANALYSES.BID_RESULT_ID.eq(BID_NOTICE_RESULTS.ID))
             .where(isOpened(now))
             .and(agencyName.isNotNull)
-            .and(BID_OPENING_ANALYSES.BID_RESULT_ID.isNull.or(BID_OPENING_ANALYSES.SOURCE_UPDATED_AT.lt(sourceUpdatedAt)))
+            // 아직 계산하지 않은 회차는 버전이 NULL이라 여기에 든다.
+            .and(BID_OPENING_ANALYSES.SOURCE_VERSION.isDistinctFrom(sourceVersion))
             .orderBy(OPENED_AT.desc(), BID_NOTICE_RESULTS.ID.desc())
             .limit(limit)
             .fetch { row ->
@@ -116,18 +130,27 @@ class BidOpeningAnalysisStorePersistenceAdapter(
                     openedAt = requireNotNull(row[OPENED_AT]),
                     regionName = row[regionName],
                     sourceUpdatedAt = requireNotNull(row[sourceUpdatedAt]),
+                    sourceVersion = requireNotNull(row[sourceVersion]),
                 )
             }
     }
 
-    /** 원본 표에서 [key]가 같은 행 중 가장 최근에 바뀐 시각을 고른다. */
+    /**
+     * 자료가 새로 저장될 때마다 달라지는 값이다. 시각을 초로 바꾼 것이라, 여러 자료의 값을 더해도 하나만 바뀌면 합이 달라진다.
+     *
+     * 수집은 시작한 시각을 자료에 적고 나중에 저장한다. 그래서 가장 최근 시각만 견주면, 먼저 시작해 늦게 저장된 자료를 놓친다.
+     */
+    private fun versionOf(updatedAt: Field<OffsetDateTime?>): Field<BigDecimal?> =
+        DSL.field("extract(epoch from {0})", BigDecimal::class.java, updatedAt)
+
+    /** 원본 표에서 [key]가 같은 행들의 가장 최근에 바뀐 시각과, 버전을 모두 더한 값을 구한다. */
     private fun latestUpdates(
         key: TableField<*, Long?>,
         updatedAt: TableField<*, OffsetDateTime?>,
-    ): Table<Record2<Long?, OffsetDateTime?>> {
+    ): Table<Record3<Long?, OffsetDateTime?, BigDecimal?>> {
         val source = requireNotNull(key.table)
         return dsl
-            .select(key, DSL.max(updatedAt).`as`(updatedAt))
+            .select(key, DSL.max(updatedAt).`as`(updatedAt), DSL.sum(versionOf(updatedAt)).`as`(BID_OPENING_ANALYSES.SOURCE_VERSION))
             .from(source)
             .groupBy(key)
             .asTable("latest_${source.name}")
@@ -165,6 +188,7 @@ class BidOpeningAnalysisStorePersistenceAdapter(
         row.bidderIds = command.bidders.map { bidderIds[it.businessNumber] }.toTypedArray()
         row.setCalculation(command.calculation)
         row.sourceUpdatedAt = opening.sourceUpdatedAt
+        row.sourceVersion = opening.sourceVersion
         row.analyzedAt = command.analyzedAt
         dsl
             .insertInto(BID_OPENING_ANALYSES)
@@ -244,6 +268,7 @@ class BidOpeningAnalysisStorePersistenceAdapter(
     private companion object {
         /** 재입찰이 정해지면 다음 회차를 이 상태로 미리 만든다. */
         const val NOT_PUBLISHED = "NOT_PUBLISHED"
+
         private val BUSINESS_NUMBER = Regex("[0-9]{10}")
         private val OPENED_AT =
             DSL.coalesce(BID_NOTICE_RESULTS.ACTUAL_OPEN_AT, BID_NOTICE_RESULTS.PLANNED_OPEN_AT, BID_NOTICES.OPEN_DATE)

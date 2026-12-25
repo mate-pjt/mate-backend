@@ -12,9 +12,11 @@ data class BidderPerformanceResponse(
     val from: LocalDate,
     val to: LocalDate,
     val summary: Summary?,
+    val rateZones: List<RateZone>,
     val rateBands: List<RateBand>,
     val history: List<Bid>,
     val agencies: List<Agency>,
+    val rivals: List<Rival>,
 ) {
     data class Bidder(
         val companyName: String,
@@ -30,6 +32,12 @@ data class BidderPerformanceResponse(
         val averageMultiple: BigDecimal,
         val belowMinimumCount: Int,
         val medianCompanyCount: Int,
+    )
+
+    data class RateZone(
+        val fromRate: BigDecimal,
+        val plannedPriceShare: BigDecimal,
+        val bidShare: BigDecimal,
     )
 
     data class RateBand(
@@ -58,6 +66,13 @@ data class BidderPerformanceResponse(
         val firstPlaceCount: Int,
         val averageMultiple: BigDecimal,
     )
+
+    data class Rival(
+        val bidderId: Int,
+        val companyName: String,
+        val metCount: Int,
+        val aheadCount: Int,
+    )
 }
 
 /**
@@ -72,12 +87,14 @@ fun BidderPerformanceResult.toResponse() =
         from = from,
         to = to,
         summary = summary?.toResponse(),
+        rateZones = rateZones.map { BidderPerformanceResponse.RateZone(it.fromRate, it.plannedPriceShare, it.bidShare) },
         rateBands = rateBands.map { it.toResponse() },
         history = history.map { it.toResponse() },
         agencies =
             agencies.map {
                 BidderPerformanceResponse.Agency(it.agencyId, it.agencyName, it.bidCount, it.firstPlaceCount, it.averageMultiple)
             },
+        rivals = rivals.map { BidderPerformanceResponse.Rival(it.bidderId, it.companyName, it.metCount, it.aheadCount) },
     )
 
 private fun BidderPerformanceResult.Summary.toResponse() =

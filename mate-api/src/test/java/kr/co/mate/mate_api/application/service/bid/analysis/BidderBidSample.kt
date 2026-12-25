@@ -7,6 +7,7 @@ import kr.co.mate.mate_api.application.port.out.bid.analysis.BidStandingReadMode
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidderBidReadModel
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidderBidReadPort
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidderReadModel
+import kr.co.mate.mate_api.application.port.out.bid.analysis.BidderRivalReadModel
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipQueryPort
 import kr.co.mate.mate_api.application.port.out.companymembership.result.CompanyMembershipRecord
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyBasicProfileReadModel
@@ -38,6 +39,7 @@ internal object BidderBidSample {
         rate = BigDecimal(rate).setScale(4),
         position = position,
         openingRank = openingRank,
+        belowMinimumOrder = if (position == BidAmountPosition.BELOW_MINIMUM) 1 else null,
         combinationCount = combinationCount,
         sameAmountCompanyCount = sameAmountCompanyCount,
     )
@@ -47,15 +49,17 @@ internal object BidderBidSample {
         mine: BidStandingReadModel? = standing(),
         companyCount: Int = 4,
         agencyId: Int = 1,
+        reservePriceRange: Int? = 3,
         openedAt: OffsetDateTime = OPENED_AT.plusDays(id),
     ) = BidderBidReadModel(
+        bidResultId = id,
         bidNoticeId = id + 1000,
         noticeName = "공고 $id",
         agencyId = agencyId,
         agencyName = "기관 $agencyId",
         openedAt = openedAt,
         companyCount = companyCount,
-        calculation = mine?.let { BidderBidReadModel.Calculation(BigDecimal("100.2818"), it) },
+        calculation = mine?.let { BidderBidReadModel.Calculation(BigDecimal("100.2818"), reservePriceRange, it) },
     )
 
     /** 소속 회사와 개찰 참여 기록을 고를 수 있는 우리 회사 찾기다. */
@@ -122,8 +126,21 @@ internal object BidderBidSample {
             filter: BidOpeningFilter,
             edges: List<BigDecimal>,
         ): List<Int> = listOf(2, 3, 4, 1).also { filters += filter }
+
+        override fun findRivals(
+            bidderId: Int,
+            filter: BidOpeningFilter,
+            limit: Int,
+        ): List<BidderRivalReadModel> = listOf(BidderRivalReadModel(9, "경쟁사", metCount = 2, aheadCount = 1)).also { filters += filter }
+
+        override fun findBidAmounts(
+            bidderId: Int,
+            bidResultIds: Collection<Long>,
+        ): Map<Long, BigDecimal> = bidResultIds.filter { it != WITHOUT_AMOUNT }.associateWith { BigDecimal(it * 1_000_000) }
     }
 
+    /** 원본에서 금액이 사라진 회차다. */
+    const val WITHOUT_AMOUNT = 99L
     const val COMPANY_ID = 77L
     const val BUSINESS_NUMBER = "9990000001"
 }
