@@ -12,6 +12,7 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bidanalysis.BidOpeningRule
 import kr.co.mate.mate_api.domain.bidanalysis.ReservePriceRangePolicy
 import kr.co.mate.mate_api.domain.bidanalysis.forecast.BidForecastCase
+import kr.co.mate.mate_api.domain.bidanalysis.forecast.RateForecast
 import kr.co.mate.mate_api.domain.bidanalysis.forecast.RateForecastModel
 import kr.co.mate.mate_api.domain.bidanalysis.forecast.RateForecastTrainer
 import org.springframework.stereotype.Service
@@ -27,41 +28,39 @@ class BidForecastRefreshService(
     private val conditions: BidPriceConditionReader,
     private val clock: Clock,
 ) : BidForecastRefreshUseCase {
-    /** 저장하지 않으므로 서버를 다시 켜면 처음부터 배운다. 개찰이 모자라 만들지 못했으면 model이 null이다. */
-    private class Trained(
-        val at: OffsetDateTime,
-        val model: RateForecastModel?,
-        val backtestCount: Int,
-    )
-
+    /** 저장하지 않으므로 서버를 다시 켜면 처음부터 배운다. */
     @Volatile
-    private var trained: Trained? = null
+    private var trainedAt: OffsetDateTime? = null
+
+    /** 마지막으로 배운 모델. 개찰이 모자라 만들지 못했으면 null이다. */
+    @Volatile
+    private var model: RateForecastModel? = null
 
     override fun refresh(): BidForecastRefreshResult {
         val now = OffsetDateTime.now(clock)
-        val isOld = trained?.let { it.at <= now.minusDays(TRAINED_DAYS) } ?: true
-        val fresh = if (isOld && !isAnalyzingPastOpenings(now)) train(now).also { trained = it } else null
-        return BidForecastRefreshResult(
-            backtestCount = fresh?.backtestCount ?: 0,
-            forecastCount = trained?.let { forecastOpenNotices(it, now) } ?: 0,
-        )
+        val isOld = trainedAt?.let { it <= now.minusDays(TRAINED_DAYS) } ?: true
+        val backtestCount = if (isOld && !isAnalyzingPastOpenings(now)) train(now) else 0
+        val dueNotices = trainedAt?.let { source.findDueNotices(now, generatedBefore = it) }.orEmpty()
+        return BidForecastRefreshResult(backtestCount, forecastCount = dueNotices.chunked(PAGE_SIZE).sumOf { forecast(it) })
     }
 
     /** 처음 배포한 뒤 지난 개찰을 계산하는 동안에는 기다린다. 이때 배우면 모자란 자료로 만든 예측이 끝난 공고에 그대로 남는다. */
     private fun isAnalyzingPastOpenings(now: OffsetDateTime): Boolean = openings.findDue(now, MAX_WAITING).size == MAX_WAITING
 
-    private fun train(now: OffsetDateTime): Trained {
+    /** @return 채운 예측 수 */
+    private fun train(now: OffsetDateTime): Int {
         val trainer = RateForecastTrainer()
-        var backtestCount = 0
+        var forecastCount = 0
         var page = source.findOpenings(now.minusDays(LEARNED_DAYS), after = null, PAGE_SIZE)
         while (page.isNotEmpty()) {
             // 재입찰까지 열린 공고는 개찰이 여럿이다. 저장할 때처럼 처음 열린 개찰의 예측만 남긴다.
-            val backtests = page.mapNotNull { trainer.learn(it, now) }.distinctBy { it.bidNoticeId }
-            store.saveAll(backtests)
-            backtestCount += backtests.size
+            val forecasts = page.mapNotNull { trainer.learn(it, now) }.distinctBy { it.bidNoticeId }
+            forecastCount += store.saveAll(forecasts)
             page = if (page.size < PAGE_SIZE) emptyList() else source.findOpenings(now.minusDays(LEARNED_DAYS), page.last(), PAGE_SIZE)
         }
-        return Trained(now, trainer.finish(now.toInstant()), backtestCount)
+        model = trainer.finish(now.toInstant())
+        trainedAt = now
+        return forecastCount
     }
 
     /** @return 예측을 채울 공고면, 이 개찰 전까지의 자료로 만든 예측. 추첨마다 1순위를 가리는 규칙이 다른 개찰은 배우지도 않는다. */
@@ -77,38 +76,26 @@ class BidForecastRefreshService(
         return BidForecastSaveCommand(opening.notice.bidNoticeId, isBacktest = true, case.reservePriceRange, forecast, now)
     }
 
-    private fun forecastOpenNotices(
-        trained: Trained,
-        now: OffsetDateTime,
-    ): Int {
-        val model = trained.model ?: return 0
-        return source.findDueNotices(now, generatedBefore = trained.at).chunked(PAGE_SIZE).sumOf { forecast(model, it) }
-    }
-
-    private fun forecast(
-        model: RateForecastModel,
-        notices: List<ForecastNoticeReadModel>,
-    ): Int {
-        // 배우는 데 몇 분이 걸린다. 그 사이에 투찰이 끝난 공고를 고치지 않도록 시각을 다시 본다.
+    /** @return 저장한 예측 수 */
+    private fun forecast(notices: List<ForecastNoticeReadModel>): Int {
+        val conditionsByNotice = conditions.findAll(notices.map { it.bidNoticeId })
+        val cases = notices.associate { it.bidNoticeId to caseOf(it, conditionsByNotice[it.bidNoticeId]) }
+        val forecasts = cases.mapNotNull { (id, case) -> case?.let { Triple(id, it.reservePriceRange, model?.forecast(it)) } }
+        // 모두 계산한 뒤의 시각을 남긴다. 그 사이에 투찰이 끝난 공고는 저장할 때 빠진다.
         val now = OffsetDateTime.now(clock)
-        val conditionsByNotice = conditions.findAll(notices.map { it.bidNoticeId }).filterValues { it.isOpenAt(now) }
-        val forecasts =
-            notices.mapNotNull { notice ->
-                val case = conditionsByNotice[notice.bidNoticeId]?.let { caseOf(notice, it) } ?: return@mapNotNull null
-                model.forecast(case)?.let {
-                    BidForecastSaveCommand(notice.bidNoticeId, isBacktest = false, case.reservePriceRange, it, now)
-                }
-            }
-        store.saveAll(forecasts)
-        return forecasts.size
+        return store.saveAll(
+            forecasts.map { (id, range, forecast) ->
+                BidForecastSaveCommand(id, isBacktest = false, range, forecast ?: RateForecast.none(now.toInstant()), now)
+            },
+        )
     }
 
     /** @return 분류마다 기초금액이 다르거나 예비가격 범위가 드문 공고처럼 예측할 수 없으면 null */
     private fun caseOf(
         notice: ForecastNoticeReadModel,
-        conditions: BidPriceConditions,
+        conditions: BidPriceConditions?,
     ): BidForecastCase? {
-        val result = conditions.result
+        val result = conditions?.result ?: return null
         val range = ReservePriceRangePolicy.of(result.reservePriceRangeBeginRate, result.reservePriceRangeEndRate) ?: return null
         val rule = conditions.rule()?.takeIf { it.isRankedByRate(result.businessType) } ?: return null
         return notice.toCase(result.businessType, range, rule)

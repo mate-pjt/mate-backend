@@ -27,6 +27,7 @@ class BidForecastRefreshServiceTest {
     private val saved = mutableListOf<BidForecastSaveCommand>()
     private val source = FakeSource()
     private val conditions = mutableMapOf<Long, BidPriceConditionReadModel>()
+    private var whenConditionsRead = {}
     private var waitingCount = 0
     private var now = MONDAY.atOffset(ZoneOffset.UTC).plusDays(28)
 
@@ -101,18 +102,26 @@ class BidForecastRefreshServiceTest {
     }
 
     @Test
-    fun `지난 개찰을 배우는 사이에 투찰이 끝난 공고는 예측하지 않는다`() {
+    fun `배우고 계산하기를 모두 마친 시각을 예측에 남긴다`() {
         source.openings += openings(weeks = 4)
         source.whenRead = { now = now.plusMinutes(1) }
-        openNotices(1L..3L)
-        conditions[1] = CONDITIONS.copy(closesAt = now.plusMinutes(1))
-        conditions[2] = CONDITIONS.copy(closesAt = now.plusMinutes(10))
+        whenConditionsRead = { now = now.plusSeconds(1) }
+        openNotices(1L..2L)
 
         service().refresh()
 
-        val forecasts = saved.filterNot { it.isBacktest }
-        assertThat(forecasts.map { it.bidNoticeId }).containsExactly(2, 3)
-        assertThat(forecasts.map { it.generatedAt }).containsOnly(now)
+        assertThat(saved.filterNot { it.isBacktest }.map { it.generatedAt }).containsExactly(now, now)
+    }
+
+    @Test
+    fun `비슷한 개찰이 하나도 없는 공고에는 예측하지 못했다고 남긴다`() {
+        source.openings += openings(weeks = 4)
+        openNotices(1L..2L)
+        conditions[2] = CONDITIONS.copy(businessType = BidType.GOODS)
+
+        assertThat(service().refresh().forecastCount).isEqualTo(2)
+
+        assertThat(saved.filterNot { it.isBacktest }.map { it.forecast.isReliable }).containsExactly(true, false)
     }
 
     @Test
@@ -137,24 +146,29 @@ class BidForecastRefreshServiceTest {
         source.openings += openings(weeks = 4, pureConstructionCost = CASE.baseAmount.toBigDecimal())
         openNotices(1L..1L)
 
-        assertThat(service().refresh()).isEqualTo(BidForecastRefreshResult(0, 0))
+        assertThat(service().refresh()).isEqualTo(BidForecastRefreshResult(backtestCount = 0, forecastCount = 1))
+        assertThat(saved.single().forecast.similarOpeningCount).isZero()
     }
 
     @Test
-    fun `배울 개찰이 모자라면 아무 예측도 만들지 않는다`() {
+    fun `배울 개찰이 모자라면 모든 공고에 예측하지 못했다고 남긴다`() {
         source.openings += openings(weeks = 1)
-        openNotices(1L..1L)
+        openNotices(1L..2L)
 
-        assertThat(service().refresh()).isEqualTo(BidForecastRefreshResult(0, 0))
-        assertThat(saved).isEmpty()
+        assertThat(service().refresh()).isEqualTo(BidForecastRefreshResult(backtestCount = 0, forecastCount = 2))
+        assertThat(saved.map { it.forecast.isReliable }).containsExactly(false, false)
     }
 
     private fun service() =
         BidForecastRefreshService(
             source = source,
-            store = { saved += it },
+            store = { commands -> commands.size.also { saved += commands } },
             openings = WaitingOpenings(),
-            conditions = BidPriceConditionReader { ids -> conditions.filterKeys { it in ids } },
+            conditions =
+                BidPriceConditionReader { ids ->
+                    whenConditionsRead()
+                    conditions.filterKeys { it in ids }
+                },
             clock = MovingClock(),
         )
 

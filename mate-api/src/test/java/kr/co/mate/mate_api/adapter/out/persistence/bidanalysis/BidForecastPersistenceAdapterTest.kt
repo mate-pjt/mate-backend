@@ -162,7 +162,7 @@ class BidForecastPersistenceAdapterTest {
     }
 
     @Test
-    fun `투찰이 끝나지 않았고 예측이 없거나 오래된 공고만 찾는다`() {
+    fun `지금 투찰할 수 있고 예측이 없거나 오래된 공고만 찾는다`() {
         insertNotice(id = 1)
         insertNotice(id = 2, bidEndDate = null, openDate = NOW.plusSeconds(1))
         insertNotice(id = 3, bidEndDate = NOW, openDate = NOW.plusDays(1))
@@ -173,18 +173,44 @@ class BidForecastPersistenceAdapterTest {
         insertNotice(id = 8, lowerLimitRate = "0")
         insertNotice(id = 9, baseAmount = 0)
         insertNotice(id = 10)
+        // 마감이 남았어도 결과가 먼저 발표될 수 있다.
+        insertNotice(id = 11)
+        announceResult(noticeId = 11)
+        insertNotice(id = 12)
+        insertNextRound(id = 13, of = 12)
+        insertNotice(id = 14)
+        insertNextRound(id = 15, of = 14, status = "CANCELLED")
 
-        assertThat(findDue().map { it.bidNoticeId }).containsExactly(1, 2, 10)
+        assertThat(findDue()).containsExactly(1, 2, 10, 13)
 
         store.saveAll(listOf(forecastOf(noticeId = 2, generatedAt = NOW), forecastOf(noticeId = 10, generatedAt = NOW.minusSeconds(1))))
-        assertThat(findDue().map { it.bidNoticeId }).containsExactly(1, 10)
+        assertThat(findDue()).containsExactly(1, 10, 13)
+    }
+
+    @Test
+    fun `예측한 뒤에 예비가격 범위가 바뀐 공고는 오래되지 않았어도 다시 찾는다`() {
+        insertNotice(id = 1)
+        insertNotice(id = 2)
+        store.saveAll(listOf(forecastOf(noticeId = 1), forecastOf(noticeId = 2)))
+        assertThat(findDue()).isEmpty()
+
+        jdbc.update(
+            """
+            UPDATE bid_notice_base_amounts SET reserve_price_range_begin_rate = -2, reserve_price_range_end_rate = 2
+            WHERE bid_notice_id = 1
+            """,
+        )
+        assertThat(findDue()).containsExactly(1)
+
+        store.saveAll(listOf(forecastOf(noticeId = 1, reservePriceRange = 2)))
+        assertThat(findDue()).isEmpty()
     }
 
     @Test
     fun `투찰이 끝나기 전의 예측은 새것으로 바꾸고 끝난 뒤에 채우는 예측은 있는 것을 지킨다`() {
         insertNotice(id = 1)
-        store.saveAll(emptyList())
-        store.saveAll(listOf(forecastOf(noticeId = 1, rate = 100.525, isBacktest = true)))
+        assertThat(store.saveAll(emptyList())).isZero()
+        assertThat(store.saveAll(listOf(forecastOf(noticeId = 1, rate = 100.525, isBacktest = true)))).isEqualTo(1)
 
         val row = jdbc.queryForMap("SELECT * FROM bid_notice_rate_forecasts")
         assertThat(row["is_backtest"]).isEqualTo(true)
@@ -201,19 +227,42 @@ class BidForecastPersistenceAdapterTest {
 
         store.saveAll(listOf(forecastOf(noticeId = 1, rate = 101.025)))
         assertThat(savedRate()).isEqualTo(1_010_250)
-        store.saveAll(listOf(forecastOf(noticeId = 1, rate = 99.025, isBacktest = true)))
+        assertThat(store.saveAll(listOf(forecastOf(noticeId = 1, rate = 99.025, isBacktest = true)))).isZero()
         assertThat(savedRate()).isEqualTo(1_010_250)
         store.saveAll(listOf(forecastOf(noticeId = 1, rate = 99.525)))
         assertThat(savedRate()).isEqualTo(995_250)
     }
 
     @Test
+    fun `예측하는 사이에 투찰할 수 없게 된 공고에는 새로 넣지도, 있던 예측을 고치지도 않는다`() {
+        for (id in 1L..6L) insertNotice(id)
+        store.saveAll((1L..5L).map { forecastOf(noticeId = it, rate = 100.525) })
+        jdbc.update("UPDATE bid_notices SET bid_end_date = ? WHERE id IN (2, 6)", NOW)
+        announceResult(noticeId = 3)
+        jdbc.update("UPDATE bid_notices SET status = 'CANCELLED' WHERE id = 4")
+        insertNextRound(id = 7, of = 5)
+
+        val savedCount = store.saveAll((1L..6L).map { forecastOf(noticeId = it, rate = 99.525) })
+
+        assertThat(savedCount).isEqualTo(1)
+        val rates = jdbc.queryForList("SELECT recommended_rate FROM bid_notice_rate_forecasts ORDER BY bid_notice_id", Int::class.java)
+        assertThat(rates).containsExactly(995_250, 1_005_250, 1_005_250, 1_005_250, 1_005_250)
+        // 끝난 개찰에 채우는 예측은 투찰이 끝난 공고에 저장한다.
+        assertThat(store.saveAll(listOf(forecastOf(noticeId = 6, isBacktest = true)))).isEqualTo(1)
+    }
+
+    @Test
     fun `투찰이 끝나기 전에 만든 예측을 공고 여러 개씩 그대로 되읽는다`() {
-        listOf<Long>(1, 2, 3, 4).forEach { insertNotice(id = it) }
+        for (id in 1L..6L) insertNotice(id)
         val saved = forecastOf(noticeId = 1)
         store.saveAll(listOf(saved, forecastOf(noticeId = 2, rate = 99.525), forecastOf(noticeId = 4, isBacktest = true)))
+        store.saveAll(listOf(forecastOf(noticeId = 5), forecastOf(noticeId = 6)))
+        // 투찰이 끝난 뒤에는 그대로 읽지만, 취소되거나 새 차수로 바뀐 공고의 예측은 읽지 않는다.
+        jdbc.update("UPDATE bid_notices SET bid_end_date = ? WHERE id = 1", NOW)
+        jdbc.update("UPDATE bid_notices SET status = 'CANCELLED' WHERE id = 5")
+        insertNextRound(id = 7, of = 6)
 
-        val read = forecasts.findAll(listOf(1, 3, 4))
+        val read = forecasts.findAll(listOf(1, 3, 4, 5, 6))
 
         assertThat(read).containsOnlyKeys(1)
         val stored = read.getValue(1)
@@ -225,7 +274,7 @@ class BidForecastPersistenceAdapterTest {
     private fun savedRate() =
         jdbc.queryForObject("SELECT recommended_rate FROM bid_notice_rate_forecasts WHERE NOT is_backtest", Int::class.java)
 
-    private fun findDue() = source.findDueNotices(NOW, generatedBefore = NOW)
+    private fun findDue() = source.findDueNotices(NOW, generatedBefore = NOW).map { it.bidNoticeId }
 
     private fun insertOpening(
         id: Long,
@@ -303,6 +352,22 @@ class BidForecastPersistenceAdapterTest {
         if (isPublished) jdbc.update("INSERT INTO bid_notice_user_publications (bid_notice_id, published_at) VALUES (?, now())", id)
     }
 
+    private fun insertNextRound(
+        id: Long,
+        of: Long,
+        status: String = "NORMAL",
+    ) {
+        insertNotice(id, status = status)
+        jdbc.update("UPDATE bid_notices SET bid_ntce_no = 'FORECAST-' || ?, bid_ntce_ord = '001' WHERE id = ?", of, id)
+    }
+
+    private fun announceResult(noticeId: Long) {
+        jdbc.update(
+            "INSERT INTO bid_notice_results (bid_notice_id, bid_clsfc_no, rbid_no, result_status) VALUES (?, '1', '000', 'AWARDED')",
+            noticeId,
+        )
+    }
+
     private fun insertIndustry(
         noticeId: Long,
         name: String,
@@ -347,10 +412,11 @@ class BidForecastPersistenceAdapterTest {
         rate: Double = 100.525,
         isBacktest: Boolean = false,
         generatedAt: OffsetDateTime = NOW,
+        reservePriceRange: Int = 3,
     ) = BidForecastSaveCommand(
         bidNoticeId = noticeId,
         isBacktest = isBacktest,
-        reservePriceRange = 3,
+        reservePriceRange = reservePriceRange,
         forecast =
             RateForecast(
                 recommendedRate = rate,

@@ -92,6 +92,30 @@ class BidPriceConditionPersistenceAdapterTest {
         assertThat(port.findAll(emptyList())).isEmpty()
     }
 
+    @Test
+    fun `취소되거나 새 차수로 바뀌거나 결과가 나온 공고의 투찰 마감은 비워 둔다`() {
+        val (open, cancelled, superseded, announced) = List(4) { insertNotice("CONSTRUCTION") }
+        jdbc.update("UPDATE bid_notices SET bid_end_date = ?", CLOSES_AT)
+        jdbc.update("UPDATE bid_notices SET status = 'CANCELLED' WHERE id = ?", cancelled)
+        // 취소된 새 차수는 공개를 기다리지 않고 옛 차수를 대신한다.
+        jdbc.update(
+            """
+            INSERT INTO bid_notices (bid_ntce_no, bid_ntce_ord, notice_name, bid_type, status)
+            SELECT bid_ntce_no, '001', notice_name, bid_type, 'CANCELLED' FROM bid_notices WHERE id = ?
+            """,
+            superseded,
+        )
+        jdbc.update(
+            "INSERT INTO bid_notice_results (bid_notice_id, bid_clsfc_no, rbid_no, result_status) VALUES (?, '1', '000', 'AWARDED')",
+            announced,
+        )
+
+        val sources = port.findAll(listOf(open, cancelled, superseded, announced))
+
+        assertThat(sources.getValue(open).closesAt).isEqualTo(CLOSES_AT)
+        assertThat(listOf(cancelled, superseded, announced).map { sources.getValue(it).closesAt }).containsOnlyNulls()
+    }
+
     private fun insertNotice(businessType: String): Long =
         requireNotNull(
             jdbc.queryForObject(

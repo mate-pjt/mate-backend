@@ -20,7 +20,7 @@ data class BidPriceConditionReadModel(
     val businessType: BidType,
     /** 예비가격 15개 중 네 개를 뽑아 예정가격을 정하는 공고인지 */
     val usesReservePrices: Boolean,
-    /** 투찰을 마감하는 시각. 마감 시각이 따로 없으면 개찰 시각이고, 둘 다 없으면 null이다. */
+    /** 투찰을 마감하는 시각. 마감 시각이 따로 없으면 개찰 시각이다. 취소, 새 차수, 결과 발표로 더 투찰할 수 없는 공고는 null이다. */
     val closesAt: OffsetDateTime?,
     val estimatedPrice: Long?,
     val lowerLimitRate: BigDecimal?,

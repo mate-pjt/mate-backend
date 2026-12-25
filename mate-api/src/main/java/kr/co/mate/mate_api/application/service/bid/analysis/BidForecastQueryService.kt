@@ -13,7 +13,6 @@ import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
 import java.math.BigDecimal
 import java.time.Instant
-import java.time.LocalDate
 import java.time.ZoneOffset
 
 /** 저장한 예측을 공고의 금액과 합쳐 화면에 그릴 값으로 만든다. */
@@ -75,16 +74,11 @@ private class BidForecastDetail(
         return from + width > possible.start + FLOATING_ERROR && from < possible.endInclusive - FLOATING_ERROR
     }
 
-    private fun startOf(
-        index: Int,
-        width: Double,
-    ): BigDecimal = (ForecastRates.FIRST_RATE + index * width).rounded(START_SCALE)
-
     private fun zoneOf(index: Int): BidForecastResult.Zone {
         val from = ForecastRates.FIRST_RATE + index * ForecastRates.ZONE_WIDTH
         val plannedPriceShare = distribution.probabilityAtMost(from + ForecastRates.ZONE_WIDTH) - distribution.probabilityAtMost(from)
         return BidForecastResult.Zone(
-            fromRate = startOf(index, ForecastRates.ZONE_WIDTH),
+            fromRate = from.rounded(START_SCALE),
             plannedPriceShare = plannedPriceShare.rounded(PROBABILITY_SCALE),
             companyShare = forecast.companyShares[index].rounded(PROBABILITY_SCALE),
         )
@@ -92,7 +86,7 @@ private class BidForecastDetail(
 
     private fun chanceOf(index: Int) =
         BidForecastResult.Chance(
-            fromRate = startOf(index, ForecastRates.CHANCE_WIDTH),
+            fromRate = (ForecastRates.FIRST_RATE + index * ForecastRates.CHANCE_WIDTH).rounded(START_SCALE),
             firstPlaceProbability = forecast.firstPlaceChances[index].rounded(PROBABILITY_SCALE),
         )
 
@@ -123,7 +117,7 @@ private class BidForecastDetail(
         )
     }
 
-    private fun Instant.toKoreanDay(): LocalDate = atOffset(ZoneOffset.UTC).toKoreanDate()
+    private fun Instant.toKoreanDay() = atOffset(ZoneOffset.UTC).toKoreanDate()
 
     private companion object {
         const val TOP_ZONE_COUNT = 10

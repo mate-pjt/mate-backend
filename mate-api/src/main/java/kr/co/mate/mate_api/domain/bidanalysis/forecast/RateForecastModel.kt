@@ -71,5 +71,11 @@ class RateForecast(
 
     companion object {
         const val MINIMUM_SIMILAR_OPENINGS = 30
+
+        /** 비슷한 개찰이 하나도 없어 예측하지 못했다는 표시다. [isReliable]이 아니므로 보여 주지 않는다. */
+        fun none(at: Instant): RateForecast {
+            val (chances, shares) = DoubleArray(ForecastRates.CHANCE_COUNT) to DoubleArray(ForecastRates.ZONE_COUNT)
+            return RateForecast(100.0, 0.0, 0.0, 0, 0, 0, 0, chances, shares, at, at)
+        }
     }
 }

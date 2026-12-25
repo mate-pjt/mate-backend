@@ -9,6 +9,7 @@ import kr.co.mate.mate_api.application.service.bid.analysis.BidForecastSample.CO
 import kr.co.mate.mate_api.application.service.bid.analysis.BidderBidSample.ACCOUNT_ID
 import kr.co.mate.mate_api.application.service.bid.publication.BidNoticeUserPublicationGuard
 import kr.co.mate.mate_api.domain.bidanalysis.forecast.PersonalRateOffset
+import kr.co.mate.mate_api.domain.bidanalysis.forecast.RateForecast
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
@@ -16,6 +17,7 @@ import org.assertj.core.api.Assertions.within
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.math.BigDecimal
+import java.time.Instant
 import java.time.LocalDate
 import java.time.OffsetDateTime
 
@@ -81,20 +83,24 @@ class BidForecastQueryServiceTest {
 
     @Test
     fun `보여 줄 수 없는 공고는 이유를 알려 준다`() {
-        val withoutRange = BASE_AMOUNT.copy(reservePriceRangeEndRate = null)
+        val withoutBegin = BASE_AMOUNT.copy(reservePriceRangeBeginRate = null)
+        val withoutEnd = BASE_AMOUNT.copy(reservePriceRangeEndRate = null)
         val rareRange = BASE_AMOUNT.copy(reservePriceRangeEndRate = BigDecimal("2.5"))
+        val notForecast = BidForecastReadModel(reservePriceRange = 3, RateForecast.none(Instant.EPOCH), generatedAt = OffsetDateTime.MIN)
         val cases =
             listOf(
                 statusOf(CONDITIONS.copy(usesReservePrices = false)) to BidForecastStatus.RESERVE_PRICE_NOT_USED,
                 statusOf(CONDITIONS.copy(lowerLimitRate = null)) to BidForecastStatus.LOWER_LIMIT_MISSING,
                 statusOf(CONDITIONS.copy(baseAmounts = listOf(null))) to BidForecastStatus.BASE_AMOUNT_MISSING,
                 statusOf(CONDITIONS.copy(aValue = null)) to BidForecastStatus.BASE_AMOUNT_MISSING,
-                statusOf(CONDITIONS.copy(baseAmounts = listOf(withoutRange))) to BidForecastStatus.BASE_AMOUNT_MISSING,
+                statusOf(CONDITIONS.copy(baseAmounts = listOf(withoutBegin))) to BidForecastStatus.BASE_AMOUNT_MISSING,
+                statusOf(CONDITIONS.copy(baseAmounts = listOf(withoutEnd))) to BidForecastStatus.BASE_AMOUNT_MISSING,
                 statusOf(CONDITIONS.copy(baseAmounts = listOf(rareRange))) to BidForecastStatus.NOT_ENOUGH_OPENINGS,
                 statusOf(CONDITIONS.copy(lowerLimitRate = BigDecimal("95")), stored = null) to BidForecastStatus.NOT_ENOUGH_OPENINGS,
                 statusOf(CONDITIONS, stored = null) to BidForecastStatus.PREPARING,
                 statusOf(CONDITIONS, BidForecastSample.stored(reservePriceRange = 2)) to BidForecastStatus.PREPARING,
                 statusOf(CONDITIONS, BidForecastSample.stored(similarOpeningCount = 29)) to BidForecastStatus.NOT_ENOUGH_OPENINGS,
+                statusOf(CONDITIONS, notForecast) to BidForecastStatus.NOT_ENOUGH_OPENINGS,
             )
 
         assertThat(cases).allSatisfy { (actual, expected) -> assertThat(actual).isEqualTo(BidForecastResult(expected, detail = null)) }

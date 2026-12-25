@@ -6,32 +6,35 @@ import kr.co.mate.mate_api.application.port.out.bid.analysis.BidForecastStorePor
 import kr.co.mate.mate_api.application.port.out.bid.analysis.command.BidForecastSaveCommand
 import kr.co.mate.mate_api.domain.bidanalysis.forecast.RateForecast
 import kr.co.mate.mate_api.generated.jooq.tables.records.BidNoticeRateForecastsRecord
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RATE_FORECASTS
 import org.jooq.DSLContext
+import org.jooq.Query
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
 import java.time.ZoneOffset
 
 /** 공고마다 예측 하나를 한 줄로 저장하고 읽는다. */
 @Repository
-class BidForecastStorePersistenceAdapter(
+internal class BidForecastStorePersistenceAdapter(
     private val dsl: DSLContext,
+    private val notices: BiddableNoticeConditionFactory,
 ) : BidForecastStorePort,
     BidForecastReadPort {
-    override fun saveAll(commands: List<BidForecastSaveCommand>) {
-        if (commands.isEmpty()) return
-        dsl
-            .batch(
-                commands.map { command ->
-                    dsl
-                        .insertInto(BID_NOTICE_RATE_FORECASTS)
-                        .set(command.toRecord())
-                        .onConflict(BID_NOTICE_RATE_FORECASTS.BID_NOTICE_ID)
-                        .doUpdate()
-                        .setAllToExcluded()
-                        .where(DSL.excluded(BID_NOTICE_RATE_FORECASTS.IS_BACKTEST).isFalse)
-                },
-            ).execute()
+    override fun saveAll(commands: List<BidForecastSaveCommand>): Int =
+        if (commands.isEmpty()) 0 else dsl.batch(commands.map { it.toQuery() }).execute().sum()
+
+    /** 예측하는 사이에 투찰이 끝났거나 취소된 공고에는 새로 넣지도, 있던 예측을 고치지도 않는다. */
+    private fun BidForecastSaveCommand.toQuery(): Query {
+        val row = toRecord()
+        val isForecastable = if (isBacktest) DSL.noCondition() else notices.isOpen(generatedAt)
+        return dsl
+            .insertInto(BID_NOTICE_RATE_FORECASTS, *row.fields())
+            .select(DSL.select(*row.valuesRow().fields()).from(BID_NOTICES).where(BID_NOTICES.ID.eq(bidNoticeId).and(isForecastable)))
+            .onConflict(BID_NOTICE_RATE_FORECASTS.BID_NOTICE_ID)
+            .doUpdate()
+            .setAllToExcluded()
+            .where(DSL.excluded(BID_NOTICE_RATE_FORECASTS.IS_BACKTEST).isFalse)
     }
 
     private fun BidForecastSaveCommand.toRecord(): BidNoticeRateForecastsRecord {
@@ -56,10 +59,14 @@ class BidForecastStorePersistenceAdapter(
 
     override fun findAll(bidNoticeIds: Collection<Long>): Map<Long, BidForecastReadModel> =
         dsl
-            .selectFrom(BID_NOTICE_RATE_FORECASTS)
-            .where(BID_NOTICE_RATE_FORECASTS.BID_NOTICE_ID.`in`(bidNoticeIds))
+            .select(BID_NOTICE_RATE_FORECASTS.asterisk())
+            .from(BID_NOTICE_RATE_FORECASTS)
+            .join(BID_NOTICES)
+            .on(BID_NOTICES.ID.eq(BID_NOTICE_RATE_FORECASTS.BID_NOTICE_ID))
+            .where(BID_NOTICES.ID.`in`(bidNoticeIds))
             .and(BID_NOTICE_RATE_FORECASTS.IS_BACKTEST.isFalse)
-            .fetch()
+            .and(notices.isValid())
+            .fetchInto(BID_NOTICE_RATE_FORECASTS)
             .associate { requireNotNull(it.bidNoticeId) to it.toReadModel() }
 
     private fun BidNoticeRateForecastsRecord.toReadModel() =

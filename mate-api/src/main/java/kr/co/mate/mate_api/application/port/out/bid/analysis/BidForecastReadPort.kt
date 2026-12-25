@@ -9,7 +9,7 @@ fun interface BidForecastReadPort {
      * 여러 공고의 예측을 한 번에 읽는다.
      *
      * @param bidNoticeIds 공고 ID
-     * @return 공고 ID마다의 예측. 아직 예측하지 않았거나, 개찰이 끝난 뒤에야 채운 공고는 빠진다.
+     * @return 공고 ID마다의 예측. 아직 예측하지 않았거나, 개찰이 끝난 뒤에야 채웠거나, 취소되거나 새 차수로 바뀐 공고는 빠진다.
      */
     fun findAll(bidNoticeIds: Collection<Long>): Map<Long, BidForecastReadModel>
 }

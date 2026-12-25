@@ -43,10 +43,11 @@ class BidForecastReader(
         val rule = rule()
         val notEnough = BidForecastReading.Unavailable(BidForecastStatus.NOT_ENOUGH_OPENINGS)
         val range = ReservePriceRangePolicy.of(result.reservePriceRangeBeginRate, result.reservePriceRangeEndRate)
+        val isRangePublished = result.reservePriceRangeBeginRate != null && result.reservePriceRangeEndRate != null
         return when {
             !usesReservePrices -> BidForecastReading.Unavailable(BidForecastStatus.RESERVE_PRICE_NOT_USED)
             result.lowerLimitRate == null -> BidForecastReading.Unavailable(BidForecastStatus.LOWER_LIMIT_MISSING)
-            rule == null || result.reservePriceRangeEndRate == null -> notYet(BidForecastStatus.BASE_AMOUNT_MISSING)
+            rule == null || !isRangePublished -> notYet(BidForecastStatus.BASE_AMOUNT_MISSING)
             range == null || !rule.isRankedByRate(result.businessType) -> notEnough
             stored == null || stored.reservePriceRange != range -> notYet(BidForecastStatus.PREPARING)
             !stored.forecast.isReliable -> notEnough
@@ -56,7 +57,7 @@ class BidForecastReader(
 
     /** 투찰이 끝나기 전에만 기다리면 생길 수 있다. 예측은 투찰할 수 있는 공고에만 만든다. */
     private fun BidPriceConditions.notYet(reason: BidForecastStatus): BidForecastReading =
-        BidForecastReading.Unavailable(if (isOpenAt(OffsetDateTime.now(clock))) reason else BidForecastStatus.BID_CLOSED)
+        BidForecastReading.Unavailable(if (closesAt?.isAfter(OffsetDateTime.now(clock)) == true) reason else BidForecastStatus.BID_CLOSED)
 }
 
 /** 공고 하나의 예측이나, 보여 줄 수 없는 이유다. */

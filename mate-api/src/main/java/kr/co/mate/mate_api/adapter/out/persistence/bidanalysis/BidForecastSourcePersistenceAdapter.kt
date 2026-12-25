@@ -4,7 +4,6 @@ import kr.co.mate.mate_api.adapter.out.persistence.bid.classification.BidNoticeC
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidForecastSourcePort
 import kr.co.mate.mate_api.application.port.out.bid.analysis.ForecastNoticeReadModel
 import kr.co.mate.mate_api.application.port.out.bid.analysis.ForecastOpeningReadModel
-import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNTS
@@ -29,6 +28,7 @@ import java.time.OffsetDateTime
 internal class BidForecastSourcePersistenceAdapter(
     private val dsl: DSLContext,
     private val classifications: BidNoticeClassificationObservationRelation,
+    private val notices: BiddableNoticeConditionFactory,
 ) : BidForecastSourcePort {
     override fun findOpenings(
         openedFrom: OffsetDateTime,
@@ -93,15 +93,17 @@ internal class BidForecastSourcePersistenceAdapter(
             .from(BID_NOTICES)
             .join(BID_NOTICE_USER_PUBLICATIONS)
             .on(BID_NOTICE_USER_PUBLICATIONS.BID_NOTICE_ID.eq(BID_NOTICES.ID))
+            // 오래된 예측과, 만든 뒤에 예비가격 범위가 바뀐 예측은 없는 것으로 본다.
             .leftJoin(BID_NOTICE_RATE_FORECASTS)
             .on(BID_NOTICE_RATE_FORECASTS.BID_NOTICE_ID.eq(BID_NOTICES.ID))
+            .and(BID_NOTICE_RATE_FORECASTS.GENERATED_AT.ge(generatedBefore))
+            .and(FORECAST_RANGE.`in`(selectOfBaseAmounts(BID_NOTICE_BASE_AMOUNTS.RESERVE_PRICE_RANGE_END_RATE)))
             .where(BID_NOTICES.DELETED_AT.isNull)
-            .and(BID_NOTICES.STATUS.ne(BidNoticeStatus.CANCELLED.name))
+            .and(notices.isOpen(now))
             .and(BID_NOTICES.PRICE_DECISION_METHOD_NAME.eq(RESERVE_PRICE_METHOD))
             .and(BID_NOTICES.LOWER_BOUND_RATE.gt(BigDecimal.ZERO))
-            .and(BID_NOTICES.BID_END_DATE.gt(now).or(BID_NOTICES.BID_END_DATE.isNull.and(BID_NOTICES.OPEN_DATE.gt(now))))
             .and(DSL.exists(selectOfBaseAmounts(BID_NOTICE_BASE_AMOUNTS.ID).and(BID_NOTICE_BASE_AMOUNTS.BASE_AMOUNT.gt(BigDecimal.ZERO))))
-            .and(BID_NOTICE_RATE_FORECASTS.BID_NOTICE_ID.isNull.or(BID_NOTICE_RATE_FORECASTS.GENERATED_AT.lt(generatedBefore)))
+            .and(BID_NOTICE_RATE_FORECASTS.BID_NOTICE_ID.isNull)
             .orderBy(BID_NOTICES.ID)
             .fetch { it.toNotice() }
 
@@ -149,6 +151,8 @@ internal class BidForecastSourcePersistenceAdapter(
         )
 
     private companion object {
+        private val FORECAST_RANGE = BID_NOTICE_RATE_FORECASTS.RESERVE_PRICE_RANGE.cast(BigDecimal::class.java)
+
         /** 업종 코드가 없는 옛 업종은 이름의 앞 20자로 구분한다. */
         private val INDUSTRIES =
             distinctOfNotice(

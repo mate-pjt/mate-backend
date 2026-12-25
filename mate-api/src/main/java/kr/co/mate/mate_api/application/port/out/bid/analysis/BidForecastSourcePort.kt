@@ -21,10 +21,10 @@ interface BidForecastSourcePort {
     ): List<ForecastOpeningReadModel>
 
     /**
-     * 예비가격으로 예정가격을 정하고 기초금액이 공개된 공고 중, 투찰이 끝나지 않았고 예측이 없거나 오래된 공고를 모두 찾는다.
+     * 예비가격으로 예정가격을 정하고 기초금액이 공개된 공고 중, 지금 투찰할 수 있는데 쓸 수 있는 예측이 없는 공고를 모두 찾는다.
      *
      * @param now 투찰 마감이 이 시각 뒤인 공고
-     * @param generatedBefore 예측이 이 시각 전에 만들어졌으면 오래된 것으로 본다.
+     * @param generatedBefore 이 시각 전에 만든 예측은 쓰지 않는다. 만든 뒤에 예비가격 범위가 바뀐 예측도 쓰지 않는다.
      * @return 공고 ID 순서
      */
     fun findDueNotices(

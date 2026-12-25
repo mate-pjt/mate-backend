@@ -9,7 +9,6 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_A_VALUES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNTS
 import org.jooq.DSLContext
-import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
 import java.math.BigDecimal
 
@@ -21,11 +20,12 @@ internal const val RESERVE_PRICE_METHOD = "복수예가"
 internal class BidPriceConditionPersistenceAdapter(
     private val dsl: DSLContext,
     private val classifications: BidNoticeClassificationObservationRelation,
+    private val notices: BiddableNoticeConditionFactory,
 ) : BidPriceConditionSourcePort {
     override fun findAll(bidNoticeIds: Collection<Long>): Map<Long, BidPriceConditionReadModel> {
         if (bidNoticeIds.isEmpty()) return emptyMap()
         val includedAValue = includedAValue()
-        val closesAt = DSL.coalesce(BID_NOTICES.BID_END_DATE, BID_NOTICES.OPEN_DATE)
+        val closesAt = notices.closesAt()
         val baseAmounts = findBaseAmounts(bidNoticeIds)
         val classificationNumbers = findClassificationNumbers(bidNoticeIds)
         return dsl

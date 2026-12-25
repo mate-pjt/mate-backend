@@ -27,7 +27,7 @@ enum class BidForecastStatus {
     /** 조건은 갖췄고 아직 계산하지 않은 공고 */
     PREPARING,
 
-    /** 예측을 만들기 전에 투찰이 끝난 공고. 이제 조건이 갖춰져도 만들지 않는다. */
+    /** 예측을 만들기 전에 투찰이 끝났거나, 취소되거나 새 차수로 바뀐 공고. 이제 조건이 갖춰져도 만들지 않는다. */
     BID_CLOSED,
 
     /** 기초금액이나 예비가격 범위가 공개되지 않았거나 분류마다 다른 공고. 기초금액과 함께 공개되는 A값을 모르는 공사도 여기에 든다. */
@@ -72,7 +72,6 @@ data class BidForecastResult(
     /** 어떤 사정률로 투찰할 때의 금액과 예측이다. */
     data class Bid(
         val rate: BigDecimal,
-        /** 넣을 금액(원) */
         val bidAmount: BigDecimal,
         val firstPlaceProbability: BigDecimal,
         /** 참여 업체 평균의 몇 배인지 */
