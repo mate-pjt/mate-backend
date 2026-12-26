@@ -73,6 +73,15 @@ class BidForecastOutcomePersistenceAdapterTest {
     }
 
     @Test
+    fun `투찰 마감 뒤에 열린 개찰까지 배운 예측은 넣어 보지 않는다`() {
+        val closedAt = NOW.minusDays(3)
+        insertClosedOpening(id = 1, closedAt, learnedUntil = closedAt)
+        insertClosedOpening(id = 2, closedAt, learnedUntil = closedAt.plusSeconds(1))
+
+        assertThat(store.findDue(limit = 10).map { it.bidResultId }).containsExactly(1)
+    }
+
+    @Test
     fun `다시 넣어 본 결과는 전의 순위를 남기지 않고 바꾼다`() {
         fixture.insertOpening(id = 1, openedAt = NOW, bids = BIDS)
 
@@ -172,6 +181,17 @@ class BidForecastOutcomePersistenceAdapterTest {
     ) {
         fixture.insertOpening(id, NOW, bids, belowMinimumCount)
         jdbc.update("UPDATE bid_opening_analyses SET bid_notice_id = 1001 WHERE bid_result_id = ?", id)
+    }
+
+    /** [closedAt]에 투찰을 마감하고 [NOW]에 열린 개찰이다. */
+    private fun insertClosedOpening(
+        id: Long,
+        closedAt: OffsetDateTime,
+        learnedUntil: OffsetDateTime,
+    ) {
+        fixture.insertOpening(id, NOW, BIDS)
+        jdbc.update("UPDATE bid_notices SET bid_end_date = ? WHERE id = ?", closedAt, id + 1_000)
+        fixture.insertForecast(id + 1_000, learnedUntil = learnedUntil)
     }
 
     private fun recalculate(
