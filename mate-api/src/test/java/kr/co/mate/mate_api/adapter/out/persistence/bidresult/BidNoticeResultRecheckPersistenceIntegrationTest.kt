@@ -170,6 +170,9 @@ class BidNoticeResultRecheckPersistenceIntegrationTest {
 
         assertThat(dsl.explain(dueSelector.dueStates(1, NOW)).plan()).contains("idx_bn_result_recheck_active_notice")
         assertThat(dsl.explain(dueSelector.unavailableNoticeIds()).plan()).contains("idx_bid_notices_unavailable")
+        // 상태가 고정값이어야 PostgreSQL이 실행계획을 재사용할 때도 부분 인덱스를 쓴다.
+        assertThat(dueSelector.dueStates(1, NOW).sql).contains("'ACTIVE'")
+        assertThat(dueSelector.unavailableNoticeIds().sql).contains("'CANCELLED'")
     }
 
     @Test
