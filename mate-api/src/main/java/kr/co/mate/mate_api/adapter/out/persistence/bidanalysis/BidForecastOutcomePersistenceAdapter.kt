@@ -8,6 +8,7 @@ import kr.co.mate.mate_api.application.port.out.bid.analysis.DueForecastOutcomeR
 import kr.co.mate.mate_api.application.port.out.bid.analysis.ForecastOutcomeReadModel
 import kr.co.mate.mate_api.application.port.out.bid.analysis.command.BidForecastOutcomeSaveCommand
 import kr.co.mate.mate_api.domain.bidanalysis.forecast.RateForecast
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_FORECAST_SCORING_QUEUE
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RATE_FORECASTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RESULTS
@@ -15,8 +16,10 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.BID_OPENING_ANALYSES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_OPENING_FORECAST_OUTCOMES
 import org.jooq.DSLContext
 import org.jooq.Field
+import org.jooq.SelectField
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
+import org.springframework.transaction.annotation.Transactional
 import java.time.OffsetDateTime
 
 /** AI 투찰가를 넣어 본 결과를 개찰 회차마다 한 줄로 저장하고 읽는다. */
@@ -25,14 +28,55 @@ class BidForecastOutcomePersistenceAdapter(
     private val dsl: DSLContext,
 ) : BidForecastOutcomeStorePort,
     BidNoticeStandingReadPort {
-    override fun findDue(limit: Int): List<DueForecastOutcomeReadModel> =
+    @Transactional
+    override fun findDue(limit: Int): List<DueForecastOutcomeReadModel> {
+        dequeueSettled()
+        return selectDue(
+            BID_OPENING_ANALYSES.BID_NOTICE_ID,
+            BID_OPENING_ANALYSES.BID_RESULT_ID,
+            BID_OPENING_ANALYSES.ANALYZED_AT,
+            BID_NOTICE_RATE_FORECASTS.RECOMMENDED_RATE,
+        ).orderBy(BID_OPENING_ANALYSES.OPENED_AT.desc(), BID_OPENING_ANALYSES.BID_RESULT_ID.desc())
+            .limit(limit)
+            .fetch { row ->
+                DueForecastOutcomeReadModel(
+                    bidNoticeId = requireNotNull(row[BID_OPENING_ANALYSES.BID_NOTICE_ID]),
+                    bidResultId = requireNotNull(row[BID_OPENING_ANALYSES.BID_RESULT_ID]),
+                    recommendedRate = requireNotNull(row[BID_NOTICE_RATE_FORECASTS.RECOMMENDED_RATE]).toRate(),
+                    analyzedAt = requireNotNull(row[BID_OPENING_ANALYSES.ANALYZED_AT]),
+                )
+            }
+    }
+
+    /**
+     * 이미 채점했거나 채점할 수 없는 개찰을 차례에서 뺀다. 개찰 계산이나 예측이 다시 저장되면 트리거가 다시 넣는다.
+     *
+     * 줄을 먼저 잠그고 그 뒤에 새로 읽어 판단한다. 한 번에 하면 판단하는 사이에 저장된 예측을 보지 못하고 지운다.
+     */
+    private fun dequeueSettled() {
+        val queued =
+            dsl
+                .select(BID_FORECAST_SCORING_QUEUE.BID_RESULT_ID)
+                .from(BID_FORECAST_SCORING_QUEUE)
+                .forUpdate()
+                .skipLocked()
+                .fetch(BID_FORECAST_SCORING_QUEUE.BID_RESULT_ID)
+        if (queued.isEmpty()) return
+        val due = selectDue(BID_OPENING_ANALYSES.BID_RESULT_ID).fetch(BID_OPENING_ANALYSES.BID_RESULT_ID).toSet()
+        val settled = queued.filterNot { it in due }
         dsl
-            .select(
-                BID_OPENING_ANALYSES.BID_NOTICE_ID,
-                BID_OPENING_ANALYSES.BID_RESULT_ID,
-                BID_OPENING_ANALYSES.ANALYZED_AT,
-                BID_NOTICE_RATE_FORECASTS.RECOMMENDED_RATE,
-            ).from(BID_OPENING_ANALYSES)
+            .deleteFrom(BID_FORECAST_SCORING_QUEUE)
+            .where(BID_FORECAST_SCORING_QUEUE.BID_RESULT_ID.eq(DSL.any(*settled.toTypedArray())))
+            .execute()
+    }
+
+    /** 차례에 든 개찰 중 지금 채점할 수 있고 아직 채점하지 않은 것이다. */
+    private fun selectDue(vararg fields: SelectField<*>) =
+        dsl
+            .select(*fields)
+            .from(BID_FORECAST_SCORING_QUEUE)
+            .join(BID_OPENING_ANALYSES)
+            .on(BID_OPENING_ANALYSES.BID_RESULT_ID.eq(BID_FORECAST_SCORING_QUEUE.BID_RESULT_ID))
             .join(BID_NOTICE_RATE_FORECASTS)
             .on(isForecastBeforeOpening())
             .join(BID_NOTICES)
@@ -45,16 +89,6 @@ class BidForecastOutcomePersistenceAdapter(
             .and(BID_NOTICE_RATE_FORECASTS.RESERVE_PRICE_RANGE.eq(BID_OPENING_ANALYSES.RESERVE_PRICE_RANGE))
             .and(BID_NOTICE_RATE_FORECASTS.SIMILAR_OPENING_COUNT.ge(RateForecast.MINIMUM_SIMILAR_OPENINGS))
             .and(BID_OPENING_FORECAST_OUTCOMES.BID_RESULT_ID.isNull)
-            .orderBy(BID_OPENING_ANALYSES.OPENED_AT.desc(), BID_OPENING_ANALYSES.BID_RESULT_ID.desc())
-            .limit(limit)
-            .fetch { row ->
-                DueForecastOutcomeReadModel(
-                    bidNoticeId = requireNotNull(row[BID_OPENING_ANALYSES.BID_NOTICE_ID]),
-                    bidResultId = requireNotNull(row[BID_OPENING_ANALYSES.BID_RESULT_ID]),
-                    recommendedRate = requireNotNull(row[BID_NOTICE_RATE_FORECASTS.RECOMMENDED_RATE]).toRate(),
-                    analyzedAt = requireNotNull(row[BID_OPENING_ANALYSES.ANALYZED_AT]),
-                )
-            }
 
     override fun save(command: BidForecastOutcomeSaveCommand) {
         val row = dsl.newRecord(BID_OPENING_FORECAST_OUTCOMES)
