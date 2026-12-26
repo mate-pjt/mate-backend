@@ -12,6 +12,7 @@ import kr.co.mate.mate_api.adapter.out.persistence.bid.publiclist.PublicBidNotic
 import kr.co.mate.mate_api.adapter.out.persistence.bid.publiclist.PublicBidNoticeLatestResultRows
 import kr.co.mate.mate_api.adapter.out.persistence.bid.publiclist.PublicBidNoticeListRowQuerySpecFactory
 import kr.co.mate.mate_api.adapter.out.persistence.bid.publiclist.PublicBidNoticeResultCandidates
+import kr.co.mate.mate_api.adapter.out.persistence.bid.publiclist.selectSortedNotices
 import kr.co.mate.mate_api.adapter.out.persistence.bid.restriction.BidNoticeParticipationRegionCurrentPublicationReader
 import kr.co.mate.mate_api.adapter.out.persistence.bid.restriction.toParticipationRegionDisplayName
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListView
@@ -357,10 +358,7 @@ class BidNoticeQueryPersistenceAdapter(
                 .fetchOne(0, Long::class.java) ?: 0L
         val page =
             dsl
-                .select(BID_NOTICES.ID)
-                .from(BID_NOTICES)
-                .where(condition)
-                .orderBy(order)
+                .selectSortedNotices(publicRowQuerySpecFactory, query, condition)
                 .limit(noticeQuery.size)
                 .offset(noticeQuery.offset)
                 .asTable("construction_page")

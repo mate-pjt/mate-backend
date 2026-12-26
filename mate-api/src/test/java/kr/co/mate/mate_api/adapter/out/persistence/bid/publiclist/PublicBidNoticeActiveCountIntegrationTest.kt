@@ -8,6 +8,7 @@ import kr.co.mate.mate_api.application.port.out.bid.notice.PublicBidNoticeListRo
 import kr.co.mate.mate_api.application.port.out.bid.notice.PublicBidNoticeListRowQueryPort
 import kr.co.mate.mate_api.application.port.out.bid.notice.query.BidNoticePageQuery
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeProgressState
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
 import kr.co.mate.mate_api.domain.bid.personalfilter.PersonalBidNoticeAmountType
 import kr.co.mate.mate_api.domain.bid.personalfilter.PersonalBidNoticeDateType
@@ -111,14 +112,16 @@ class PublicBidNoticeActiveCountIntegrationTest {
     }
 
     @Test
-    @DisplayName("마감순으로 보면 마감이 가까운 공고부터 나오고 마감일이 없는 공고는 마지막이다")
+    @DisplayName("마감순으로 보면 공사만 골라도 마감이 가까운 공고부터 나오고 마감일이 없는 공고는 마지막이다")
     fun findPage_closingOrder_matchesReference() {
         val expected = jdbc.queryForList("$REFERENCE_SQL ORDER BY n.bid_end_date NULLS LAST, n.id", Long::class.java)
         val size = 7
 
-        val pages = (0..expected.size / size).flatMap { port.findPage(closingOrderQuery(page = it, size = size)).items }
+        listOf(emptySet(), setOf(BidType.CONSTRUCTION)).forEach { bidTypes ->
+            val pages = (0..expected.size / size).flatMap { port.findPage(closingOrderQuery(it, size, bidTypes)).items }
 
-        assertThat(pages.map { it.notice.id }).containsExactlyElementsOf(expected)
+            assertThat(pages.map { it.notice.id }).containsExactlyElementsOf(expected)
+        }
     }
 
     @Test
@@ -126,11 +129,15 @@ class PublicBidNoticeActiveCountIntegrationTest {
     fun page_closingOrder_skipsClosedNotices() {
         forceIndexes()
 
-        val page = PublicBidNoticeActiveRows(dsl, spec, closingOrderQuery(page = 0, size = 20)).page()
+        val query = closingOrderQuery(page = 0, size = 20)
+        val page = PublicBidNoticeActiveRows(dsl, spec, query).page()
+        val constructionPage = dsl.selectSortedNotices(spec, query, spec.constructionCondition(query)).limit(20)
 
-        assertThat(dsl.explain(dsl.selectFrom(page.table)).plan())
-            .contains("idx_bid_notices_upcoming_or_open")
-            .doesNotContain("idx_bid_notices_bid_end_date")
+        listOf(dsl.selectFrom(page.table), constructionPage).forEach {
+            assertThat(dsl.explain(it).plan())
+                .contains("idx_bid_notices_upcoming_or_open")
+                .doesNotContain("idx_bid_notices_bid_end_date")
+        }
     }
 
     @Test
@@ -208,7 +215,12 @@ class PublicBidNoticeActiveCountIntegrationTest {
     private fun closingOrderQuery(
         page: Int,
         size: Int,
-    ) = allQuery().let { it.copy(noticeQuery = it.noticeQuery.copy(page = page, size = size, sort = BidNoticeListSort.BID_CLOSE_ASC)) }
+        bidTypes: Set<BidType> = emptySet(),
+    ) = allQuery().let {
+        it.copy(
+            noticeQuery = it.noticeQuery.copy(page = page, size = size, bidTypes = bidTypes, sort = BidNoticeListSort.BID_CLOSE_ASC),
+        )
+    }
 
     private fun allQuery() =
         PublicBidNoticeListRowPageQuery(
