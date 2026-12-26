@@ -49,8 +49,9 @@ class BidForecastOutcomePersistenceAdapter(
     }
 
     /**
-     * 이미 채점했거나 채점할 수 없는 개찰을 차례에서 뺀다. 개찰 계산이나 예측이 다시 저장되면 트리거가 다시 넣는다.
+     * 넣은 지 한 시간이 지났고, 이미 채점했거나 채점할 수 없는 개찰을 차례에서 뺀다. 개찰 계산이나 예측이 다시 저장되면 트리거가 다시 넣는다.
      *
+     * 개찰과 예측을 동시에 저장하면 서로의 자료가 아직 보이지 않는다. 바로 빼면 늦게 끝난 예측을 놓치므로 한 시간 동안 남긴다.
      * 줄을 먼저 잠그고 그 뒤에 새로 읽어 판단한다. 한 번에 하면 판단하는 사이에 저장된 예측을 보지 못하고 지운다.
      */
     private fun dequeueSettled() {
@@ -58,12 +59,14 @@ class BidForecastOutcomePersistenceAdapter(
             dsl
                 .select(BID_FORECAST_SCORING_QUEUE.BID_RESULT_ID)
                 .from(BID_FORECAST_SCORING_QUEUE)
+                .where(DSL.condition("{0} < CURRENT_TIMESTAMP - INTERVAL '1 hour'", BID_FORECAST_SCORING_QUEUE.QUEUED_AT))
                 .forUpdate()
                 .skipLocked()
                 .fetch(BID_FORECAST_SCORING_QUEUE.BID_RESULT_ID)
         if (queued.isEmpty()) return
         val due = selectDue(BID_OPENING_ANALYSES.BID_RESULT_ID).fetch(BID_OPENING_ANALYSES.BID_RESULT_ID).toSet()
         val settled = queued.filterNot { it in due }
+        if (settled.isEmpty()) return
         dsl
             .deleteFrom(BID_FORECAST_SCORING_QUEUE)
             .where(BID_FORECAST_SCORING_QUEUE.BID_RESULT_ID.eq(DSL.any(*settled.toTypedArray())))
