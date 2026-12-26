@@ -129,9 +129,10 @@ class PublicBidNoticeActiveCountIntegrationTest {
     fun page_closingOrder_skipsClosedNotices() {
         forceIndexes()
 
-        val query = closingOrderQuery(page = 0, size = 20)
-        val page = PublicBidNoticeActiveRows(dsl, spec, query).page()
-        val constructionPage = dsl.selectSortedNotices(spec, query, spec.constructionCondition(query)).limit(20)
+        val page = PublicBidNoticeActiveRows(dsl, spec, closingOrderQuery(page = 0, size = 20)).page()
+        val constructionQuery = closingOrderQuery(page = 0, size = 20, bidTypes = setOf(BidType.CONSTRUCTION))
+        val constructionPage =
+            dsl.selectSortedNotices(spec, constructionQuery, spec.constructionCondition(constructionQuery)).limit(20)
 
         listOf(dsl.selectFrom(page.table), constructionPage).forEach {
             assertThat(dsl.explain(it).plan())
