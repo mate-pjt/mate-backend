@@ -237,7 +237,9 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
         val targetType = BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT
         val technicalRetryAt = BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.TECHNICAL_RETRY_AT
         val readyAt = effectiveReadyAtField(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.NEXT_CHECK_AT, technicalRetryAt)
-        val firstCheck = DSL.field(firstAttemptPending())
+        // LEFT JOIN으로 붙은 줄이 있으면 처음 확인하는 공고다. 공고와 수집 종류마다 한 줄이라 후보가 늘지 않는다.
+        val isFirstCheck = BID_NOTICE_USER_PUBLICATION_REQUIREMENTS.BID_NOTICE_ID.isNotNull
+        val firstCheck = DSL.field(isFirstCheck)
         return dsl
             .select(
                 BID_NOTICES.ID,
@@ -254,6 +256,8 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
             .on(BID_NOTICES.ID.eq(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.BID_NOTICE_ID))
             .leftJoin(BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES)
             .on(technicalStateJoinCondition(targetType))
+            .leftJoin(BID_NOTICE_USER_PUBLICATION_REQUIREMENTS)
+            .on(firstAttemptPending())
             .where(
                 BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.PUBLICATION_STATUS
                     .eq(BidNoticeBaseAmountPublicationStatus.UNCHECKED.name),
@@ -267,7 +271,7 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
             .and(noticeCondition)
             .orderBy(
                 firstCheck.desc(),
-                DSL.`when`(firstAttemptPending(), readyAt).desc(),
+                DSL.`when`(isFirstCheck, readyAt).desc(),
                 readyAt,
                 BID_NOTICES.ID,
             ).limit(query.limit)
@@ -430,20 +434,17 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
     /**
      * 기초금액을 한 번도 시도하지 않아 아직 공개되지 않은 공고 조건이다.
      *
+     * 수집 종류를 고정값으로 넣어 `idx_bn_publication_base_amount_pending` 부분 인덱스를 쓸 수 있게 한다.
      * 호출에 실패한 첫 시도도 공개 기록에는 시도로 남아 공고가 공개된다. 마지막 확인 시각은 실패하면 비어 있어 기준으로 쓸 수 없다.
      */
     private fun firstAttemptPending(): Condition =
-        DSL.exists(
-            DSL
-                .selectOne()
-                .from(BID_NOTICE_USER_PUBLICATION_REQUIREMENTS)
-                .where(BID_NOTICE_USER_PUBLICATION_REQUIREMENTS.BID_NOTICE_ID.eq(BID_NOTICES.ID))
-                .and(
-                    BID_NOTICE_USER_PUBLICATION_REQUIREMENTS.REQUIREMENT_TYPE.eq(
-                        BidNoticeUserPublicationRequirementType.BASE_AMOUNT.name,
-                    ),
-                ).and(BID_NOTICE_USER_PUBLICATION_REQUIREMENTS.FIRST_ATTEMPTED_AT.isNull),
-        )
+        BID_NOTICE_USER_PUBLICATION_REQUIREMENTS.BID_NOTICE_ID
+            .eq(BID_NOTICES.ID)
+            .and(
+                BID_NOTICE_USER_PUBLICATION_REQUIREMENTS.REQUIREMENT_TYPE.eq(
+                    DSL.inline(BidNoticeUserPublicationRequirementType.BASE_AMOUNT.name),
+                ),
+            ).and(BID_NOTICE_USER_PUBLICATION_REQUIREMENTS.FIRST_ATTEMPTED_AT.isNull)
 
     private fun activeNoticeWithRecheckBaseDate(): Condition =
         BID_NOTICES.DELETED_AT
