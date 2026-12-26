@@ -11,7 +11,10 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RESULT_RE
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RESULT_RECHECK_STATE_RESERVATIONS
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
+import org.jooq.Condition
 import org.jooq.DSLContext
+import org.jooq.Record1
+import org.jooq.Select
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Component
 import java.time.OffsetDateTime
@@ -43,18 +46,18 @@ class BidNoticeResultRecheckDueSelector(
             .setNull(BID_NOTICE_RESULT_RECHECK_STATES.NEXT_CHECK_AT)
             .set(BID_NOTICE_RESULT_RECHECK_STATES.COMPLETED_AT, completedAt)
             .set(BID_NOTICE_RESULT_RECHECK_STATES.UPDATED_AT, completedAt)
-            .where(BID_NOTICE_RESULT_RECHECK_STATES.RECHECK_STATUS.eq(ACTIVE))
-            .and(BID_NOTICE_RESULT_RECHECK_STATES.DELETED_AT.isNull)
+            .where(activeState())
             .and(noActiveReservationForState())
-            .and(
-                BID_NOTICE_RESULT_RECHECK_STATES.BID_NOTICE_ID.`in`(
-                    dsl
-                        .select(BID_NOTICES.ID)
-                        .from(BID_NOTICES)
-                        .where(BID_NOTICES.DELETED_AT.isNotNull.or(BID_NOTICES.STATUS.eq(BidNoticeStatus.CANCELLED.name))),
-                ),
-            ).execute()
+            .and(BID_NOTICE_RESULT_RECHECK_STATES.BID_NOTICE_ID.`in`(unavailableNoticeIds()))
+            .execute()
     }
+
+    /** 삭제되거나 취소된 공고다. `idx_bid_notices_unavailable`의 조건과 같아야 공고 표 전체를 읽지 않는다. */
+    internal fun unavailableNoticeIds(): Select<Record1<Long?>> =
+        dsl
+            .select(BID_NOTICES.ID)
+            .from(BID_NOTICES)
+            .where(BID_NOTICES.DELETED_AT.isNotNull.or(BID_NOTICES.STATUS.eq(DSL.inline(BidNoticeStatus.CANCELLED.name))))
 
     private fun candidateNoticeIds(
         currentAt: OffsetDateTime,
@@ -132,14 +135,7 @@ class BidNoticeResultRecheckDueSelector(
         bidNoticeId: Long,
         currentAt: OffsetDateTime,
     ): List<BidNoticeResultDueState> =
-        dsl
-            .selectFrom(BID_NOTICE_RESULT_RECHECK_STATES)
-            .where(BID_NOTICE_RESULT_RECHECK_STATES.BID_NOTICE_ID.eq(bidNoticeId))
-            .and(BID_NOTICE_RESULT_RECHECK_STATES.RECHECK_STATUS.eq(ACTIVE))
-            .and(BID_NOTICE_RESULT_RECHECK_STATES.NEXT_CHECK_AT.le(currentAt))
-            .and(BID_NOTICE_RESULT_RECHECK_STATES.DELETED_AT.isNull)
-            .and(noActiveReservationForState())
-            .orderBy(BID_NOTICE_RESULT_RECHECK_STATES.ID)
+        dueStates(bidNoticeId, currentAt)
             .forUpdate()
             .fetch { state ->
                 BidNoticeResultDueState(
@@ -149,6 +145,24 @@ class BidNoticeResultRecheckDueSelector(
                     baseOpenAt = state.baseOpenAt,
                 )
             }
+
+    /** 한 공고에서 확인할 때가 된 기록이다. 공고마다 부르므로 `idx_bn_result_recheck_active_notice`로 그 공고의 기록만 읽어야 한다. */
+    internal fun dueStates(
+        bidNoticeId: Long,
+        currentAt: OffsetDateTime,
+    ) = dsl
+        .selectFrom(BID_NOTICE_RESULT_RECHECK_STATES)
+        .where(BID_NOTICE_RESULT_RECHECK_STATES.BID_NOTICE_ID.eq(bidNoticeId))
+        .and(activeState())
+        .and(BID_NOTICE_RESULT_RECHECK_STATES.NEXT_CHECK_AT.le(currentAt))
+        .and(noActiveReservationForState())
+        .orderBy(BID_NOTICE_RESULT_RECHECK_STATES.ID)
+
+    /** 상태를 고정값으로 넣어 부분 인덱스를 항상 쓸 수 있게 한다. */
+    private fun activeState(): Condition =
+        BID_NOTICE_RESULT_RECHECK_STATES.RECHECK_STATUS
+            .eq(DSL.inline(ACTIVE))
+            .and(BID_NOTICE_RESULT_RECHECK_STATES.DELETED_AT.isNull)
 
     private fun noActiveReservationForNotice() =
         DSL.notExists(

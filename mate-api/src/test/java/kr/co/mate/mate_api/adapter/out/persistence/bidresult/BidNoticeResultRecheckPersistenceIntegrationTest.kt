@@ -13,6 +13,7 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
+import org.jooq.DSLContext
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.springframework.beans.factory.annotation.Autowired
@@ -34,6 +35,12 @@ class BidNoticeResultRecheckPersistenceIntegrationTest {
 
     @Autowired
     private lateinit var adapter: BidNoticeResultRecheckRunPersistenceAdapter
+
+    @Autowired
+    private lateinit var dueSelector: BidNoticeResultRecheckDueSelector
+
+    @Autowired
+    private lateinit var dsl: DSLContext
 
     @Autowired
     private lateinit var writer: BidNoticeResultRecheckSnapshotWriter
@@ -138,6 +145,34 @@ class BidNoticeResultRecheckPersistenceIntegrationTest {
         assertThat(groups.map { it.bidNoticeId }).containsExactly(earlierNotice, laterNotice)
         assertThat(groups.first().activeBidResultIds).containsExactly(resultId)
         assertThat(groups.first().phase).isEqualTo(BidNoticeResultRecheckPhase.OPENING_RESULT)
+    }
+
+    @Test
+    fun `취소되거나 삭제된 공고의 재확인은 고르지 않고 끝낸다`() {
+        val openNotice = insertNotice("DUE-OPEN")
+        val cancelledNotice = insertNotice("DUE-CANCELLED")
+        val deletedNotice = insertNotice("DUE-DELETED")
+        listOf(openNotice, cancelledNotice, deletedNotice).forEach { insertState(it, NOW.minusMinutes(1)) }
+        jdbcTemplate.update("UPDATE bid_notices SET status = 'CANCELLED' WHERE id = ?", cancelledNotice)
+        jdbcTemplate.update("UPDATE bid_notices SET deleted_at = ? WHERE id = ?", NOW, deletedNotice)
+
+        val groups = adapter.lockAndFindDueGroups(NOW, 10)
+
+        assertThat(groups.map { it.bidNoticeId }).containsExactly(openNotice)
+        assertThat(state(cancelledNotice, "recheck_status")).isEqualTo("COMPLETED")
+        assertThat(state(deletedNotice, "recheck_status")).isEqualTo("COMPLETED")
+    }
+
+    @Test
+    fun `한 공고의 재확인과 취소 공고는 전용 인덱스로 찾는다`() {
+        // 표가 작으면 통째로 읽는 편이 싸므로, 인덱스를 쓸 수 있는 식인지만 본다.
+        jdbcTemplate.execute("SET LOCAL enable_seqscan = off")
+
+        assertThat(dsl.explain(dueSelector.dueStates(1, NOW)).plan()).contains("idx_bn_result_recheck_active_notice")
+        assertThat(dsl.explain(dueSelector.unavailableNoticeIds()).plan()).contains("idx_bid_notices_unavailable")
+        // 상태가 고정값이어야 PostgreSQL이 실행계획을 재사용할 때도 부분 인덱스를 쓴다.
+        assertThat(dueSelector.dueStates(1, NOW).sql).contains("'ACTIVE'")
+        assertThat(dueSelector.unavailableNoticeIds().sql).contains("'CANCELLED'")
     }
 
     @Test
