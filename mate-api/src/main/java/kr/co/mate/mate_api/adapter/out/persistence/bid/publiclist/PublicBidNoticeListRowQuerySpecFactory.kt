@@ -58,6 +58,10 @@ class PublicBidNoticeListRowQuerySpecFactory internal constructor(
     internal fun filtersBaseAmount(query: PublicBidNoticeListRowPageQuery): Boolean =
         query.amountType == PersonalBidNoticeAmountType.BASE_PRICE && (query.amountMin != null || query.amountMax != null)
 
+    /** 분류를 펼치지 않고 공고만 고를 때의 조건이다. 기초금액 범위에는 공고의 분류 가운데 하나라도 들면 된다. */
+    internal fun noticeCondition(query: PublicBidNoticeListRowPageQuery): Condition =
+        condition(query, existingAmountCondition(query, DSL.noCondition()))
+
     /** 공고 단위 기초금액에 범위 조건이 있을 때만 공사 후보를 금액으로 거른다. */
     internal fun constructionCondition(query: PublicBidNoticeListRowPageQuery): Condition =
         condition(query, existingAmountCondition(query, BID_NOTICE_BASE_AMOUNTS.SCOPE.eq(NOTICE_SCOPE)))
