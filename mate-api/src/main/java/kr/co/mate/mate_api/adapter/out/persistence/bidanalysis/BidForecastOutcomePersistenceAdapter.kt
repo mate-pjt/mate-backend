@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bidanalysis
 
+import kr.co.mate.mate_api.adapter.out.persistence.bid.bidNoticeClosingAt
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidForecastOutcomeStorePort
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidNoticeStandingReadModel
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidNoticeStandingReadPort
@@ -7,10 +8,12 @@ import kr.co.mate.mate_api.application.port.out.bid.analysis.DueForecastOutcomeR
 import kr.co.mate.mate_api.application.port.out.bid.analysis.ForecastOutcomeReadModel
 import kr.co.mate.mate_api.application.port.out.bid.analysis.command.BidForecastOutcomeSaveCommand
 import kr.co.mate.mate_api.domain.bidanalysis.forecast.RateForecast
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RATE_FORECASTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_OPENING_ANALYSES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_OPENING_FORECAST_OUTCOMES
 import org.jooq.DSLContext
+import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
 
 /** AI 투찰가를 넣어 본 결과를 개찰 회차마다 한 줄로 저장하고 읽는다. */
@@ -29,9 +32,13 @@ class BidForecastOutcomePersistenceAdapter(
             ).from(BID_OPENING_ANALYSES)
             .join(BID_NOTICE_RATE_FORECASTS)
             .on(isForecastBeforeOpening())
+            .join(BID_NOTICES)
+            .on(BID_NOTICES.ID.eq(BID_OPENING_ANALYSES.BID_NOTICE_ID))
             .leftJoin(BID_OPENING_FORECAST_OUTCOMES)
             .on(isCurrentForecastOutcome())
             .where(isCalculated())
+            // 마감 뒤에 열린 다른 개찰까지 배운 예측은 투찰할 때 볼 수 없던 금액이다.
+            .and(BID_NOTICE_RATE_FORECASTS.LEARNED_UNTIL.le(DSL.coalesce(bidNoticeClosingAt(), BID_OPENING_ANALYSES.OPENED_AT)))
             .and(BID_NOTICE_RATE_FORECASTS.RESERVE_PRICE_RANGE.eq(BID_OPENING_ANALYSES.RESERVE_PRICE_RANGE))
             .and(BID_NOTICE_RATE_FORECASTS.SIMILAR_OPENING_COUNT.ge(RateForecast.MINIMUM_SIMILAR_OPENINGS))
             .and(BID_OPENING_FORECAST_OUTCOMES.BID_RESULT_ID.isNull)

@@ -10,8 +10,9 @@ import java.time.temporal.TemporalAdjusters
 /**
  * 지난 개찰을 열린 순서대로 배운다.
  *
- * 어느 개찰을 예측할 때는 그 개찰이 열린 주의 월요일 전까지만 배운 모델을 쓴다. 그래서 지난 개찰의 예측에도 그때 알 수 없던 결과가
- * 섞이지 않고, 한 주의 예측이 실제보다 높았는지 낮았는지를 다음 주부터 바로잡을 수 있다.
+ * 어느 개찰을 예측할 때는 그 개찰이 열린 주의 월요일 전까지만 배운 모델을 쓴다. 그래서 지난 개찰의 예측에도 그 개찰 뒤의 결과가
+ * 섞이지 않고, 한 주의 예측이 실제보다 높았는지 낮았는지를 다음 주부터 바로잡을 수 있다. 투찰을 그 월요일보다 먼저 마감한 개찰은
+ * 마감 뒤의 결과까지 배웠을 수 있어, 예측을 개찰에 넣어 보기 전에 [RateForecast.learnedUntil]로 가려낸다.
  */
 class RateForecastTrainer {
     private val companyCounts = CompanyCountModel.History()
