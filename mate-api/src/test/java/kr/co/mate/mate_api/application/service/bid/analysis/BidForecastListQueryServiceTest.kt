@@ -45,21 +45,30 @@ class BidForecastListQueryServiceTest {
         )
 
     @Test
-    fun `고른 순서대로 공고 하나를 볼 때와 같은 금액을 알려 주고 금액을 계산할 수 없는 공고는 뺀다`() {
+    fun `고른 순서대로 공고 하나를 볼 때와 같은 금액을 알려 준다`() {
         val page = service.getForecasts(ACCOUNT_ID, query(page = 1))
 
-        assertThat(page.items.map { it.bidNoticeId }).containsExactly(3, 1)
+        assertThat(page.items.map { it.bidNoticeId }).containsExactly(3, 2, 1)
         assertThat(listOf(page.page, page.size, page.totalElements, page.totalPages)).containsExactly(1, 20, 41, 3)
         val item = page.items.last()
+        val forecast = requireNotNull(item.forecast)
         val noticeService = BidForecastQueryService(reader, BidNoticeUserPublicationGuard { true })
         val detail = requireNotNull(noticeService.getForecast(ACCOUNT_ID, 1).detail)
-        assertThat(item.recommended).isEqualTo(detail.recommended)
-        assertThat(item.baseAmount).isEqualByComparingTo("100000000")
+        assertThat(forecast.recommended).isEqualTo(detail.recommended)
+        assertThat(forecast.baseAmount).isEqualByComparingTo("100000000")
         assertThat(item.noticeName).isEqualTo("합성 공고 1")
         assertThat(item.agencyName).isEqualTo("합성시")
         assertThat(item.closesAt).isEqualTo(CLOSES_AT)
-        assertThat(item.expectedCompanyCount).isEqualTo(49)
-        assertThat(listOf(item.expectedCompanyCountLow, item.expectedCompanyCountHigh)).containsExactly(20, 120)
+        assertThat(forecast.expectedCompanyCount).isEqualTo(49)
+        assertThat(listOf(forecast.expectedCompanyCountLow, forecast.expectedCompanyCountHigh)).containsExactly(20, 120)
+    }
+
+    @Test
+    fun `예측한 뒤에 조건이 바뀌어 금액을 계산할 수 없는 공고도 남겨 전체 건수와 쪽이 맞게 한다`() {
+        val page = service.getForecasts(ACCOUNT_ID, query(size = 3))
+
+        assertThat(page.items).hasSize(3)
+        assertThat(page.items.filter { it.forecast == null }.map { it.noticeName }).containsExactly("합성 공고 2")
     }
 
     @Test

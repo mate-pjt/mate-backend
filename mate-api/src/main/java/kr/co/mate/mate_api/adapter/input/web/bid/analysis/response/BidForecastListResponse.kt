@@ -8,19 +8,23 @@ import java.time.OffsetDateTime
 
 /** AI 투찰가가 나온 공고 한 쪽이다. */
 data class BidForecastListResponse(
-    val forecasts: List<Item>,
+    val notices: List<Notice>,
     val page: Int,
     val size: Int,
     val totalElements: Int,
     val totalPages: Int,
     val hasNext: Boolean,
 ) {
-    data class Item(
+    data class Notice(
         val bidNoticeId: Long,
         val noticeName: String,
         val bidType: BidType,
         val agencyName: String?,
         val closesAt: OffsetDateTime,
+        val forecast: Forecast?,
+    )
+
+    data class Forecast(
         val baseAmount: BigDecimal,
         val recommended: BidForecastResponse.Bid,
         val expectedCompanyCount: Int,
@@ -36,15 +40,13 @@ data class BidForecastListResponse(
  * @return 같은 값을 담은 응답
  */
 fun BidOpeningPageResult<BidForecastListItemResult>.toForecastListResponse() =
-    BidForecastListResponse(items.map { it.toItem() }, page, size, totalElements, totalPages, hasNext)
+    BidForecastListResponse(items.map { it.toNotice() }, page, size, totalElements, totalPages, hasNext)
 
-private fun BidForecastListItemResult.toItem() =
-    BidForecastListResponse.Item(
-        bidNoticeId = bidNoticeId,
-        noticeName = noticeName,
-        bidType = bidType,
-        agencyName = agencyName,
-        closesAt = closesAt,
+private fun BidForecastListItemResult.toNotice() =
+    BidForecastListResponse.Notice(bidNoticeId, noticeName, bidType, agencyName, closesAt, forecast?.toForecast())
+
+private fun BidForecastListItemResult.Forecast.toForecast() =
+    BidForecastListResponse.Forecast(
         baseAmount = baseAmount,
         recommended = recommended.toBid(),
         expectedCompanyCount = expectedCompanyCount,

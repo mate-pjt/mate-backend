@@ -7,12 +7,11 @@ import java.time.OffsetDateTime
 /** AI 투찰가가 나온 공고를 찾는다. */
 fun interface BidForecastListQueryUseCase {
     /**
-     * 아직 마감하지 않았고 AI 투찰가를 보여 줄 수 있는 공고를 한 쪽씩 돌려준다. 투찰을 시작하기 전인 공고도 들어 있다.
+     * 아직 마감하지 않았고 믿을 만한 예측이 있는 공고를 한 쪽씩 돌려준다. 투찰을 시작하기 전인 공고도 들어 있다.
      *
      * @param accountId 로그인한 계정 ID. 추천하는 금액은 공고 하나를 조회할 때와 같다.
      * @param query 고를 조건, 순서, 쪽
-     * @return 조건에 맞는 공고 한 쪽. 예측한 뒤에 금액 조건이 바뀌어 투찰금액을 계산할 수 없게 된 공고는 빠지므로
-     * 항목이 쪽 크기보다 적을 수 있다. 전체 건수에는 그런 공고도 들어 있다.
+     * @return 조건에 맞는 공고 한 쪽. 예측한 뒤에 금액 조건이 바뀐 공고도 금액 없이 들어 있어, 전체 건수와 쪽이 언제나 맞는다.
      * @throws kr.co.mate.mate_api.global.exception.MateException 검색어가 100자를 넘거나 쪽이 범위를 벗어난 경우
      */
     fun getForecasts(
@@ -53,10 +52,15 @@ data class BidForecastListItemResult(
     /** 수요기관. 수요기관을 모르면 공고기관이고, 둘 다 모르면 null이다. */
     val agencyName: String?,
     val closesAt: OffsetDateTime,
-    val baseAmount: BigDecimal,
-    val recommended: BidForecastResult.Bid,
-    val expectedCompanyCount: Int,
-    /** 실제 참여 수가 열에 여덟 번 들어오는 범위 */
-    val expectedCompanyCountLow: Int,
-    val expectedCompanyCountHigh: Int,
-)
+    /** 예측한 뒤에 기초금액이나 낙찰하한율 같은 조건이 바뀌어 지금은 투찰금액을 계산할 수 없으면 null이다. */
+    val forecast: Forecast?,
+) {
+    data class Forecast(
+        val baseAmount: BigDecimal,
+        val recommended: BidForecastResult.Bid,
+        val expectedCompanyCount: Int,
+        /** 실제 참여 수가 열에 여덟 번 들어오는 범위 */
+        val expectedCompanyCountLow: Int,
+        val expectedCompanyCountHigh: Int,
+    )
+}

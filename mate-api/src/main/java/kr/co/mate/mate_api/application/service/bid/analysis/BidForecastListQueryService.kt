@@ -42,17 +42,21 @@ class BidForecastListQueryService(
                 BidForecastNoticePageQuery(OffsetDateTime.now(clock), query.bidType, keyword, filter, query.sort, query.page, query.size),
             )
         val readings = reader.findAll(accountId, found.notices.map { it.bidNoticeId })
-        val items = found.notices.mapNotNull { notice -> (readings[notice.bidNoticeId] as? BidForecastReading.Available)?.toItem(notice) }
-        return BidOpeningPageResult(items, query.page, query.size, found.totalElements)
+        return BidOpeningPageResult(found.notices.map { it.toItem(readings[it.bidNoticeId]) }, query.page, query.size, found.totalElements)
     }
 
-    private fun BidForecastReading.Available.toItem(notice: BidForecastNoticePageReadModel.Notice) =
+    private fun BidForecastNoticePageReadModel.Notice.toItem(reading: BidForecastReading?) =
         BidForecastListItemResult(
-            bidNoticeId = notice.bidNoticeId,
-            noticeName = notice.noticeName,
-            bidType = notice.bidType,
-            agencyName = notice.agencyName,
-            closesAt = notice.closesAt,
+            bidNoticeId = bidNoticeId,
+            noticeName = noticeName,
+            bidType = bidType,
+            agencyName = agencyName,
+            closesAt = closesAt,
+            forecast = (reading as? BidForecastReading.Available)?.toForecast(),
+        )
+
+    private fun BidForecastReading.Available.toForecast() =
+        BidForecastListItemResult.Forecast(
             baseAmount = rule.baseAmount,
             recommended = recommendedBid(),
             expectedCompanyCount = stored.forecast.companyCount,
