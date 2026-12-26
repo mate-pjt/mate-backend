@@ -12,10 +12,14 @@ import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import java.math.BigDecimal
 import java.time.Clock
+import java.time.Instant
 import java.time.OffsetDateTime
+import java.time.ZoneId
 import java.time.ZoneOffset
 
 class BidOpeningAnalysisRefreshServiceTest {
+    private var now = NOW
+
     @Test
     fun `계산한 개찰은 낮은 금액부터 업체와 결과를 같은 순서로 저장한다`() {
         val participants =
@@ -82,27 +86,63 @@ class BidOpeningAnalysisRefreshServiceTest {
         assertThat(store.saved.map { it.opening.bidResultId }).containsExactly(DUE.bidResultId)
     }
 
+    @Test
+    fun `처음과 새벽 4시가 지난 뒤에만 개찰을 모두 확인하고, 평소에는 세 시간 안에 결과가 바뀐 개찰만 확인한다`() {
+        val store = RecordingStore(listOf(DUE))
+        val service = service(store, BidOpeningSample.SOURCE)
+        val nextDawn = OffsetDateTime.parse("2026-12-25T19:00:00Z")
+
+        for (time in listOf(NOW, NOW.plusMinutes(10), nextDawn.minusSeconds(1), nextDawn, nextDawn.plusMinutes(10))) {
+            now = time
+            service.refreshDue()
+        }
+
+        assertThat(store.checkedSince)
+            .containsExactly(null, NOW.minusMinutes(170), nextDawn.minusSeconds(1).minusHours(3), null, nextDawn.minusMinutes(170))
+    }
+
+    @Test
+    fun `계산할 개찰이 한 묶음을 다 채우면 남은 개찰이 없을 때까지 모두 확인한다`() {
+        val store = RecordingStore(List(3_000) { DUE })
+        val service = service(store, BidOpeningSample.SOURCE.copy(aValue = null))
+        service.refreshDue()
+        service.refreshDue()
+        store.due = listOf(DUE)
+        service.refreshDue()
+        service.refreshDue()
+
+        assertThat(store.checkedSince).containsExactly(null, null, null, NOW.minusHours(3))
+    }
+
     private fun service(
         store: BidOpeningAnalysisStorePort,
         source: BidOpeningSourceReadModel,
-    ) = BidOpeningAnalysisRefreshService(store, BidOpeningSample.reader(source), Clock.fixed(NOW.toInstant(), ZoneOffset.UTC))
+    ) = BidOpeningAnalysisRefreshService(store, BidOpeningSample.reader(source), MovingClock())
 
-    private class RecordingStore(
-        private val due: List<DueBidOpeningReadModel>,
+    private inner class RecordingStore(
+        var due: List<DueBidOpeningReadModel>,
     ) : BidOpeningAnalysisStorePort {
         val saved = mutableListOf<BidOpeningAnalysisSaveCommand>()
-        private var withdrawnAt: OffsetDateTime? = null
 
-        override fun clearWithdrawn(now: OffsetDateTime) {
-            withdrawnAt = now
+        /** 실행할 때마다 언제부터 바뀐 개찰을 확인했는지. null이면 모두 확인했다. */
+        val checkedSince = mutableListOf<OffsetDateTime?>()
+
+        override fun clearWithdrawn(
+            now: OffsetDateTime,
+            changedSince: OffsetDateTime?,
+        ) {
+            assertThat(now).isEqualTo(this@BidOpeningAnalysisRefreshServiceTest.now)
+            checkedSince += changedSince
         }
 
         override fun findDue(
             now: OffsetDateTime,
+            changedSince: OffsetDateTime?,
             limit: Int,
         ): List<DueBidOpeningReadModel> {
-            // 볼 수 없게 된 회차를 먼저 비우고, 지금까지 열린 개찰만 찾는다.
-            assertThat(listOf(now, withdrawnAt)).containsOnly(NOW)
+            // 볼 수 없게 된 회차를 먼저 비우고, 같은 범위에서 지금까지 열린 개찰만 찾는다.
+            assertThat(now).isEqualTo(this@BidOpeningAnalysisRefreshServiceTest.now)
+            assertThat(changedSince).isEqualTo(checkedSince.last())
             return due.take(limit)
         }
 
@@ -110,6 +150,14 @@ class BidOpeningAnalysisRefreshServiceTest {
             check(command.opening.bidResultId != FAILING_RESULT_ID) { "저장 실패" }
             saved += command
         }
+    }
+
+    private inner class MovingClock : Clock() {
+        override fun instant(): Instant = now.toInstant()
+
+        override fun getZone(): ZoneId = ZoneOffset.UTC
+
+        override fun withZone(zone: ZoneId): Clock = this
     }
 
     private companion object {

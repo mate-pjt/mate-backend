@@ -38,14 +38,15 @@ class BidForecastRefreshService(
 
     override fun refresh(): BidForecastRefreshResult {
         val now = OffsetDateTime.now(clock)
-        val isOld = trainedAt?.let { it <= now.minusDays(TRAINED_DAYS) } ?: true
+        val isOld = trainedAt?.toDailyWorkDate() != now.toDailyWorkDate()
         val backtestCount = if (isOld && !isAnalyzingPastOpenings(now)) train(now) else 0
         val dueNotices = trainedAt?.let { source.findDueNotices(now, generatedBefore = it) }.orEmpty()
         return BidForecastRefreshResult(backtestCount, forecastCount = dueNotices.chunked(PAGE_SIZE).sumOf { forecast(it) })
     }
 
     /** 처음 배포한 뒤 지난 개찰을 계산하는 동안에는 기다린다. 이때 배우면 모자란 자료로 만든 예측이 끝난 공고에 그대로 남는다. */
-    private fun isAnalyzingPastOpenings(now: OffsetDateTime): Boolean = openings.findDue(now, MAX_WAITING).size == MAX_WAITING
+    private fun isAnalyzingPastOpenings(now: OffsetDateTime): Boolean =
+        openings.findDue(now, changedSince = null, MAX_WAITING).size == MAX_WAITING
 
     /** @return 채운 예측 수 */
     private fun train(now: OffsetDateTime): Int {
@@ -120,7 +121,6 @@ class BidForecastRefreshService(
 
     private companion object {
         const val PAGE_SIZE = 500
-        const val TRAINED_DAYS = 1L
 
         /** 발주 방식과 업체의 투찰 습관은 바뀌므로 반년보다 오래된 개찰은 배우지 않는다. */
         const val LEARNED_DAYS = 180L

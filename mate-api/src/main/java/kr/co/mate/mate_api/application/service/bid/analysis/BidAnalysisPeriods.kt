@@ -36,3 +36,6 @@ internal fun BidOpeningPeriodReadModel?.toDates(
     (this?.firstOpenedAt ?: filter.openedFrom).toKoreanDate() to (this?.lastOpenedAt ?: OffsetDateTime.now(clock)).toKoreanDate()
 
 internal fun OffsetDateTime.toKoreanDate(): LocalDate = atZoneSameInstant(KOREA).toLocalDate()
+
+/** 지난 자료를 모두 읽는 일을 하루에 한 번만 하려고 세는 날짜다. 쓰는 사람이 적은 새벽 4시(한국 시각)에 바뀐다. */
+internal fun OffsetDateTime.toDailyWorkDate(): LocalDate = minusHours(4).toKoreanDate()

@@ -14,6 +14,7 @@ import kr.co.mate.mate_api.global.logging.AppLog
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import java.time.Clock
+import java.time.LocalDate
 import java.time.OffsetDateTime
 
 /** 계산할 차례인 개찰을 읽어 공고 상세와 같은 방법으로 계산하고 저장한다. */
@@ -23,13 +24,22 @@ class BidOpeningAnalysisRefreshService(
     private val reader: BidOpeningAnalysisReader,
     private val clock: Clock,
 ) : BidOpeningAnalysisRefreshUseCase {
+    /** 모든 개찰을 확인한 날. 저장하지 않으므로 서버를 다시 켜면 처음에 한 번 모두 확인한다. */
+    @Volatile
+    private var allCheckedOn: LocalDate? = null
+
     override fun refreshDue(): Int {
         val now = OffsetDateTime.now(clock)
-        store.clearWithdrawn(now)
-        return store.findDue(now, BATCH_SIZE).count { refresh(it, now) }
+        val today = now.toDailyWorkDate()
+        val changedSince = if (allCheckedOn == today) now.minusHours(CHANGED_HOURS) else null
+        store.clearWithdrawn(now, changedSince)
+        val openings = store.findDue(now, changedSince, BATCH_SIZE)
+        // 한 묶음을 다 채웠으면 아직 남은 개찰이 있을 수 있어 다음에도 모두 확인한다.
+        if (openings.size < BATCH_SIZE) allCheckedOn = today
+        return openings.count { refresh(it, now) }
     }
 
-    /** 실패한 회차는 저장하지 않아 다음 실행에서 다시 고른다. 하나 때문에 나머지 회차가 밀리지 않게 여기서 멈춘다. */
+    /** 실패한 회차는 저장하지 않아 다음에 확인할 때 다시 고른다. 하나 때문에 나머지 회차가 밀리지 않게 여기서 멈춘다. */
     private fun refresh(
         opening: DueBidOpeningReadModel,
         analyzedAt: OffsetDateTime,
@@ -83,6 +93,9 @@ class BidOpeningAnalysisRefreshService(
     private companion object {
         /** 한 번에 몇 분 안에 끝나는 양이다. 처음 배포한 뒤에는 이만큼씩 나눠 지난 개찰을 채운다. */
         const val BATCH_SIZE = 3_000
+
+        /** 참여 업체와 예비가격은 개찰 결과보다 30분쯤 늦게 저장되기도 하므로 넉넉히 거슬러 본다. */
+        const val CHANGED_HOURS = 3L
         private val log = LoggerFactory.getLogger(BidOpeningAnalysisRefreshService::class.java)
     }
 }

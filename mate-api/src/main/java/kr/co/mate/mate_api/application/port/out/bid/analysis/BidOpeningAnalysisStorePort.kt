@@ -14,8 +14,12 @@ interface BidOpeningAnalysisStorePort {
      * 회차에 딸린 AI 투찰가 채점이 남고, 결과가 다시 공개되면 [findDue]가 그 회차를 다시 고른다.
      *
      * @param now 이 시각까지 열린 개찰만 그대로 둔다.
+     * @param changedSince 개찰 결과가 이때부터 바뀐 회차만 확인한다. null이면 모두 확인한다.
      */
-    fun clearWithdrawn(now: OffsetDateTime)
+    fun clearWithdrawn(
+        now: OffsetDateTime,
+        changedSince: OffsetDateTime?,
+    )
 
     /**
      * 공개된 공고의 개찰 중 계산할 차례인 회차를 최근 개찰부터 찾는다.
@@ -24,11 +28,13 @@ interface BidOpeningAnalysisStorePort {
      * 기초금액처럼 계산에 쓰는 자료가 하나라도 바뀌면 다시 고른다. 재입찰 때문에 미리 만들어 둔 회차는 결과가 나온 뒤에 고른다.
      *
      * @param now 이 시각까지 열린 개찰만 찾는다.
+     * @param changedSince 개찰 결과가 이때부터 바뀐 회차만 찾는다. null이면 모두 찾는데, 지난 자료를 다 읽으므로 드물게만 쓴다.
      * @param limit 최대 회차 수
      * @return 계산할 회차. 없으면 빈 목록
      */
     fun findDue(
         now: OffsetDateTime,
+        changedSince: OffsetDateTime?,
         limit: Int,
     ): List<DueBidOpeningReadModel>
 

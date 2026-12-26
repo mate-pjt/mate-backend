@@ -56,19 +56,20 @@ class BidForecastRefreshServiceTest {
     }
 
     @Test
-    fun `하루 동안은 배운 것으로 새 공고만 예측하고 하루가 지나면 다시 배워 모두 고친다`() {
+    fun `새벽 4시까지는 배운 것으로 새 공고만 예측하고 4시가 지나면 다시 배워 모두 고친다`() {
         val service = service()
         source.openings += openings(weeks = 4)
         openNotices(1L..1L)
         service.refresh()
 
         openNotices(2L..2L)
-        now = now.plusMinutes(10)
+        val nextDawn = now.plusHours(4)
+        now = nextDawn.minusSeconds(1)
         assertThat(service.refresh()).isEqualTo(BidForecastRefreshResult(backtestCount = 0, forecastCount = 1))
         assertThat(saved.last().bidNoticeId).isEqualTo(2)
         assertThat(source.openedFrom).hasSize(1)
 
-        now = now.plusDays(1)
+        now = nextDawn
         assertThat(service.refresh().forecastCount).isEqualTo(2)
         assertThat(source.openedFrom).hasSize(2)
     }
@@ -243,12 +244,19 @@ class BidForecastRefreshServiceTest {
     }
 
     private inner class WaitingOpenings : BidOpeningAnalysisStorePort {
-        override fun clearWithdrawn(now: OffsetDateTime) = error("개찰을 비우지 않는다")
+        override fun clearWithdrawn(
+            now: OffsetDateTime,
+            changedSince: OffsetDateTime?,
+        ) = error("개찰을 비우지 않는다")
 
         override fun findDue(
             now: OffsetDateTime,
+            changedSince: OffsetDateTime?,
             limit: Int,
-        ): List<DueBidOpeningReadModel> = List(waitingCount.coerceAtMost(limit)) { WAITING }
+        ): List<DueBidOpeningReadModel> {
+            assertThat(changedSince).isNull()
+            return List(waitingCount.coerceAtMost(limit)) { WAITING }
+        }
 
         override fun save(command: BidOpeningAnalysisSaveCommand) = error("개찰을 저장하지 않는다")
     }

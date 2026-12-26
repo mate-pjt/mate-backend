@@ -22,7 +22,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.REGIONS
 import org.jooq.Condition
 import org.jooq.DSLContext
 import org.jooq.Field
-import org.jooq.Record3
+import org.jooq.Record2
 import org.jooq.Table
 import org.jooq.TableField
 import org.jooq.impl.DSL
@@ -39,7 +39,10 @@ import java.time.OffsetDateTime
 class BidOpeningAnalysisStorePersistenceAdapter(
     private val dsl: DSLContext,
 ) : BidOpeningAnalysisStorePort {
-    override fun clearWithdrawn(now: OffsetDateTime) {
+    override fun clearWithdrawn(
+        now: OffsetDateTime,
+        changedSince: OffsetDateTime?,
+    ) {
         val row = dsl.newRecord(BID_OPENING_ANALYSES)
         row.status = BidOpeningAnalysisStatus.PARTICIPANT_MISSING.name
         row.companyCount = 0
@@ -51,7 +54,11 @@ class BidOpeningAnalysisStorePersistenceAdapter(
             .update(BID_OPENING_ANALYSES)
             .set(row)
             .where(BID_OPENING_ANALYSES.COMPANY_COUNT.gt(0))
-            .andNotExists(
+            .and(
+                BID_OPENING_ANALYSES.BID_RESULT_ID.`in`(
+                    DSL.select(BID_NOTICE_RESULTS.ID).from(BID_NOTICE_RESULTS).where(isChangedSince(changedSince)),
+                ),
+            ).andNotExists(
                 DSL
                     .selectOne()
                     .from(BID_NOTICE_RESULTS)
@@ -69,13 +76,28 @@ class BidOpeningAnalysisStorePersistenceAdapter(
             .and(BID_NOTICES.DELETED_AT.isNull)
             .and(OPENED_AT.le(now))
 
+    private fun isChangedSince(changedSince: OffsetDateTime?): Condition =
+        changedSince?.let { BID_NOTICE_RESULTS.UPDATED_AT.ge(it) } ?: DSL.noCondition()
+
     override fun findDue(
         now: OffsetDateTime,
+        changedSince: OffsetDateTime?,
         limit: Int,
     ): List<DueBidOpeningReadModel> {
-        val results = latestUpdates(BID_NOTICE_RESULT_SOURCE_STATES.BID_RESULT_ID, BID_NOTICE_RESULT_SOURCE_STATES.UPDATED_AT)
-        val baseAmounts = latestUpdates(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID, BID_NOTICE_BASE_AMOUNTS.UPDATED_AT)
-        val aValueComponents = latestUpdates(BID_NOTICE_A_VALUE_COMPONENTS.A_VALUE_ID, BID_NOTICE_A_VALUE_COMPONENTS.UPDATED_AT)
+        val results =
+            latestUpdates(
+                BID_NOTICE_RESULT_SOURCE_STATES.UPDATED_AT,
+                BID_NOTICE_RESULT_SOURCE_STATES.BID_RESULT_ID.eq(BID_NOTICE_RESULTS.ID),
+                BID_NOTICE_RESULT_SOURCE_STATES.DELETED_AT.isNull,
+            )
+        val baseAmounts =
+            latestUpdates(
+                BID_NOTICE_BASE_AMOUNTS.UPDATED_AT,
+                BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID.eq(BID_NOTICES.ID),
+                BID_NOTICE_BASE_AMOUNTS.DELETED_AT.isNull,
+            )
+        val aValueComponents =
+            latestUpdates(BID_NOTICE_A_VALUE_COMPONENTS.UPDATED_AT, BID_NOTICE_A_VALUE_COMPONENTS.A_VALUE_ID.eq(BID_NOTICE_A_VALUES.ID))
         val sourceUpdatedAt =
             DSL.greatest(
                 BID_NOTICES.UPDATED_AT,
@@ -107,17 +129,15 @@ class BidOpeningAnalysisStorePersistenceAdapter(
             .on(BID_NOTICES.ID.eq(BID_NOTICE_RESULTS.BID_NOTICE_ID))
             .join(BID_NOTICE_USER_PUBLICATIONS)
             .on(BID_NOTICE_USER_PUBLICATIONS.BID_NOTICE_ID.eq(BID_NOTICES.ID))
-            .leftJoin(results)
-            .on(BID_NOTICE_RESULTS.ID.eq(results.field(BID_NOTICE_RESULT_SOURCE_STATES.BID_RESULT_ID)))
             .leftJoin(BID_NOTICE_A_VALUES)
             .on(BID_NOTICE_A_VALUES.BID_NOTICE_ID.eq(BID_NOTICES.ID))
-            .leftJoin(aValueComponents)
-            .on(BID_NOTICE_A_VALUES.ID.eq(aValueComponents.field(BID_NOTICE_A_VALUE_COMPONENTS.A_VALUE_ID)))
-            .leftJoin(baseAmounts)
-            .on(BID_NOTICES.ID.eq(baseAmounts.field(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID)))
+            .crossJoin(results)
+            .crossJoin(aValueComponents)
+            .crossJoin(baseAmounts)
             .leftJoin(BID_OPENING_ANALYSES)
             .on(BID_OPENING_ANALYSES.BID_RESULT_ID.eq(BID_NOTICE_RESULTS.ID))
             .where(isOpened(now))
+            .and(isChangedSince(changedSince))
             .and(agencyName.isNotNull)
             // 아직 계산하지 않은 회차는 버전이 NULL이라 여기에 든다.
             .and(BID_OPENING_ANALYSES.SOURCE_VERSION.isDistinctFrom(sourceVersion))
@@ -163,17 +183,23 @@ class BidOpeningAnalysisStorePersistenceAdapter(
         return DSL.`when`(BID_NOTICE_RESULTS.PLANNED_PRICE_PURE_CONSTRUCTION_COST.gt(BigDecimal.ZERO).or(hasBaseCost), 1).otherwise(0)
     }
 
-    /** 원본 표에서 [key]가 같은 행들의 가장 최근에 바뀐 시각과, 버전을 모두 더한 값을 구한다. */
+    /**
+     * 원본 표에서 그 회차에 딸린 행들의 가장 최근에 바뀐 시각과, 버전을 모두 더한 값을 구한다. 행이 없으면 둘 다 NULL인 한 줄이다.
+     *
+     * 표를 통째로 묶지 않고 회차마다 색인으로 찾아, 방금 바뀐 회차만 볼 때는 그만큼만 읽는다.
+     */
     private fun latestUpdates(
-        key: TableField<*, Long?>,
         updatedAt: TableField<*, OffsetDateTime?>,
-    ): Table<Record3<Long?, OffsetDateTime?, BigDecimal?>> {
-        val source = requireNotNull(key.table)
-        return dsl
-            .select(key, DSL.max(updatedAt).`as`(updatedAt), DSL.sum(versionOf(updatedAt)).`as`(BID_OPENING_ANALYSES.SOURCE_VERSION))
-            .from(source)
-            .groupBy(key)
-            .asTable("latest_${source.name}")
+        vararg isOfOpening: Condition,
+    ): Table<Record2<OffsetDateTime?, BigDecimal?>> {
+        val source = requireNotNull(updatedAt.table)
+        return DSL.lateral(
+            DSL
+                .select(DSL.max(updatedAt).`as`(updatedAt), DSL.sum(versionOf(updatedAt)).`as`(BID_OPENING_ANALYSES.SOURCE_VERSION))
+                .from(source)
+                .where(*isOfOpening)
+                .asTable("latest_${source.name}"),
+        )
     }
 
     /** 참가 지역이 모두 한 시도 안이면 그 시도 이름이다. 어느 지역인지 알아내지 못한 항목이 섞여 있으면 한 시도라고 보지 않는다. */
