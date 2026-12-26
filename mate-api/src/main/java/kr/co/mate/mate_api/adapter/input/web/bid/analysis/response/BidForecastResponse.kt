@@ -76,7 +76,7 @@ private fun BidForecastResult.Detail.toForecast() =
         topZones = topZones.mapIndexed { index, top -> top.toTopZone(rank = index + 1) },
     )
 
-private fun BidForecastResult.Bid.toBid() =
+internal fun BidForecastResult.Bid.toBid() =
     BidForecastResponse.Bid(rate, bidAmount, firstPlaceProbability, averageMultiple, belowMinimumProbability)
 
 private fun BidForecastResult.TopZone.toTopZone(rank: Int) =
