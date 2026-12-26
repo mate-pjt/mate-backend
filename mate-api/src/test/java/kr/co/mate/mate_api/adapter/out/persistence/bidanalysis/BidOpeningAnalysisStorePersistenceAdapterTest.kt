@@ -58,6 +58,30 @@ class BidOpeningAnalysisStorePersistenceAdapterTest {
     }
 
     @Test
+    fun `언제부터 바뀐 개찰만 볼지 정하면 그 전에 바뀐 회차는 찾지도 비우지도 않는다`() {
+        val old = insertOpening(openedAt = OPENED_AT).bidResultId
+        val changed = insertOpening(openedAt = OPENED_AT).bidResultId
+        val changedAt = OPENED_AT.plusHours(1)
+        jdbc.update("UPDATE bid_notice_results SET updated_at = ? WHERE id = ?", changedAt, changed)
+
+        assertThat(findDue(changedSince = changedAt).map { it.bidResultId }).containsExactly(changed)
+        assertThat(findDue(changedSince = changedAt.plusSeconds(1))).isEmpty()
+        // 지난번에 실패한 회차는 결과가 언제 바뀌었든 함께 찾는다. 모두 확인할 때 그 회차만 찾지는 않는다.
+        assertThat(
+            findDue(changedSince = changedAt.plusSeconds(1), retryResultIds = setOf(old)).map { it.bidResultId },
+        ).containsExactly(old)
+        assertThat(findDue(retryResultIds = setOf(old)).map { it.bidResultId }).containsExactly(changed, old)
+
+        findDue().forEach { port.save(commandOf(it)) }
+        jdbc.update("UPDATE bid_notice_results SET result_status = 'NOT_PUBLISHED'")
+        port.clearWithdrawn(OPENED_AT, changedSince = changedAt)
+        assertThat(storedCalculations()[changed]).isEqualTo(CLEARED)
+        assertThat(storedCalculations()[old]).startsWith("AVAILABLE")
+        port.clearWithdrawn(OPENED_AT, changedSince = null)
+        assertThat(storedCalculations()[old]).isEqualTo(CLEARED)
+    }
+
+    @Test
     fun `발주기관은 수요기관을 먼저 쓰고, 한 시도 업체만 참가할 수 있을 때만 시도를 알려 준다`() {
         val opening = insertOpening(openedAt = OPENED_AT, demandAgency = "합성시 교육청")
         insertRegion(opening.bidNoticeId, regionId = DAEJEON, order = 1)
@@ -185,10 +209,10 @@ class BidOpeningAnalysisStorePersistenceAdapterTest {
             jdbc.update("UPDATE $table SET $withdraw WHERE id = ?", id)
             // 참조 검사를 꺼 두면 회차를 지워도 딸린 채점이 남으므로, 비우는 동안만 켠다.
             jdbc.execute("SET LOCAL session_replication_role = origin")
-            port.clearWithdrawn(OPENED_AT)
+            port.clearWithdrawn(OPENED_AT, changedSince = null)
             jdbc.execute("SET LOCAL session_replication_role = replica")
             assertThat(storedCalculations()[other.bidResultId]).isEqualTo(calculated[other.bidResultId])
-            assertThat(storedCalculations()[opening.bidResultId]).isEqualTo("PARTICIPANT_MISSING 0 {} 0")
+            assertThat(storedCalculations()[opening.bidResultId]).isEqualTo(CLEARED)
             assertThat(jdbc.queryForObject("SELECT count(*) FROM bid_opening_forecast_outcomes", Int::class.java)).isEqualTo(1)
             assertThat(findDue()).isEmpty()
 
@@ -305,7 +329,11 @@ class BidOpeningAnalysisStorePersistenceAdapterTest {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM bid_opening_bidders", Int::class.java)).isEqualTo(12_000)
     }
 
-    private fun findDue(limit: Int = 10) = port.findDue(OPENED_AT, limit)
+    private fun findDue(
+        limit: Int = 10,
+        changedSince: OffsetDateTime? = null,
+        retryResultIds: Set<Long> = emptySet(),
+    ) = port.findDue(OPENED_AT, changedSince, retryResultIds, limit)
 
     /** 회차마다 저장한 상태, 업체 수, 참여 업체와 값이 있는 계산 열의 수 */
     private fun storedCalculations(): Map<Long, String> =
@@ -438,6 +466,9 @@ class BidOpeningAnalysisStorePersistenceAdapterTest {
         const val DAEJEON = 12L
         const val CHUNGNAM = 18L
         const val BUSINESS_NUMBER = "9990000001"
+
+        /** 비운 회차의 [storedCalculations] */
+        const val CLEARED = "PARTICIPANT_MISSING 0 {} 0"
         private val OPENED_AT = OffsetDateTime.parse("2026-12-20T02:00:00Z")
         private val ANALYZED_AT = OffsetDateTime.parse("2026-12-21T02:00:00Z")
 

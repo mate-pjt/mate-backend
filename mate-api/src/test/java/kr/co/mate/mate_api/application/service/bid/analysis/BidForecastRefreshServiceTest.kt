@@ -2,14 +2,11 @@ package kr.co.mate.mate_api.application.service.bid.analysis
 
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidForecastRefreshResult
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidForecastSourcePort
-import kr.co.mate.mate_api.application.port.out.bid.analysis.BidOpeningAnalysisStorePort
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidPriceConditionReadModel
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidPriceConditionReadModel.BaseAmount
-import kr.co.mate.mate_api.application.port.out.bid.analysis.DueBidOpeningReadModel
 import kr.co.mate.mate_api.application.port.out.bid.analysis.ForecastNoticeReadModel
 import kr.co.mate.mate_api.application.port.out.bid.analysis.ForecastOpeningReadModel
 import kr.co.mate.mate_api.application.port.out.bid.analysis.command.BidForecastSaveCommand
-import kr.co.mate.mate_api.application.port.out.bid.analysis.command.BidOpeningAnalysisSaveCommand
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bidanalysis.forecast.ForecastSample
 import kr.co.mate.mate_api.domain.bidanalysis.forecast.ForecastSample.CASE
@@ -28,7 +25,7 @@ class BidForecastRefreshServiceTest {
     private val source = FakeSource()
     private val conditions = mutableMapOf<Long, BidPriceConditionReadModel>()
     private var whenConditionsRead = {}
-    private var waitingCount = 0
+    private var isAllChecked = true
     private var now = MONDAY.atOffset(ZoneOffset.UTC).plusDays(28)
 
     @Test
@@ -56,45 +53,46 @@ class BidForecastRefreshServiceTest {
     }
 
     @Test
-    fun `하루 동안은 배운 것으로 새 공고만 예측하고 하루가 지나면 다시 배워 모두 고친다`() {
+    fun `새벽 4시까지는 배운 것으로 새 공고만 예측하고 4시가 지나면 다시 배워 모두 고친다`() {
         val service = service()
         source.openings += openings(weeks = 4)
         openNotices(1L..1L)
         service.refresh()
 
         openNotices(2L..2L)
-        now = now.plusMinutes(10)
+        val nextDawn = now.plusHours(4)
+        now = nextDawn.minusSeconds(1)
         assertThat(service.refresh()).isEqualTo(BidForecastRefreshResult(backtestCount = 0, forecastCount = 1))
         assertThat(saved.last().bidNoticeId).isEqualTo(2)
         assertThat(source.openedFrom).hasSize(1)
 
-        now = now.plusDays(1)
+        now = nextDawn
         assertThat(service.refresh().forecastCount).isEqualTo(2)
         assertThat(source.openedFrom).hasSize(2)
     }
 
     @Test
-    fun `지난 개찰을 아직 많이 계산하지 못했으면 배우지 않고 기다린다`() {
+    fun `지난 개찰을 모두 계산하지 못했으면 배우지 않고 기다린다`() {
         val service = service()
         source.openings += openings(weeks = 4)
         openNotices(1L..1L)
-        waitingCount = 500
+        isAllChecked = false
 
         assertThat(service.refresh()).isEqualTo(BidForecastRefreshResult(0, 0))
         assertThat(source.openedFrom).isEmpty()
 
-        waitingCount = 499
+        isAllChecked = true
         assertThat(service.refresh().forecastCount).isEqualTo(1)
     }
 
     @Test
-    fun `다시 배울 때가 됐어도 계산할 개찰이 밀려 있으면 전에 배운 것으로 새 공고를 예측한다`() {
+    fun `다시 배울 때가 됐어도 지난 개찰을 모두 계산하기 전에는 전에 배운 것으로 새 공고를 예측한다`() {
         val service = service()
         source.openings += openings(weeks = 4)
         service.refresh()
 
         now = now.plusDays(1)
-        waitingCount = 500
+        isAllChecked = false
         openNotices(1L..1L)
 
         assertThat(service.refresh()).isEqualTo(BidForecastRefreshResult(backtestCount = 0, forecastCount = 1))
@@ -163,7 +161,7 @@ class BidForecastRefreshServiceTest {
         BidForecastRefreshService(
             source = source,
             store = { commands -> commands.size.also { saved += commands } },
-            openings = WaitingOpenings(),
+            openings = { isAllChecked },
             conditions =
                 BidPriceConditionReader { ids ->
                     whenConditionsRead()
@@ -242,17 +240,6 @@ class BidForecastRefreshServiceTest {
         }
     }
 
-    private inner class WaitingOpenings : BidOpeningAnalysisStorePort {
-        override fun clearWithdrawn(now: OffsetDateTime) = error("개찰을 비우지 않는다")
-
-        override fun findDue(
-            now: OffsetDateTime,
-            limit: Int,
-        ): List<DueBidOpeningReadModel> = List(waitingCount.coerceAtMost(limit)) { WAITING }
-
-        override fun save(command: BidOpeningAnalysisSaveCommand) = error("개찰을 저장하지 않는다")
-    }
-
     private inner class MovingClock : Clock() {
         override fun instant(): Instant = now.toInstant()
 
@@ -279,17 +266,6 @@ class BidForecastRefreshServiceTest {
                 lowerLimitRate = CASE.lowerLimitRate.toBigDecimal(),
                 aValue = BigDecimal.ONE,
                 baseAmounts = listOf(BASE_AMOUNT),
-            )
-        private val WAITING =
-            DueBidOpeningReadModel(
-                bidNoticeId = 1,
-                bidResultId = 1,
-                bidType = BidType.CONSTRUCTION,
-                agencyName = "합성시",
-                openedAt = MONDAY.atOffset(ZoneOffset.UTC),
-                regionName = null,
-                sourceUpdatedAt = MONDAY.atOffset(ZoneOffset.UTC),
-                sourceVersion = BigDecimal.ONE,
             )
     }
 }

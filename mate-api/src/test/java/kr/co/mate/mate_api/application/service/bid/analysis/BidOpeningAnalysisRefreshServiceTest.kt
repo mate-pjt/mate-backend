@@ -12,10 +12,14 @@ import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import java.math.BigDecimal
 import java.time.Clock
+import java.time.Instant
 import java.time.OffsetDateTime
+import java.time.ZoneId
 import java.time.ZoneOffset
 
 class BidOpeningAnalysisRefreshServiceTest {
+    private var now = NOW
+
     @Test
     fun `계산한 개찰은 낮은 금액부터 업체와 결과를 같은 순서로 저장한다`() {
         val participants =
@@ -82,38 +86,141 @@ class BidOpeningAnalysisRefreshServiceTest {
         assertThat(store.saved.map { it.opening.bidResultId }).containsExactly(DUE.bidResultId)
     }
 
+    @Test
+    fun `저장하지 못한 개찰은 결과가 오래전에 바뀌었어도 저장할 때까지 다음에 다시 고른다`() {
+        val store = RecordingStore(listOf(DUE.copy(bidResultId = FAILING_RESULT_ID), DUE))
+        val service = service(store, BidOpeningSample.SOURCE)
+        service.refreshDue()
+        service.refreshDue()
+        store.canSaveAll = true
+        service.refreshDue()
+        service.refreshDue()
+
+        assertThat(store.checkedSince).containsExactly(null, NOW.minusHours(3), NOW.minusHours(3), NOW.minusHours(3))
+        assertThat(store.retried).containsExactly(emptySet(), setOf(FAILING_RESULT_ID), setOf(FAILING_RESULT_ID), emptySet())
+    }
+
+    @Test
+    fun `처음과 새벽 4시가 지난 뒤에만 개찰을 모두 확인하고, 평소에는 세 시간 안에 결과가 바뀐 개찰만 확인한다`() {
+        val store = RecordingStore(listOf(DUE))
+        val service = service(store, BidOpeningSample.SOURCE)
+        val nextDawn = OffsetDateTime.parse("2026-12-25T19:00:00Z")
+
+        for (time in listOf(NOW, NOW.plusMinutes(10), nextDawn.minusSeconds(1), nextDawn, nextDawn.plusMinutes(10))) {
+            now = time
+            service.refreshDue()
+        }
+
+        assertThat(store.checkedSince)
+            .containsExactly(null, NOW.minusMinutes(170), nextDawn.minusSeconds(1).minusHours(3), null, nextDawn.minusMinutes(170))
+    }
+
+    @Test
+    fun `계산할 개찰이 한 묶음을 다 채우면 남은 개찰이 없을 때까지 모두 확인한다`() {
+        val store = RecordingStore(emptyList())
+        val service = service(store, BidOpeningSample.SOURCE.copy(aValue = null))
+
+        for (dueCount in listOf(3_000, 1, 3_000, 1, 1)) {
+            store.due = List(dueCount) { DUE }
+            service.refreshDue()
+        }
+
+        assertThat(store.checkedSince).containsExactly(null, null, NOW.minusHours(3), null, NOW.minusHours(3))
+    }
+
+    @Test
+    fun `모든 개찰을 확인해 계산을 마친 뒤부터 다음 새벽 4시까지만 오늘 다 확인했다고 알려 준다`() {
+        val store = RecordingStore(List(3_000) { DUE })
+        val service = service(store, BidOpeningSample.SOURCE.copy(aValue = null))
+        assertThat(service.isAllCheckedToday()).isFalse()
+
+        service.refreshDue()
+        assertThat(service.isAllCheckedToday()).isFalse()
+
+        store.due = listOf(DUE)
+        store.whenSaved = { assertThat(service.isAllCheckedToday()).isFalse() }
+        service.refreshDue()
+        assertThat(service.isAllCheckedToday()).isTrue()
+
+        now = OffsetDateTime.parse("2026-12-25T18:59:59Z")
+        assertThat(service.isAllCheckedToday()).isTrue()
+        now = now.plusSeconds(1)
+        assertThat(service.isAllCheckedToday()).isFalse()
+    }
+
+    @Test
+    fun `계산에 실패해 다시 할 개찰이 500건 아래로 줄어야 오늘 다 확인했다고 알려 준다`() {
+        val store = RecordingStore(List(500) { DUE.copy(bidResultId = FIRST_FAILING_RESULT_ID + it) })
+        val service = service(store, BidOpeningSample.SOURCE)
+        service.refreshDue()
+        assertThat(service.isAllCheckedToday()).isFalse()
+
+        store.due = store.due.drop(1)
+        service.refreshDue()
+        assertThat(service.isAllCheckedToday()).isTrue()
+        // 기다리는 동안에도 모든 개찰을 다시 확인하지는 않는다.
+        assertThat(store.checkedSince).containsExactly(null, NOW.minusHours(3))
+    }
+
     private fun service(
         store: BidOpeningAnalysisStorePort,
         source: BidOpeningSourceReadModel,
-    ) = BidOpeningAnalysisRefreshService(store, BidOpeningSample.reader(source), Clock.fixed(NOW.toInstant(), ZoneOffset.UTC))
+    ) = BidOpeningAnalysisRefreshService(store, BidOpeningSample.reader(source), MovingClock())
 
-    private class RecordingStore(
-        private val due: List<DueBidOpeningReadModel>,
+    private inner class RecordingStore(
+        var due: List<DueBidOpeningReadModel>,
     ) : BidOpeningAnalysisStorePort {
         val saved = mutableListOf<BidOpeningAnalysisSaveCommand>()
-        private var withdrawnAt: OffsetDateTime? = null
 
-        override fun clearWithdrawn(now: OffsetDateTime) {
-            withdrawnAt = now
+        /** 실행할 때마다 언제부터 바뀐 개찰을 확인했는지. null이면 모두 확인했다. */
+        val checkedSince = mutableListOf<OffsetDateTime?>()
+
+        /** 실행할 때마다 결과가 언제 바뀌었든 함께 찾은 회차 */
+        val retried = mutableListOf<Set<Long>>()
+        var canSaveAll = false
+        var whenSaved = {}
+
+        override fun clearWithdrawn(
+            now: OffsetDateTime,
+            changedSince: OffsetDateTime?,
+        ) {
+            assertThat(now).isEqualTo(this@BidOpeningAnalysisRefreshServiceTest.now)
+            checkedSince += changedSince
         }
 
         override fun findDue(
             now: OffsetDateTime,
+            changedSince: OffsetDateTime?,
+            retryResultIds: Set<Long>,
             limit: Int,
         ): List<DueBidOpeningReadModel> {
-            // 볼 수 없게 된 회차를 먼저 비우고, 지금까지 열린 개찰만 찾는다.
-            assertThat(listOf(now, withdrawnAt)).containsOnly(NOW)
+            // 볼 수 없게 된 회차를 먼저 비우고, 같은 범위에서 지금까지 열린 개찰만 찾는다.
+            assertThat(now).isEqualTo(this@BidOpeningAnalysisRefreshServiceTest.now)
+            assertThat(changedSince).isEqualTo(checkedSince.last())
+            retried += retryResultIds
             return due.take(limit)
         }
 
         override fun save(command: BidOpeningAnalysisSaveCommand) {
-            check(command.opening.bidResultId != FAILING_RESULT_ID) { "저장 실패" }
+            check(canSaveAll || command.opening.bidResultId.let { it != FAILING_RESULT_ID && it < FIRST_FAILING_RESULT_ID }) { "저장 실패" }
             saved += command
+            whenSaved()
         }
+    }
+
+    private inner class MovingClock : Clock() {
+        override fun instant(): Instant = now.toInstant()
+
+        override fun getZone(): ZoneId = ZoneOffset.UTC
+
+        override fun withZone(zone: ZoneId): Clock = this
     }
 
     private companion object {
         const val FAILING_RESULT_ID = 99L
+
+        /** 이 번호부터는 모두 저장에 실패한다. */
+        const val FIRST_FAILING_RESULT_ID = 1_000L
         private val NOW = OffsetDateTime.parse("2026-12-25T00:00:00Z")
         private val DUE =
             DueBidOpeningReadModel(
