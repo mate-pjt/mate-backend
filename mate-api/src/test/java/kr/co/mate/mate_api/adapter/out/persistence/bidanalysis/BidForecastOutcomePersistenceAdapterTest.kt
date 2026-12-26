@@ -82,6 +82,27 @@ class BidForecastOutcomePersistenceAdapterTest {
     }
 
     @Test
+    fun `다시 입찰한 개찰은 첫 마감이 아니라 재입찰 마감까지 배운 예측을 넣어 본다`() {
+        val rebidClosedAt = NOW.minusHours(1)
+        insertClosedOpening(id = 1, closedAt = NOW.minusDays(3), learnedUntil = rebidClosedAt)
+        insertRebid(id = 2)
+        // 분류가 다른 입찰의 재입찰 마감은 이 개찰의 마감이 아니다.
+        jdbc.update(
+            """
+            INSERT INTO bid_notice_results (id, bid_notice_id, bid_clsfc_no, rbid_no, result_status, rebid_deadline_at)
+            VALUES (1, 1001, '1', '000', 'REBID', ?), (2, 1001, '1', '001', 'OPENED', NULL), (3, 1001, '2', '000', 'REBID', ?)
+            """,
+            rebidClosedAt,
+            NOW,
+        )
+
+        assertThat(store.findDue(limit = 10).map { it.bidResultId }).containsExactly(2)
+
+        jdbc.update("UPDATE bid_notice_rate_forecasts SET learned_until = ? WHERE bid_notice_id = 1001", rebidClosedAt.plusSeconds(1))
+        assertThat(store.findDue(limit = 10)).isEmpty()
+    }
+
+    @Test
     fun `다시 넣어 본 결과는 전의 순위를 남기지 않고 바꾼다`() {
         fixture.insertOpening(id = 1, openedAt = NOW, bids = BIDS)
 
