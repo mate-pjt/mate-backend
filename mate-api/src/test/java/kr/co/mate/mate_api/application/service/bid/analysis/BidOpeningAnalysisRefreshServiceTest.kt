@@ -87,6 +87,20 @@ class BidOpeningAnalysisRefreshServiceTest {
     }
 
     @Test
+    fun `저장하지 못한 개찰은 결과가 오래전에 바뀌었어도 저장할 때까지 다음에 다시 고른다`() {
+        val store = RecordingStore(listOf(DUE.copy(bidResultId = FAILING_RESULT_ID), DUE))
+        val service = service(store, BidOpeningSample.SOURCE)
+        service.refreshDue()
+        service.refreshDue()
+        store.canSaveAll = true
+        service.refreshDue()
+        service.refreshDue()
+
+        assertThat(store.checkedSince).containsExactly(null, NOW.minusHours(3), NOW.minusHours(3), NOW.minusHours(3))
+        assertThat(store.retried).containsExactly(emptySet(), setOf(FAILING_RESULT_ID), setOf(FAILING_RESULT_ID), emptySet())
+    }
+
+    @Test
     fun `처음과 새벽 4시가 지난 뒤에만 개찰을 모두 확인하고, 평소에는 세 시간 안에 결과가 바뀐 개찰만 확인한다`() {
         val store = RecordingStore(listOf(DUE))
         val service = service(store, BidOpeningSample.SOURCE)
@@ -103,15 +117,35 @@ class BidOpeningAnalysisRefreshServiceTest {
 
     @Test
     fun `계산할 개찰이 한 묶음을 다 채우면 남은 개찰이 없을 때까지 모두 확인한다`() {
+        val store = RecordingStore(emptyList())
+        val service = service(store, BidOpeningSample.SOURCE.copy(aValue = null))
+
+        for (dueCount in listOf(3_000, 1, 3_000, 1, 1)) {
+            store.due = List(dueCount) { DUE }
+            service.refreshDue()
+        }
+
+        assertThat(store.checkedSince).containsExactly(null, null, NOW.minusHours(3), null, NOW.minusHours(3))
+    }
+
+    @Test
+    fun `모든 개찰을 확인해 계산을 마친 뒤부터 다음 새벽 4시까지만 오늘 다 확인했다고 알려 준다`() {
         val store = RecordingStore(List(3_000) { DUE })
         val service = service(store, BidOpeningSample.SOURCE.copy(aValue = null))
-        service.refreshDue()
-        service.refreshDue()
-        store.due = listOf(DUE)
-        service.refreshDue()
-        service.refreshDue()
+        assertThat(service.isAllCheckedToday()).isFalse()
 
-        assertThat(store.checkedSince).containsExactly(null, null, null, NOW.minusHours(3))
+        service.refreshDue()
+        assertThat(service.isAllCheckedToday()).isFalse()
+
+        store.due = listOf(DUE)
+        store.whenSaved = { assertThat(service.isAllCheckedToday()).isFalse() }
+        service.refreshDue()
+        assertThat(service.isAllCheckedToday()).isTrue()
+
+        now = OffsetDateTime.parse("2026-12-25T18:59:59Z")
+        assertThat(service.isAllCheckedToday()).isTrue()
+        now = now.plusSeconds(1)
+        assertThat(service.isAllCheckedToday()).isFalse()
     }
 
     private fun service(
@@ -127,6 +161,11 @@ class BidOpeningAnalysisRefreshServiceTest {
         /** 실행할 때마다 언제부터 바뀐 개찰을 확인했는지. null이면 모두 확인했다. */
         val checkedSince = mutableListOf<OffsetDateTime?>()
 
+        /** 실행할 때마다 결과가 언제 바뀌었든 함께 찾은 회차 */
+        val retried = mutableListOf<Set<Long>>()
+        var canSaveAll = false
+        var whenSaved = {}
+
         override fun clearWithdrawn(
             now: OffsetDateTime,
             changedSince: OffsetDateTime?,
@@ -138,17 +177,20 @@ class BidOpeningAnalysisRefreshServiceTest {
         override fun findDue(
             now: OffsetDateTime,
             changedSince: OffsetDateTime?,
+            retryResultIds: Set<Long>,
             limit: Int,
         ): List<DueBidOpeningReadModel> {
             // 볼 수 없게 된 회차를 먼저 비우고, 같은 범위에서 지금까지 열린 개찰만 찾는다.
             assertThat(now).isEqualTo(this@BidOpeningAnalysisRefreshServiceTest.now)
             assertThat(changedSince).isEqualTo(checkedSince.last())
+            retried += retryResultIds
             return due.take(limit)
         }
 
         override fun save(command: BidOpeningAnalysisSaveCommand) {
-            check(command.opening.bidResultId != FAILING_RESULT_ID) { "저장 실패" }
+            check(canSaveAll || command.opening.bidResultId != FAILING_RESULT_ID) { "저장 실패" }
             saved += command
+            whenSaved()
         }
     }
 

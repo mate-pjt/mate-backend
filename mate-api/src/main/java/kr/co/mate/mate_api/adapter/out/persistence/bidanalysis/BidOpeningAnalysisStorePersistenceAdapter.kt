@@ -50,15 +50,17 @@ class BidOpeningAnalysisStorePersistenceAdapter(
         row.setCalculation(null)
         // 버전을 비워 두어, 결과가 다시 공개되면 findDue가 반드시 고르게 한다.
         row.sourceVersion = null
+        val isChanged =
+            changedSince?.let {
+                val changedResults = DSL.select(BID_NOTICE_RESULTS.ID).from(BID_NOTICE_RESULTS).where(BID_NOTICE_RESULTS.UPDATED_AT.ge(it))
+                BID_OPENING_ANALYSES.BID_RESULT_ID.`in`(changedResults)
+            }
         dsl
             .update(BID_OPENING_ANALYSES)
             .set(row)
             .where(BID_OPENING_ANALYSES.COMPANY_COUNT.gt(0))
-            .and(
-                BID_OPENING_ANALYSES.BID_RESULT_ID.`in`(
-                    DSL.select(BID_NOTICE_RESULTS.ID).from(BID_NOTICE_RESULTS).where(isChangedSince(changedSince)),
-                ),
-            ).andNotExists(
+            .and(isChanged ?: DSL.noCondition())
+            .andNotExists(
                 DSL
                     .selectOne()
                     .from(BID_NOTICE_RESULTS)
@@ -76,14 +78,13 @@ class BidOpeningAnalysisStorePersistenceAdapter(
             .and(BID_NOTICES.DELETED_AT.isNull)
             .and(OPENED_AT.le(now))
 
-    private fun isChangedSince(changedSince: OffsetDateTime?): Condition =
-        changedSince?.let { BID_NOTICE_RESULTS.UPDATED_AT.ge(it) } ?: DSL.noCondition()
-
     override fun findDue(
         now: OffsetDateTime,
         changedSince: OffsetDateTime?,
+        retryResultIds: Set<Long>,
         limit: Int,
     ): List<DueBidOpeningReadModel> {
+        val isChanged = changedSince?.let { BID_NOTICE_RESULTS.UPDATED_AT.ge(it).or(BID_NOTICE_RESULTS.ID.`in`(retryResultIds)) }
         val results =
             latestUpdates(
                 BID_NOTICE_RESULT_SOURCE_STATES.UPDATED_AT,
@@ -137,7 +138,7 @@ class BidOpeningAnalysisStorePersistenceAdapter(
             .leftJoin(BID_OPENING_ANALYSES)
             .on(BID_OPENING_ANALYSES.BID_RESULT_ID.eq(BID_NOTICE_RESULTS.ID))
             .where(isOpened(now))
-            .and(isChangedSince(changedSince))
+            .and(isChanged ?: DSL.noCondition())
             .and(agencyName.isNotNull)
             // 아직 계산하지 않은 회차는 버전이 NULL이라 여기에 든다.
             .and(BID_OPENING_ANALYSES.SOURCE_VERSION.isDistinctFrom(sourceVersion))

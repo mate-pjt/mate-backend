@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.service.bid.analysis
 
+import kr.co.mate.mate_api.application.port.input.bid.analysis.BidOpeningAnalysisProgressUseCase
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidOpeningAnalysisRefreshUseCase
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidOpeningAnalysisStatus
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidOpeningCompanyResult
@@ -23,23 +24,32 @@ class BidOpeningAnalysisRefreshService(
     private val store: BidOpeningAnalysisStorePort,
     private val reader: BidOpeningAnalysisReader,
     private val clock: Clock,
-) : BidOpeningAnalysisRefreshUseCase {
-    /** 모든 개찰을 확인한 날. 저장하지 않으므로 서버를 다시 켜면 처음에 한 번 모두 확인한다. */
+) : BidOpeningAnalysisRefreshUseCase,
+    BidOpeningAnalysisProgressUseCase {
+    /** 모든 개찰을 확인해 계산을 마친 날. 저장하지 않으므로 서버를 다시 켜면 처음에 한 번 모두 확인한다. */
     @Volatile
     private var allCheckedOn: LocalDate? = null
+
+    /** 지난번에 계산하거나 저장하지 못한 회차. 결과가 오래전에 바뀐 회차도 다음 새벽까지 미루지 않고 바로 다시 고른다. */
+    @Volatile
+    private var failedResultIds = emptySet<Long>()
 
     override fun refreshDue(): Int {
         val now = OffsetDateTime.now(clock)
         val today = now.toDailyWorkDate()
         val changedSince = if (allCheckedOn == today) now.minusHours(CHANGED_HOURS) else null
         store.clearWithdrawn(now, changedSince)
-        val openings = store.findDue(now, changedSince, BATCH_SIZE)
-        // 한 묶음을 다 채웠으면 아직 남은 개찰이 있을 수 있어 다음에도 모두 확인한다.
-        if (openings.size < BATCH_SIZE) allCheckedOn = today
-        return openings.count { refresh(it, now) }
+        val openings = store.findDue(now, changedSince, failedResultIds, BATCH_SIZE)
+        val (saved, failed) = openings.partition { refresh(it, now) }
+        failedResultIds = failed.map { it.bidResultId }.toSet()
+        // 한 묶음을 다 채웠으면 아직 남은 개찰이 있을 수 있어 다음에 모두 확인한다.
+        allCheckedOn = today.takeIf { openings.size < BATCH_SIZE }
+        return saved.size
     }
 
-    /** 실패한 회차는 저장하지 않아 다음에 확인할 때 다시 고른다. 하나 때문에 나머지 회차가 밀리지 않게 여기서 멈춘다. */
+    override fun isAllCheckedToday(): Boolean = allCheckedOn == OffsetDateTime.now(clock).toDailyWorkDate()
+
+    /** 하나 때문에 나머지 회차가 밀리지 않게 여기서 멈춘다. */
     private fun refresh(
         opening: DueBidOpeningReadModel,
         analyzedAt: OffsetDateTime,

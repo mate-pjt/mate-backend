@@ -66,6 +66,11 @@ class BidOpeningAnalysisStorePersistenceAdapterTest {
 
         assertThat(findDue(changedSince = changedAt).map { it.bidResultId }).containsExactly(changed)
         assertThat(findDue(changedSince = changedAt.plusSeconds(1))).isEmpty()
+        // 지난번에 실패한 회차는 결과가 언제 바뀌었든 함께 찾는다. 모두 확인할 때 그 회차만 찾지는 않는다.
+        assertThat(
+            findDue(changedSince = changedAt.plusSeconds(1), retryResultIds = setOf(old)).map { it.bidResultId },
+        ).containsExactly(old)
+        assertThat(findDue(retryResultIds = setOf(old)).map { it.bidResultId }).containsExactly(changed, old)
 
         findDue().forEach { port.save(commandOf(it)) }
         jdbc.update("UPDATE bid_notice_results SET result_status = 'NOT_PUBLISHED'")
@@ -327,7 +332,8 @@ class BidOpeningAnalysisStorePersistenceAdapterTest {
     private fun findDue(
         limit: Int = 10,
         changedSince: OffsetDateTime? = null,
-    ) = port.findDue(OPENED_AT, changedSince, limit)
+        retryResultIds: Set<Long> = emptySet(),
+    ) = port.findDue(OPENED_AT, changedSince, retryResultIds, limit)
 
     /** 회차마다 저장한 상태, 업체 수, 참여 업체와 값이 있는 계산 열의 수 */
     private fun storedCalculations(): Map<Long, String> =
