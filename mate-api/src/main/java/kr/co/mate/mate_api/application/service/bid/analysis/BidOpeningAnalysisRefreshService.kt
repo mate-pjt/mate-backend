@@ -26,29 +26,31 @@ class BidOpeningAnalysisRefreshService(
     private val clock: Clock,
 ) : BidOpeningAnalysisRefreshUseCase,
     BidOpeningAnalysisProgressUseCase {
-    /** 모든 개찰을 확인해 계산을 마친 날. 저장하지 않으므로 서버를 다시 켜면 처음에 한 번 모두 확인한다. */
+    /** 배우는 작업이 함께 읽으므로 두 값을 한 번에 바꾼다. 저장하지 않으므로 서버를 다시 켜면 처음에 한 번 모두 확인한다. */
     @Volatile
-    private var allCheckedOn: LocalDate? = null
+    private var progress = Progress()
 
-    /** 지난번에 계산하거나 저장하지 못한 회차. 결과가 오래전에 바뀐 회차도 다음 새벽까지 미루지 않고 바로 다시 고른다. */
-    @Volatile
-    private var failedResultIds = emptySet<Long>()
+    private class Progress(
+        /** 모든 개찰을 확인해 계산을 마친 날 */
+        val allCheckedOn: LocalDate? = null,
+        /** 지난번에 계산하거나 저장하지 못한 회차. 결과가 오래전에 바뀐 회차도 다음 새벽까지 미루지 않고 바로 다시 고른다. */
+        val failedResultIds: Set<Long> = emptySet(),
+    )
 
     override fun refreshDue(): Int {
         val now = OffsetDateTime.now(clock)
         val today = now.toDailyWorkDate()
-        val changedSince = if (allCheckedOn == today) now.minusHours(CHANGED_HOURS) else null
+        val changedSince = if (progress.allCheckedOn == today) now.minusHours(CHANGED_HOURS) else null
         store.clearWithdrawn(now, changedSince)
-        val openings = store.findDue(now, changedSince, failedResultIds, BATCH_SIZE)
+        val openings = store.findDue(now, changedSince, progress.failedResultIds, BATCH_SIZE)
         val (saved, failed) = openings.partition { refresh(it, now) }
-        failedResultIds = failed.map { it.bidResultId }.toSet()
         // 한 묶음을 다 채웠으면 아직 남은 개찰이 있을 수 있어 다음에 모두 확인한다.
-        allCheckedOn = today.takeIf { openings.size < BATCH_SIZE }
+        progress = Progress(today.takeIf { openings.size < BATCH_SIZE }, failed.map { it.bidResultId }.toSet())
         return saved.size
     }
 
     override fun isAllCheckedToday(): Boolean =
-        allCheckedOn == OffsetDateTime.now(clock).toDailyWorkDate() && failedResultIds.size < MAX_FAILED
+        progress.let { it.allCheckedOn == OffsetDateTime.now(clock).toDailyWorkDate() && it.failedResultIds.size < MAX_FAILED }
 
     /** 하나 때문에 나머지 회차가 밀리지 않게 여기서 멈춘다. */
     private fun refresh(
