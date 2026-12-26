@@ -64,6 +64,22 @@ class BidForecastOutcomePersistenceAdapterTest {
     }
 
     @Test
+    fun `채점했거나 채점할 수 없는 개찰은 차례에서 빠지고, 개찰이나 예측이 다시 저장되면 돌아온다`() {
+        insertOpening(id = 1, daysAgo = 1)
+        insertOpening(id = 2, daysAgo = 1, isCalculated = false)
+        fixture.insertOpening(id = 3, openedAt = NOW, bids = BIDS)
+        assertThat(queued()).containsExactly(1, 3)
+
+        store.save(BidForecastOutcomeSaveCommand(1, ELIGIBLE, store.findDue(limit = 10).single().analyzedAt))
+        assertThat(store.findDue(limit = 10)).isEmpty()
+        assertThat(queued()).isEmpty()
+
+        recalculate(analyzedAt = NOW, reservePriceRange = 3)
+        fixture.insertForecast(1_003)
+        assertThat(store.findDue(limit = 10).map { it.bidResultId }).containsExactly(3, 1)
+    }
+
+    @Test
     fun `첫 개찰 뒤의 자료까지 배운 예측은 다시 입찰한 개찰에만 넣어 본다`() {
         fixture.insertOpening(id = 1, openedAt = NOW.minusDays(7), bids = BIDS)
         insertRebid(id = 2)
@@ -193,6 +209,9 @@ class BidForecastOutcomePersistenceAdapterTest {
         val latest = standings.findLatest(listOf(1_001), bidderId = null).getValue(1_001)
         assertThat(latest.forecast?.standing?.position).isEqualTo(BidAmountPosition.BELOW_MINIMUM)
     }
+
+    private fun queued(): List<Long> =
+        jdbc.queryForList("SELECT bid_result_id FROM bid_forecast_scoring_queue ORDER BY bid_result_id", Long::class.java)
 
     /** 공고 1001을 [NOW]에 다시 입찰한 개찰이다. */
     private fun insertRebid(
