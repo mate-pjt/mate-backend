@@ -1,14 +1,19 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bid.publiclist
 
 import kr.co.mate.mate_api.adapter.out.persistence.bid.classification.BidNoticeClassificationSqlOrder
+import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListSort
+import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListView
 import kr.co.mate.mate_api.application.port.out.bid.notice.PublicBidNoticeListRowPageQuery
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_PURCHASE_ITEMS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RESULTS
+import org.jooq.Condition
 import org.jooq.DSLContext
 import org.jooq.Field
+import org.jooq.Record
+import org.jooq.SelectLimitStep
 import org.jooq.Table
 import org.jooq.impl.DSL
 import java.math.BigDecimal
@@ -40,17 +45,12 @@ internal class PublicBidNoticeActiveRows(
     /** 한 공고의 분류가 페이지 경계를 걸칠 수 있어 앞 페이지까지 포함한 후보를 펼친 뒤 행 단위로 자른다. */
     internal fun page(): PublicBidNoticeActivePage {
         val notice = query.noticeQuery
-        val eligible =
-            dsl
-                .select(BID_NOTICES.ID, BID_NOTICES.BID_TYPE, BID_NOTICES.NOTICE_PUBLISHED_AT, BID_NOTICES.BID_END_DATE)
-                .from(BID_NOTICES)
-                .where(condition)
         val candidates =
             DSL.name("page_candidates").asMaterialized(
                 if (filterAmount) {
-                    eligible
+                    dsl.selectListedNotices(condition)
                 } else {
-                    eligible.orderBy(spec.noticeOrderFields(query)).limit(notice.offset.toLong() + notice.size)
+                    dsl.selectSortedNotices(spec, query, condition).limit(notice.offset.toLong() + notice.size)
                 },
             )
         val id = requireNotNull(candidates.field(BID_NOTICES.ID))
@@ -162,3 +162,27 @@ internal data class PublicBidNoticeActivePage(
     val knownCount: Field<Int>,
     val amount: Field<BigDecimal?>,
 )
+
+private fun DSLContext.selectListedNotices(condition: Condition) =
+    select(BID_NOTICES.ID, BID_NOTICES.BID_TYPE, BID_NOTICES.NOTICE_PUBLISHED_AT, BID_NOTICES.BID_END_DATE)
+        .from(BID_NOTICES)
+        .where(condition)
+
+/**
+ * 조건에 맞는 공고를 목록 순서로 세운다. 부르는 쪽에서 페이지만큼 자른다.
+ *
+ * 전체 목록을 마감순으로 세우면 마감일 인덱스의 앞쪽은 모두 이미 마감한 공고다. 조건과 정렬을 한 번에 쓰면 PostgreSQL이 그 인덱스를 따라
+ * 지난 공고를 모두 읽으므로, 조건에 맞는 공고를 먼저 확정한 뒤 정렬한다.
+ */
+internal fun DSLContext.selectSortedNotices(
+    spec: PublicBidNoticeListRowQuerySpecFactory,
+    query: PublicBidNoticeListRowPageQuery,
+    condition: Condition,
+): SelectLimitStep<out Record> {
+    val notices = selectListedNotices(condition)
+    val startsFromClosedNotices =
+        query.view == BidNoticeListView.ALL && query.noticeQuery.sort != BidNoticeListSort.NOTICE_PUBLISHED_DESC
+    if (!startsFromClosedNotices) return notices.orderBy(spec.noticeOrderFields(query))
+    val matched = DSL.name("matched_notices").asMaterialized(notices)
+    return with(matched).selectFrom(matched).orderBy(spec.candidateOrder(query, matched))
+}
