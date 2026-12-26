@@ -25,4 +25,16 @@ object ReservePriceRangePolicy {
             in THREE_PERCENT -> 3
             else -> null
         }
+
+    /**
+     * 공고에 적힌 예비가격 범위를 고른다.
+     *
+     * @param beginRate 범위의 시작(기초금액 대비 %). 예: -3
+     * @param endRate 범위의 끝. 예: 3
+     * @return ±2%면 2, ±3%면 3. 공개되지 않았거나 다른 범위면 null
+     */
+    fun of(
+        beginRate: BigDecimal?,
+        endRate: BigDecimal?,
+    ): Int? = listOf(2, 3).firstOrNull { beginRate?.compareTo(BigDecimal(-it)) == 0 && endRate?.compareTo(BigDecimal(it)) == 0 }
 }

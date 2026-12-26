@@ -95,6 +95,9 @@ data class BidOpeningPageResult<T>(
 ) {
     val totalPages: Int = if (totalElements == 0) 0 else (totalElements - 1) / size + 1
     val hasNext: Boolean = page < totalPages - 1
+
+    /** 쪽 정보는 그대로 두고 항목만 바꾼다. */
+    fun <R> map(transform: (T) -> R): BidOpeningPageResult<R> = BidOpeningPageResult(items.map(transform), page, size, totalElements)
 }
 
 /** 구간을 낮은 금액부터 펼친 한 줄이다. */
@@ -130,12 +133,14 @@ data class BidPlannedPriceResult(
 /** 한 업체가 어떤 금액을 냈을 때의 결과다. */
 data class BidAmountOutcomeResult(
     val bidAmount: BigDecimal,
-    /** 이 금액이 낙찰하한가가 되는 예정가격의 기초금액 대비 비율(%) */
+    /** 탈락선이 투찰금액과 같아지는 예정가격의 기초금액 대비 비율(%) */
     val bidRate: BigDecimal,
     /** 실제 예정가격에서의 자리 */
     val position: BidAmountPosition,
     /** 실제 예정가격에서 몇 번째로 낮은 유효 금액인지. 탈락하면 null이다. */
     val expectedRank: Int?,
+    /** 하한선 미달 업체 중 탈락선에 몇 번째로 가까운지. 하한선 미달이 아니면 null이다. */
+    val belowMinimumOrder: Int?,
     val combinationCount: Int,
     /** 이 업체를 포함해 같은 금액을 낸 업체 수 */
     val sameAmountCompanyCount: Int,

@@ -98,6 +98,7 @@ class MyCompanyBidOpeningControllerTest {
         private val COMPANY =
             BidOpeningCompanyResult(
                 openingRank = null,
+                bidderId = null,
                 companyName = "우리",
                 ceoName = "대표",
                 bidAmount = BigDecimal("90100000"),

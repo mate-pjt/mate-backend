@@ -26,7 +26,7 @@ internal object BidOpeningSample {
                 listOf(
                     Participant(null, "너무 낮음", null, BigDecimal("80000000"), "낙찰하한선 미달"),
                     Participant(null, "가", null, BigDecimal("90000000"), "낙찰하한선 미달"),
-                    Participant(1, "나", "대표", BigDecimal("90900000"), "정상"),
+                    Participant(1, "나", "대표", BigDecimal("90900000"), "정상", bidderId = 11),
                     Participant(2, "다", "대표", BigDecimal("95000000"), "정상"),
                 ),
         )

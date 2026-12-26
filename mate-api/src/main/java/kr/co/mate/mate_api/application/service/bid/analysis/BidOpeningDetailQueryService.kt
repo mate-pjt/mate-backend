@@ -26,7 +26,7 @@ class BidOpeningDetailQueryService(
 ) : BidOpeningDetailQueryUseCase {
     override fun getCompanies(query: BidOpeningCompanyPageQuery): BidOpeningPageResult<BidOpeningCompanyResult> {
         requirePage(query.page, query.size)
-        return pageOf(reader.readAvailable(query.opening).companies(query.sort), query.page, query.size)
+        return reader.readAvailable(query.opening).companies(query.sort).toPage(query.page, query.size)
     }
 
     override fun getLadder(query: BidOpeningLadderPageQuery): BidOpeningPageResult<BidOpeningLadderRowResult> {
@@ -35,7 +35,7 @@ class BidOpeningDetailQueryService(
         if (fromRate == null || fromRate.signum() < 0 || fromRate >= MAX_RATE || fromRate.stripTrailingZeros().scale() > 1) {
             invalidInput("fromRate는 0 이상 $MAX_RATE 미만이고 소수 첫째 자리까지여야 합니다.")
         }
-        return pageOf(reader.readAvailable(query.opening).ladder(fromRate), query.page, query.size)
+        return reader.readAvailable(query.opening).ladder(fromRate).toPage(query.page, query.size)
     }
 
     override fun getAmountOutcome(query: BidAmountOutcomeQuery): BidAmountOutcomeResult {
@@ -60,26 +60,9 @@ class BidOpeningDetailQueryService(
         return reader.readAvailable(query.opening).drawOutcome(numbers)
     }
 
-    private fun requirePage(
-        page: Int,
-        size: Int,
-    ) {
-        if (page < 0 || size !in 1..MAX_PAGE_SIZE) invalidInput("page는 0 이상이고 size는 1부터 ${MAX_PAGE_SIZE}까지여야 합니다.")
-    }
-
-    private fun <T> pageOf(
-        items: List<T>,
-        page: Int,
-        size: Int,
-    ): BidOpeningPageResult<T> {
-        val from = minOf(page.toLong() * size, items.size.toLong()).toInt()
-        return BidOpeningPageResult(items.subList(from, minOf(from + size, items.size)), page, size, totalElements = items.size)
-    }
-
     private fun invalidInput(message: String): Nothing = throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE, message)
 
     private companion object {
-        const val MAX_PAGE_SIZE = 100
         const val AMOUNT_SCALE = 2
         private val MAX_RATE = BigDecimal(1_000)
 

@@ -1,10 +1,12 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bidanalysis
 
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidAmountPosition
+import kr.co.mate.mate_api.application.port.input.bid.analysis.BidOpeningAnalysisStatus
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidOpeningAnalysisStorePort
 import kr.co.mate.mate_api.application.port.out.bid.analysis.DueBidOpeningReadModel
 import kr.co.mate.mate_api.application.port.out.bid.analysis.command.BidOpeningAnalysisSaveCommand
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
+import kr.co.mate.mate_api.generated.jooq.tables.records.BidOpeningAnalysesRecord
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_A_VALUES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_A_VALUE_COMPONENTS
@@ -17,13 +19,15 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.BID_OPENING_AGENCIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_OPENING_ANALYSES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_OPENING_BIDDERS
 import kr.co.mate.mate_api.generated.jooq.tables.references.REGIONS
+import org.jooq.Condition
 import org.jooq.DSLContext
 import org.jooq.Field
-import org.jooq.Record2
+import org.jooq.Record3
 import org.jooq.Table
 import org.jooq.TableField
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
+import java.math.BigDecimal
 import java.time.OffsetDateTime
 
 /**
@@ -35,23 +39,69 @@ import java.time.OffsetDateTime
 class BidOpeningAnalysisStorePersistenceAdapter(
     private val dsl: DSLContext,
 ) : BidOpeningAnalysisStorePort {
-    override fun findDue(limit: Int): List<DueBidOpeningReadModel> {
+    override fun clearWithdrawn(now: OffsetDateTime) {
+        val row = dsl.newRecord(BID_OPENING_ANALYSES)
+        row.status = BidOpeningAnalysisStatus.PARTICIPANT_MISSING.name
+        row.companyCount = 0
+        row.bidderIds = emptyArray()
+        row.setCalculation(null)
+        // 버전을 비워 두어, 결과가 다시 공개되면 findDue가 반드시 고르게 한다.
+        row.sourceVersion = null
+        dsl
+            .update(BID_OPENING_ANALYSES)
+            .set(row)
+            .where(BID_OPENING_ANALYSES.COMPANY_COUNT.gt(0))
+            .andNotExists(
+                DSL
+                    .selectOne()
+                    .from(BID_NOTICE_RESULTS)
+                    .join(BID_NOTICES)
+                    .on(BID_NOTICES.ID.eq(BID_NOTICE_RESULTS.BID_NOTICE_ID))
+                    .where(BID_NOTICE_RESULTS.ID.eq(BID_OPENING_ANALYSES.BID_RESULT_ID))
+                    .and(isOpened(now)),
+            ).execute()
+    }
+
+    /** 결과가 공개되어 있고 지워지지 않은, 이미 열린 회차다. */
+    private fun isOpened(now: OffsetDateTime): Condition =
+        BID_NOTICE_RESULTS.DELETED_AT.isNull
+            .and(BID_NOTICE_RESULTS.RESULT_STATUS.ne(NOT_PUBLISHED))
+            .and(BID_NOTICES.DELETED_AT.isNull)
+            .and(OPENED_AT.le(now))
+
+    override fun findDue(
+        now: OffsetDateTime,
+        limit: Int,
+    ): List<DueBidOpeningReadModel> {
         val results = latestUpdates(BID_NOTICE_RESULT_SOURCE_STATES.BID_RESULT_ID, BID_NOTICE_RESULT_SOURCE_STATES.UPDATED_AT)
         val baseAmounts = latestUpdates(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID, BID_NOTICE_BASE_AMOUNTS.UPDATED_AT)
         val aValueComponents = latestUpdates(BID_NOTICE_A_VALUE_COMPONENTS.A_VALUE_ID, BID_NOTICE_A_VALUE_COMPONENTS.UPDATED_AT)
         val sourceUpdatedAt =
             DSL.greatest(
                 BID_NOTICES.UPDATED_AT,
-                DSL.coalesce(results.field(BID_NOTICE_RESULT_SOURCE_STATES.UPDATED_AT), BID_NOTICE_RESULTS.UPDATED_AT),
+                BID_NOTICE_RESULTS.UPDATED_AT,
+                results.field(BID_NOTICE_RESULT_SOURCE_STATES.UPDATED_AT),
                 BID_NOTICE_A_VALUES.UPDATED_AT,
                 aValueComponents.field(BID_NOTICE_A_VALUE_COMPONENTS.UPDATED_AT),
                 baseAmounts.field(BID_NOTICE_BASE_AMOUNTS.UPDATED_AT),
             )
-        val openedAt = DSL.coalesce(BID_NOTICE_RESULTS.ACTUAL_OPEN_AT, BID_NOTICE_RESULTS.PLANNED_OPEN_AT, BID_NOTICES.OPEN_DATE)
+        val sourceVersion =
+            listOf(
+                versionOf(BID_NOTICES.UPDATED_AT),
+                // 앞 회차의 재입찰 자료는 이 회차의 수집 상태를 남기지 않고 행만 바꾼다.
+                versionOf(BID_NOTICE_RESULTS.UPDATED_AT),
+                results.field(BID_OPENING_ANALYSES.SOURCE_VERSION),
+                versionOf(BID_NOTICE_A_VALUES.UPDATED_AT),
+                aValueComponents.field(BID_OPENING_ANALYSES.SOURCE_VERSION),
+                baseAmounts.field(BID_OPENING_ANALYSES.SOURCE_VERSION),
+            ).map { DSL.coalesce(it, BigDecimal.ZERO) }
+                .reduce { total, version -> total.plus(version) }
+                .plus(costCalculationVersion())
         val agencyName = DSL.coalesce(DSL.nullif(BID_NOTICES.DEMAND_AGENCY_NAME, ""), DSL.nullif(BID_NOTICES.ORDER_AGENCY_NAME, ""))
         val regionName = onlyRegionName()
         return dsl
-            .select(BID_NOTICES.ID, BID_NOTICES.BID_TYPE, BID_NOTICE_RESULTS.ID, agencyName, openedAt, regionName, sourceUpdatedAt)
+            .select(BID_NOTICES.ID, BID_NOTICES.BID_TYPE, BID_NOTICE_RESULTS.ID, agencyName, OPENED_AT, regionName)
+            .select(sourceUpdatedAt, sourceVersion)
             .from(BID_NOTICE_RESULTS)
             .join(BID_NOTICES)
             .on(BID_NOTICES.ID.eq(BID_NOTICE_RESULTS.BID_NOTICE_ID))
@@ -67,13 +117,11 @@ class BidOpeningAnalysisStorePersistenceAdapter(
             .on(BID_NOTICES.ID.eq(baseAmounts.field(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID)))
             .leftJoin(BID_OPENING_ANALYSES)
             .on(BID_OPENING_ANALYSES.BID_RESULT_ID.eq(BID_NOTICE_RESULTS.ID))
-            .where(BID_NOTICE_RESULTS.DELETED_AT.isNull)
-            .and(BID_NOTICE_RESULTS.RESULT_STATUS.ne(NOT_PUBLISHED))
-            .and(BID_NOTICES.DELETED_AT.isNull)
-            .and(openedAt.isNotNull)
+            .where(isOpened(now))
             .and(agencyName.isNotNull)
-            .and(BID_OPENING_ANALYSES.BID_RESULT_ID.isNull.or(BID_OPENING_ANALYSES.SOURCE_UPDATED_AT.lt(sourceUpdatedAt)))
-            .orderBy(openedAt.desc(), BID_NOTICE_RESULTS.ID.desc())
+            // 아직 계산하지 않은 회차는 버전이 NULL이라 여기에 든다.
+            .and(BID_OPENING_ANALYSES.SOURCE_VERSION.isDistinctFrom(sourceVersion))
+            .orderBy(OPENED_AT.desc(), BID_NOTICE_RESULTS.ID.desc())
             .limit(limit)
             .fetch { row ->
                 DueBidOpeningReadModel(
@@ -81,21 +129,48 @@ class BidOpeningAnalysisStorePersistenceAdapter(
                     bidResultId = requireNotNull(row[BID_NOTICE_RESULTS.ID]),
                     bidType = BidType.valueOf(requireNotNull(row[BID_NOTICES.BID_TYPE])),
                     agencyName = requireNotNull(row[agencyName]),
-                    openedAt = requireNotNull(row[openedAt]),
+                    openedAt = requireNotNull(row[OPENED_AT]),
                     regionName = row[regionName],
                     sourceUpdatedAt = requireNotNull(row[sourceUpdatedAt]),
+                    sourceVersion = requireNotNull(row[sourceVersion]),
                 )
             }
     }
 
-    /** 원본 표에서 [key]가 같은 행 중 가장 최근에 바뀐 시각을 고른다. */
+    /**
+     * 자료가 새로 저장될 때마다 달라지는 값이다. 시각을 초로 바꾼 것이라, 여러 자료의 값을 더해도 하나만 바뀌면 합이 달라진다.
+     *
+     * 수집은 시작한 시각을 자료에 적고 나중에 저장한다. 그래서 가장 최근 시각만 견주면, 먼저 시작해 늦게 저장된 자료를 놓친다.
+     */
+    private fun versionOf(updatedAt: Field<OffsetDateTime?>): Field<BigDecimal?> =
+        DSL.field("extract(epoch from {0})", BigDecimal::class.java, updatedAt)
+
+    /**
+     * 순공사원가로 탈락선을 구하는 방법을 고칠 때마다 1씩 커지는 값이다. 순공사원가가 없는 개찰은 결과가 그대로라서 다시 고르지 않는다.
+     *
+     * 계산은 기초금액에 실린 순공사원가를 먼저 쓰고 없으면 개찰 결과에 실린 값을 쓰므로 둘 다 본다.
+     */
+    private fun costCalculationVersion(): Field<Int> {
+        val hasBaseCost =
+            DSL.exists(
+                DSL
+                    .selectOne()
+                    .from(BID_NOTICE_BASE_AMOUNTS)
+                    .where(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID.eq(BID_NOTICES.ID))
+                    .and(BID_NOTICE_BASE_AMOUNTS.PURE_CONSTRUCTION_COST.gt(0))
+                    .and(BID_NOTICE_BASE_AMOUNTS.DELETED_AT.isNull),
+            )
+        return DSL.`when`(BID_NOTICE_RESULTS.PLANNED_PRICE_PURE_CONSTRUCTION_COST.gt(BigDecimal.ZERO).or(hasBaseCost), 1).otherwise(0)
+    }
+
+    /** 원본 표에서 [key]가 같은 행들의 가장 최근에 바뀐 시각과, 버전을 모두 더한 값을 구한다. */
     private fun latestUpdates(
         key: TableField<*, Long?>,
         updatedAt: TableField<*, OffsetDateTime?>,
-    ): Table<Record2<Long?, OffsetDateTime?>> {
+    ): Table<Record3<Long?, OffsetDateTime?, BigDecimal?>> {
         val source = requireNotNull(key.table)
         return dsl
-            .select(key, DSL.max(updatedAt).`as`(updatedAt))
+            .select(key, DSL.max(updatedAt).`as`(updatedAt), DSL.sum(versionOf(updatedAt)).`as`(BID_OPENING_ANALYSES.SOURCE_VERSION))
             .from(source)
             .groupBy(key)
             .asTable("latest_${source.name}")
@@ -131,21 +206,9 @@ class BidOpeningAnalysisStorePersistenceAdapter(
         row.status = command.status.name
         row.companyCount = command.bidders.size
         row.bidderIds = command.bidders.map { bidderIds[it.businessNumber] }.toTypedArray()
-        // 계산할 수 없게 된 회차에 전에 계산한 값이 남지 않도록 NULL도 직접 넣는다.
-        val calculation = command.calculation
-        val companies = calculation?.companies
-        row.openingRanks = companies?.map { it.openingRank }?.toTypedArray()
-        row.bidRates = companies?.map { it.bidRate.toStoredRate() }?.toTypedArray()
-        row.combinationCounts = companies?.map { it.combinationCount }?.toTypedArray()
-        row.sameAmountCounts = companies?.map { it.sameAmountCompanyCount }?.toTypedArray()
-        row.belowMinimumCount = companies?.count { it.position == BidAmountPosition.BELOW_MINIMUM }
-        row.abovePlannedPriceCount = companies?.count { it.position == BidAmountPosition.ABOVE_PLANNED_PRICE }
-        row.baseAmount = calculation?.baseAmount
-        row.aValue = calculation?.aValue
-        row.plannedPriceRate = calculation?.plannedPriceRate?.toStoredRate()
-        row.reservePriceRange = calculation?.reservePriceRange?.toShort()
-        row.drawnNumbers = calculation?.drawnNumbers?.toTypedArray()
+        row.setCalculation(command.calculation)
         row.sourceUpdatedAt = opening.sourceUpdatedAt
+        row.sourceVersion = opening.sourceVersion
         row.analyzedAt = command.analyzedAt
         dsl
             .insertInto(BID_OPENING_ANALYSES)
@@ -154,6 +217,22 @@ class BidOpeningAnalysisStorePersistenceAdapter(
             .doUpdate()
             .setAllToExcluded()
             .execute()
+    }
+
+    /** 계산할 수 없게 된 회차에 전에 계산한 값이 남지 않도록 NULL도 직접 넣는다. */
+    private fun BidOpeningAnalysesRecord.setCalculation(calculation: BidOpeningAnalysisSaveCommand.Calculation?) {
+        val companies = calculation?.companies
+        openingRanks = companies?.map { it.openingRank }?.toTypedArray()
+        bidRates = companies?.map { it.bidRate.toStoredRate() }?.toTypedArray()
+        combinationCounts = companies?.map { it.combinationCount }?.toTypedArray()
+        sameAmountCounts = companies?.map { it.sameAmountCompanyCount }?.toTypedArray()
+        belowMinimumCount = companies?.count { it.position == BidAmountPosition.BELOW_MINIMUM }
+        abovePlannedPriceCount = companies?.count { it.position == BidAmountPosition.ABOVE_PLANNED_PRICE }
+        baseAmount = calculation?.baseAmount
+        aValue = calculation?.aValue
+        plannedPriceRate = calculation?.plannedPriceRate?.toStoredRate()
+        reservePriceRange = calculation?.reservePriceRange?.toShort()
+        drawnNumbers = calculation?.drawnNumbers?.toTypedArray()
     }
 
     private fun saveAgency(name: String): Int {
@@ -209,6 +288,9 @@ class BidOpeningAnalysisStorePersistenceAdapter(
     private companion object {
         /** 재입찰이 정해지면 다음 회차를 이 상태로 미리 만든다. */
         const val NOT_PUBLISHED = "NOT_PUBLISHED"
+
         private val BUSINESS_NUMBER = Regex("[0-9]{10}")
+        private val OPENED_AT =
+            DSL.coalesce(BID_NOTICE_RESULTS.ACTUAL_OPEN_AT, BID_NOTICE_RESULTS.PLANNED_OPEN_AT, BID_NOTICES.OPEN_DATE)
     }
 }

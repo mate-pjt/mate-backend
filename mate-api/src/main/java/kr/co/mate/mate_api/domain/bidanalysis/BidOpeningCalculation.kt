@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.domain.bidanalysis
 
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bidanalysis.ReservePriceDraw.Companion.COMBINATION_COUNT
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -18,6 +19,115 @@ data class BidOpeningRule(
     init {
         require(baseAmount.signum() > 0) { "기초금액은 0보다 커야 합니다." }
         require(lowerLimitRate.signum() > 0) { "낙찰하한율은 0보다 커야 합니다." }
+    }
+
+    /**
+     * 예정가격이 정해졌을 때의 탈락선을 구한다.
+     *
+     * 낙찰하한가는 반올림하면 실제 개찰과 어긋나므로 0.01원 단위로 올려 같은 결과가 나오게 한다.
+     *
+     * @param plannedPrice 뽑힌 네 예비가격의 평균(원)
+     * @return 낙찰하한가와 예정가격 순공사원가의 98%
+     */
+    fun minimumAmountOf(plannedPrice: BigDecimal): BidMinimumAmount {
+        val lowerLimit =
+            (plannedPrice - aValue)
+                .multiply(lowerLimitRate)
+                .movePointLeft(PERCENT_DIGITS)
+                .add(aValue)
+                .setScale(AMOUNT_SCALE, RoundingMode.CEILING)
+        return BidMinimumAmount(lowerLimit, constructionCostAmountOf(plannedPrice))
+    }
+
+    /**
+     * 예정가격이 이 사정률로 정해질 것으로 보고 투찰할 때 넣을 금액을 구한다.
+     *
+     * @param rate 예상하는 예정가격이 기초금액의 몇 %인지
+     * @return 그 예정가격의 탈락선. 예정가격과 탈락선을 각각 원 단위로 올린다.
+     */
+    fun bidAmountAt(rate: BigDecimal): BigDecimal {
+        val plannedPrice = baseAmount.multiply(rate).movePointLeft(PERCENT_DIGITS).setScale(0, RoundingMode.CEILING)
+        return minimumAmountOf(plannedPrice).amount.setScale(0, RoundingMode.CEILING)
+    }
+
+    /**
+     * 투찰금액이 탈락하지 않는 가장 높은 예정가격을 구한다. 탈락선은 두 규칙 중 높은 쪽이므로 규칙마다 되돌린 예정가격 중 낮은 쪽이다.
+     *
+     * @param amount 투찰금액(원)
+     * @param plannedPrice 실제로 정해진 예정가격(원). 순공사원가 98% 규칙이 있는 개찰인지는 이 가격으로 정한다.
+     */
+    fun highestPassingPriceOf(
+        amount: BigDecimal,
+        plannedPrice: BigDecimal,
+    ): BigDecimal {
+        val byLowerLimit = highestPriceByLowerLimit(amount)
+        return if (plannedPrice < COST_RULE_LIMIT) minOf(byLowerLimit, highestPriceByCost(amount) ?: byLowerLimit) else byLowerLimit
+    }
+
+    /**
+     * 예정가격이 높게 정해져 투찰금액이 탈락선에 못 미칠 확률을 구한다.
+     *
+     * 예정가격이 100억 원을 넘나들 수 있는 공사도 있어, 순공사원가 규칙으로만 탈락하는 구간은 100억 원 아래에서 따로 센다.
+     *
+     * @param amount 투찰금액(원)
+     * @param distribution 예정가격의 확률분포
+     * @return 0부터 1까지의 확률
+     */
+    fun belowMinimumProbability(
+        amount: BigDecimal,
+        distribution: PlannedPriceDistribution,
+    ): Double {
+        fun atMost(price: BigDecimal) = distribution.probabilityAtMost(price.toDouble() / baseAmount.toDouble() * 100)
+        val byLowerLimit = highestPriceByLowerLimit(amount)
+        val byCost = highestPriceByCost(amount) ?: byLowerLimit
+        val onlyByCost = atMost(minOf(byLowerLimit, COST_RULE_LIMIT)) - atMost(byCost)
+        return 1 - atMost(byLowerLimit) + onlyByCost.coerceAtLeast(0.0)
+    }
+
+    /**
+     * 예정가격이 기초금액의 97~103% 중 어디로 정해져도 사정률만으로 1순위를 가릴 수 있는지 본다. 아니면 배우지도 예측하지도 않는다.
+     *
+     * 사정률 103%로 투찰한 금액이 가장 낮은 예정가격(기초금액의 97.5%)을 넘거나, 순공사원가 규칙이 있는 업무에서 예정가격이 100억 원을
+     * 넘나들면 추첨마다 규칙이 다르다.
+     */
+    fun isRankedByRate(bidType: BidType): Boolean {
+        val isNearCostRuleLimit = baseAmount * HIGHEST_RATE >= COST_RULE_LIMIT && baseAmount * LOWEST_RATE < COST_RULE_LIMIT
+        val isAlwaysUnderPlannedPrice = bidAmountAt(HIGHEST_RATE.movePointRight(PERCENT_DIGITS)) <= baseAmount * LOWEST_PLANNED_RATE
+        return isAlwaysUnderPlannedPrice && (bidType != BidType.CONSTRUCTION || !isNearCostRuleLimit)
+    }
+
+    private fun highestPriceByLowerLimit(amount: BigDecimal): BigDecimal =
+        (amount - aValue).movePointRight(PERCENT_DIGITS).divide(lowerLimitRate, DIVISION_SCALE, RoundingMode.HALF_UP) + aValue
+
+    /** [constructionCostAmountOf]의 올림을 되돌린다. 먼저 98%를 원 단위로 올려도 투찰금액을 넘지 않는 가장 큰 순공사원가를 구한다. */
+    private fun highestPriceByCost(amount: BigDecimal): BigDecimal? =
+        pureConstructionCost?.takeIf { it.signum() > 0 }?.let { cost ->
+            val largestCost = amount.setScale(0, RoundingMode.FLOOR).divide(COST_FLOOR_RATE, 0, RoundingMode.FLOOR)
+            largestCost.multiply(baseAmount).divide(cost, DIVISION_SCALE, RoundingMode.HALF_UP)
+        }
+
+    /** 순공사원가 98% 규칙은 예정가격 100억 원 미만 공사에만 있다. 공식 기준대로 순공사원가와 그 98%를 각각 원 단위로 올린다. */
+    private fun constructionCostAmountOf(plannedPrice: BigDecimal): BigDecimal? =
+        pureConstructionCost?.takeIf { it.signum() > 0 && plannedPrice < COST_RULE_LIMIT }?.let { cost ->
+            cost
+                .multiply(plannedPrice)
+                .divide(baseAmount, 0, RoundingMode.CEILING)
+                .multiply(COST_FLOOR_RATE)
+                .setScale(0, RoundingMode.CEILING)
+                .setScale(AMOUNT_SCALE)
+        }
+
+    private companion object {
+        const val AMOUNT_SCALE = 2
+        const val PERCENT_DIGITS = 2
+        const val DIVISION_SCALE = 10
+        private val COST_FLOOR_RATE = BigDecimal("0.98")
+        private val COST_RULE_LIMIT = BigDecimal("10000000000")
+        private val LOWEST_RATE = BigDecimal("0.97")
+        private val HIGHEST_RATE = BigDecimal("1.03")
+
+        /** 예비가격 15개는 범위를 열다섯으로 나눈 구간마다 하나씩 있어, 가장 낮은 네 개의 평균도 97.5%보다 높다. */
+        private val LOWEST_PLANNED_RATE = BigDecimal("0.975")
     }
 }
 
@@ -114,7 +224,7 @@ class BidOpeningCalculation(
     /** 낮은 예정가격부터 정렬한 후보별 결과 */
     val outcomes: List<PlannedPriceOutcome> =
         draw.candidates.map { candidate ->
-            val minimum = minimumAmountOf(candidate.price).amount
+            val minimum = rule.minimumAmountOf(candidate.price).amount
             val lowestAlive = companyCounts.tailMap(minimum).let { if (it.isEmpty()) null else it.firstKey() }
             PlannedPriceOutcome(candidate, minimum, lowestAlive?.takeIf { it <= candidate.price })
         }
@@ -135,33 +245,16 @@ class BidOpeningCalculation(
     }
 
     /**
-     * 예정가격이 정해졌을 때의 탈락선을 구한다.
-     *
-     * 낙찰하한가는 반올림하면 실제 개찰과 어긋나므로 0.01원 단위로 올려 같은 결과가 나오게 한다.
-     *
-     * @param plannedPrice 뽑힌 네 예비가격의 평균(원)
-     * @return 낙찰하한가와 예정가격 순공사원가의 98%
-     */
-    fun minimumAmountOf(plannedPrice: BigDecimal): BidMinimumAmount {
-        val lowerLimit =
-            (plannedPrice - rule.aValue)
-                .multiply(rule.lowerLimitRate)
-                .movePointLeft(PERCENT_DIGITS)
-                .add(rule.aValue)
-                .setScale(AMOUNT_SCALE, RoundingMode.CEILING)
-        return BidMinimumAmount(lowerLimit, constructionCostAmountOf(plannedPrice))
-    }
-
-    /**
      * 투찰금액을 예정가격과 바로 비교할 수 있는 사정률로 바꾼다.
      *
      * @param amount 투찰금액(원)
-     * @return 낙찰하한가가 이 금액이 되는 예정가격은 기초금액의 몇 %인지. 실제 예정가격의 비율보다 낮으면 하한선 미달이다.
+     * @param plannedPrice 실제로 정해진 예정가격(원). 순공사원가 98% 규칙이 있는 개찰인지는 이 가격으로 정한다.
+     * @return 탈락선이 투찰금액과 같아지는 예정가격은 기초금액의 몇 %인지. 실제 예정가격의 비율보다 낮으면 하한선 미달이다.
      */
-    fun bidRateOf(amount: BigDecimal): BigDecimal {
-        val plannedPriceAtLimit = (amount - rule.aValue).multiply(HUNDRED).divide(rule.lowerLimitRate, DIVISION_SCALE, RoundingMode.HALF_UP)
-        return priceRateOf(plannedPriceAtLimit + rule.aValue)
-    }
+    fun bidRateOf(
+        amount: BigDecimal,
+        plannedPrice: BigDecimal,
+    ): BigDecimal = priceRateOf(rule.highestPassingPriceOf(amount, plannedPrice))
 
     /**
      * 예정가격이나 예비가격이 기초금액의 몇 %인지 구한다.
@@ -180,24 +273,9 @@ class BidOpeningCalculation(
     fun averageRateOf(prices: List<BigDecimal>): BigDecimal =
         prices.sumOf { it }.multiply(HUNDRED).divide(rule.baseAmount * prices.size.toBigDecimal(), RATE_SCALE, RoundingMode.HALF_UP)
 
-    /** 순공사원가 98% 규칙은 예정가격 100억 원 미만 공사에만 있다. 공식 기준대로 순공사원가와 그 98%를 각각 원 단위로 올린다. */
-    private fun constructionCostAmountOf(plannedPrice: BigDecimal): BigDecimal? =
-        rule.pureConstructionCost?.takeIf { plannedPrice < COST_RULE_LIMIT }?.let { cost ->
-            cost
-                .multiply(plannedPrice)
-                .divide(rule.baseAmount, 0, RoundingMode.CEILING)
-                .multiply(COST_FLOOR_RATE)
-                .setScale(0, RoundingMode.CEILING)
-                .setScale(AMOUNT_SCALE)
-        }
-
     private companion object {
         const val AMOUNT_SCALE = 2
-        const val PERCENT_DIGITS = 2
         const val RATE_SCALE = 4
-        const val DIVISION_SCALE = 10
         private val HUNDRED = BigDecimal(100)
-        private val COST_FLOOR_RATE = BigDecimal("0.98")
-        private val COST_RULE_LIMIT = BigDecimal("10000000000")
     }
 }

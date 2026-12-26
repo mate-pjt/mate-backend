@@ -41,7 +41,7 @@ internal class BidOpeningAnalysis(
             AnnouncedDraw(plannedPrice, drawnNumbers = reservePrices.filter { it.isDrawn }.map { it.number }.toSet()),
         )
     private val calculation = BidOpeningCalculation(rule, draw, competitors.mapNotNull { it.bidAmount })
-    private val minimumAmount = calculation.minimumAmountOf(plannedPrice)
+    private val minimumAmount = rule.minimumAmountOf(plannedPrice)
 
     /** 실제 예정가격이 기초금액의 몇 %인지 */
     val plannedPriceRate: BigDecimal = calculation.priceRateOf(plannedPrice)
@@ -78,7 +78,7 @@ internal class BidOpeningAnalysis(
         val firstPlaceZones =
             calculation.outcomes
                 .filter { it.firstPlaceAmount != null }
-                .groupBy { calculation.bidRateOf(requireNotNull(it.firstPlaceAmount)).zone() }
+                .groupBy { calculation.bidRateOf(requireNotNull(it.firstPlaceAmount), plannedPrice).zone() }
         val zones = plannedZones.keys.min()..plannedZones.keys.max()
         return BidCompetitionResult(
             baseAmount = rule.baseAmount,
@@ -198,12 +198,13 @@ internal class BidOpeningAnalysis(
         if (replacedAmount != null) others.removeAt(others.indexOfFirst { it.compareTo(replacedAmount) == 0 })
         val outcome = BidOpeningCalculation(rule, draw, others + amount).outcomeOf(amount)
         val position = positionOf(amount)
+        val rivals = others.filter { positionOf(it) == position }
         return BidAmountOutcomeResult(
             bidAmount = amount,
-            bidRate = calculation.bidRateOf(amount),
+            bidRate = calculation.bidRateOf(amount, plannedPrice),
             position = position,
-            expectedRank =
-                if (position == BidAmountPosition.ELIGIBLE) others.count { it >= minimumAmount.amount && it < amount } + 1 else null,
+            expectedRank = if (position == BidAmountPosition.ELIGIBLE) rivals.count { it < amount } + 1 else null,
+            belowMinimumOrder = if (position == BidAmountPosition.BELOW_MINIMUM) rivals.count { it > amount } + 1 else null,
             combinationCount = outcome.combinationCount,
             sameAmountCompanyCount = outcome.sameAmountCompanyCount,
             firstPlaceProbability = outcome.firstPlaceProbability,
@@ -250,10 +251,11 @@ internal class BidOpeningAnalysis(
         val outcome = calculation.outcomeOf(amount)
         return BidOpeningCompanyResult(
             openingRank = openingRank,
+            bidderId = bidderId,
             companyName = companyName,
             ceoName = ceoName,
             bidAmount = amount,
-            bidRate = calculation.bidRateOf(amount),
+            bidRate = calculation.bidRateOf(amount, plannedPrice),
             position = positionOf(amount),
             belowMinimumOrder = null,
             combinationCount = outcome.combinationCount,

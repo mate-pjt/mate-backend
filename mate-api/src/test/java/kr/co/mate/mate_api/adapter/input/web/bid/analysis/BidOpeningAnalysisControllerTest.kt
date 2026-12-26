@@ -25,6 +25,7 @@ import kr.co.mate.mate_api.domain.bidanalysis.BidMinimumAmount
 import kr.co.mate.mate_api.global.config.SecurityConfig
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
+import org.hamcrest.Matchers.nullValue
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.`when`
 import org.springframework.beans.factory.annotation.Autowired
@@ -64,6 +65,7 @@ class BidOpeningAnalysisControllerTest {
             .andExpect(jsonPath("$.data.competition.minimumAmountBasis").value("LOWER_LIMIT"))
             .andExpect(jsonPath("$.data.competition.lowerLimitAmount").value(90_900_000))
             .andExpect(jsonPath("$.data.competition.constructionCostAmount").value(80_000_000))
+            .andExpect(jsonPath("$.data.competition.firstPlace.bidderId").value(11))
             .andExpect(jsonPath("$.data.competition.firstPlace.companyName").value("나 업체"))
             .andExpect(jsonPath("$.data.competition.firstPlace.position").value("ELIGIBLE"))
             .andExpect(jsonPath("$.data.competition.firstPlace.combinationCount").value(364))
@@ -123,6 +125,7 @@ class BidOpeningAnalysisControllerTest {
                 bidRate = BigDecimal("101.0000"),
                 position = BidAmountPosition.ELIGIBLE,
                 expectedRank = 1,
+                belowMinimumOrder = null,
                 combinationCount = 364,
                 sameAmountCompanyCount = 1,
                 firstPlaceProbability = BigDecimal("0.266667"),
@@ -135,6 +138,7 @@ class BidOpeningAnalysisControllerTest {
             .perform(get("$PATH/amount-outcome?amount=90900001&replacedAmount=90900000"))
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.data.expectedRank").value(1))
+            .andExpect(jsonPath("$.data.belowMinimumOrder").value(nullValue()))
             .andExpect(jsonPath("$.data.averageMultiple").value(1.07))
         mockMvc
             .perform(get("$PATH/draw-outcome?numbers=3,5,7,11"))
@@ -189,6 +193,7 @@ class BidOpeningAnalysisControllerTest {
         val FIRST_PLACE =
             BidOpeningCompanyResult(
                 openingRank = 1,
+                bidderId = 11,
                 companyName = "나 업체",
                 ceoName = "대표",
                 bidAmount = BigDecimal("90900000"),

@@ -33,7 +33,7 @@ class BidOpeningAnalysisReader(
         source.missingReason()?.let { return BidOpeningReading.Unavailable(it, source.competitors()) }
         val analysis = source.toAnalysis()
         return if (analysis.matchesOpeningResult(announced = source.participants.filter { it.openingRank == 1 })) {
-            BidOpeningReading.Available(analysis)
+            BidOpeningReading.Available(analysis, analysis.rule.copy(pureConstructionCost = source.baseConstructionCost))
         } else {
             BidOpeningReading.Unavailable(BidOpeningAnalysisStatus.RESULT_MISMATCH, source.competitors())
         }
@@ -117,6 +117,8 @@ class BidOpeningAnalysisReader(
 internal sealed interface BidOpeningReading {
     data class Available(
         val analysis: BidOpeningAnalysis,
+        /** 투찰할 때 알 수 있던 조건. 개찰 뒤에야 공개된 순공사원가는 넣지 않는다. */
+        val ruleBeforeOpening: BidOpeningRule,
     ) : BidOpeningReading
 
     /** status는 AVAILABLE이 아니다. */

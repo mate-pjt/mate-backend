@@ -91,8 +91,20 @@ class BidOpeningAnalysisRefreshServiceTest {
         private val due: List<DueBidOpeningReadModel>,
     ) : BidOpeningAnalysisStorePort {
         val saved = mutableListOf<BidOpeningAnalysisSaveCommand>()
+        private var withdrawnAt: OffsetDateTime? = null
 
-        override fun findDue(limit: Int): List<DueBidOpeningReadModel> = due.take(limit)
+        override fun clearWithdrawn(now: OffsetDateTime) {
+            withdrawnAt = now
+        }
+
+        override fun findDue(
+            now: OffsetDateTime,
+            limit: Int,
+        ): List<DueBidOpeningReadModel> {
+            // 볼 수 없게 된 회차를 먼저 비우고, 지금까지 열린 개찰만 찾는다.
+            assertThat(listOf(now, withdrawnAt)).containsOnly(NOW)
+            return due.take(limit)
+        }
 
         override fun save(command: BidOpeningAnalysisSaveCommand) {
             check(command.opening.bidResultId != FAILING_RESULT_ID) { "저장 실패" }
@@ -112,6 +124,7 @@ class BidOpeningAnalysisRefreshServiceTest {
                 openedAt = NOW.minusHours(1),
                 regionName = null,
                 sourceUpdatedAt = NOW.minusMinutes(5),
+                sourceVersion = BigDecimal.ONE,
             )
     }
 }
