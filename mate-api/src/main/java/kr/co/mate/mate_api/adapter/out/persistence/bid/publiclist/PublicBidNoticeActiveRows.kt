@@ -1,6 +1,8 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bid.publiclist
 
 import kr.co.mate.mate_api.adapter.out.persistence.bid.classification.BidNoticeClassificationSqlOrder
+import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListSort
+import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListView
 import kr.co.mate.mate_api.application.port.out.bid.notice.PublicBidNoticeListRowPageQuery
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
@@ -9,6 +11,8 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_PURCHASE_
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RESULTS
 import org.jooq.DSLContext
 import org.jooq.Field
+import org.jooq.Record
+import org.jooq.Select
 import org.jooq.Table
 import org.jooq.impl.DSL
 import java.math.BigDecimal
@@ -47,10 +51,10 @@ internal class PublicBidNoticeActiveRows(
                 .where(condition)
         val candidates =
             DSL.name("page_candidates").asMaterialized(
-                if (filterAmount) {
-                    eligible
-                } else {
-                    eligible.orderBy(spec.noticeOrderFields(query)).limit(notice.offset.toLong() + notice.size)
+                when {
+                    filterAmount -> eligible
+                    startsFromClosedNotices() -> sortAfterFiltering(eligible)
+                    else -> eligible.orderBy(spec.noticeOrderFields(query)).limit(candidateLimit())
                 },
             )
         val id = requireNotNull(candidates.field(BID_NOTICES.ID))
@@ -91,6 +95,22 @@ internal class PublicBidNoticeActiveRows(
             requireNotNull(page.field(BID_NOTICE_BASE_AMOUNTS.BASE_AMOUNT)),
         )
     }
+
+    /** 전체 목록을 마감순으로 세우면 마감일 인덱스의 앞쪽은 모두 이미 마감한 공고다. */
+    private fun startsFromClosedNotices(): Boolean =
+        query.view == BidNoticeListView.ALL && query.noticeQuery.sort != BidNoticeListSort.NOTICE_PUBLISHED_DESC
+
+    /** 조건에 맞는 공고를 먼저 확정한 뒤 정렬한다. 한 번에 쓰면 PostgreSQL이 마감일 인덱스를 따라 지난 공고를 모두 읽는다. */
+    private fun sortAfterFiltering(eligible: Select<out Record>): Select<out Record> {
+        val matched = DSL.name("matched_notices").asMaterialized(eligible)
+        return dsl
+            .with(matched)
+            .selectFrom(matched)
+            .orderBy(spec.candidateOrder(query, matched))
+            .limit(candidateLimit())
+    }
+
+    private fun candidateLimit(): Long = query.noticeQuery.offset.toLong() + query.noticeQuery.size
 
     /** 분류가 없는 공고도 한 행을 남기고, 공사는 공고 금액을 물품·용역은 해당 분류의 금액을 연결한다. */
     private fun expand(

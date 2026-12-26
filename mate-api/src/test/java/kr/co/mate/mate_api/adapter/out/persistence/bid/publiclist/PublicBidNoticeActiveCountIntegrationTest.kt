@@ -111,6 +111,29 @@ class PublicBidNoticeActiveCountIntegrationTest {
     }
 
     @Test
+    @DisplayName("마감순으로 보면 마감이 가까운 공고부터 나오고 마감일이 없는 공고는 마지막이다")
+    fun findPage_closingOrder_matchesReference() {
+        val expected = jdbc.queryForList("$REFERENCE_SQL ORDER BY n.bid_end_date NULLS LAST, n.id", Long::class.java)
+        val size = 7
+
+        val pages = (0..expected.size / size).flatMap { port.findPage(closingOrderQuery(page = it, size = size)).items }
+
+        assertThat(pages.map { it.notice.id }).containsExactlyElementsOf(expected)
+    }
+
+    @Test
+    @DisplayName("마감순 페이지는 마감일 인덱스를 따라 지난 공고를 읽지 않는다")
+    fun page_closingOrder_skipsClosedNotices() {
+        forceIndexes()
+
+        val page = PublicBidNoticeActiveRows(dsl, spec, closingOrderQuery(page = 0, size = 20)).page()
+
+        assertThat(dsl.explain(dsl.selectFrom(page.table)).plan())
+            .contains("idx_bid_notices_upcoming_or_open")
+            .doesNotContain("idx_bid_notices_bid_end_date")
+    }
+
+    @Test
     @DisplayName("검색어·계약방법·금액·공동수급·날짜 필터와 정렬은 공고 본문을 읽지 않는다")
     fun candidateCondition_filters_useNarrowIndexes() {
         forceIndexes()
@@ -181,6 +204,11 @@ class PublicBidNoticeActiveCountIntegrationTest {
             jointContract = PersonalBidNoticeJointContract.AVAILABLE,
         )
     }
+
+    private fun closingOrderQuery(
+        page: Int,
+        size: Int,
+    ) = allQuery().let { it.copy(noticeQuery = it.noticeQuery.copy(page = page, size = size, sort = BidNoticeListSort.BID_CLOSE_ASC)) }
 
     private fun allQuery() =
         PublicBidNoticeListRowPageQuery(
