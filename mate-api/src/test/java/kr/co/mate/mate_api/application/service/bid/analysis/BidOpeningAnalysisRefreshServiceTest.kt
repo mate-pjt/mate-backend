@@ -148,6 +148,20 @@ class BidOpeningAnalysisRefreshServiceTest {
         assertThat(service.isAllCheckedToday()).isFalse()
     }
 
+    @Test
+    fun `계산에 실패해 다시 할 개찰이 500건 아래로 줄어야 오늘 다 확인했다고 알려 준다`() {
+        val store = RecordingStore(List(500) { DUE.copy(bidResultId = FIRST_FAILING_RESULT_ID + it) })
+        val service = service(store, BidOpeningSample.SOURCE)
+        service.refreshDue()
+        assertThat(service.isAllCheckedToday()).isFalse()
+
+        store.due = store.due.drop(1)
+        service.refreshDue()
+        assertThat(service.isAllCheckedToday()).isTrue()
+        // 기다리는 동안에도 모든 개찰을 다시 확인하지는 않는다.
+        assertThat(store.checkedSince).containsExactly(null, NOW.minusHours(3))
+    }
+
     private fun service(
         store: BidOpeningAnalysisStorePort,
         source: BidOpeningSourceReadModel,
@@ -188,7 +202,7 @@ class BidOpeningAnalysisRefreshServiceTest {
         }
 
         override fun save(command: BidOpeningAnalysisSaveCommand) {
-            check(canSaveAll || command.opening.bidResultId != FAILING_RESULT_ID) { "저장 실패" }
+            check(canSaveAll || command.opening.bidResultId.let { it != FAILING_RESULT_ID && it < FIRST_FAILING_RESULT_ID }) { "저장 실패" }
             saved += command
             whenSaved()
         }
@@ -204,6 +218,9 @@ class BidOpeningAnalysisRefreshServiceTest {
 
     private companion object {
         const val FAILING_RESULT_ID = 99L
+
+        /** 이 번호부터는 모두 저장에 실패한다. */
+        const val FIRST_FAILING_RESULT_ID = 1_000L
         private val NOW = OffsetDateTime.parse("2026-12-25T00:00:00Z")
         private val DUE =
             DueBidOpeningReadModel(

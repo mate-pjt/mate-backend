@@ -47,7 +47,8 @@ class BidOpeningAnalysisRefreshService(
         return saved.size
     }
 
-    override fun isAllCheckedToday(): Boolean = allCheckedOn == OffsetDateTime.now(clock).toDailyWorkDate()
+    override fun isAllCheckedToday(): Boolean =
+        allCheckedOn == OffsetDateTime.now(clock).toDailyWorkDate() && failedResultIds.size < MAX_FAILED
 
     /** 하나 때문에 나머지 회차가 밀리지 않게 여기서 멈춘다. */
     private fun refresh(
@@ -106,6 +107,9 @@ class BidOpeningAnalysisRefreshService(
 
         /** 참여 업체와 예비가격은 개찰 결과보다 30분쯤 늦게 저장되기도 하므로 넉넉히 거슬러 본다. */
         const val CHANGED_HOURS = 3L
+
+        /** 계산에 실패한 개찰이 이만큼 쌓이면 자료가 모자란 것으로 본다. 늘 실패하는 몇 건 때문에 배우는 일이 멈추지는 않게 한다. */
+        const val MAX_FAILED = 500
         private val log = LoggerFactory.getLogger(BidOpeningAnalysisRefreshService::class.java)
     }
 }
