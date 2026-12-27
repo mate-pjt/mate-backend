@@ -2,7 +2,9 @@ package kr.co.mate.mate_api.adapter.out.persistence.bidanalysis
 
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidAmountPosition
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidOpeningAnalysisStatus
+import kr.co.mate.mate_api.application.port.out.bid.analysis.BidOpeningAnalysisProgress
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidOpeningAnalysisStorePort
+import kr.co.mate.mate_api.application.port.out.bid.analysis.BidResultSelection
 import kr.co.mate.mate_api.application.port.out.bid.analysis.DueBidOpeningReadModel
 import kr.co.mate.mate_api.application.port.out.bid.analysis.command.BidOpeningAnalysisSaveCommand
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
@@ -17,6 +19,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RESULT_SO
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_USER_PUBLICATIONS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_OPENING_AGENCIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_OPENING_ANALYSES
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_OPENING_ANALYSIS_PROGRESS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_OPENING_BIDDERS
 import kr.co.mate.mate_api.generated.jooq.tables.references.REGIONS
 import org.jooq.Condition
@@ -41,7 +44,7 @@ class BidOpeningAnalysisStorePersistenceAdapter(
 ) : BidOpeningAnalysisStorePort {
     override fun clearWithdrawn(
         now: OffsetDateTime,
-        changedSince: OffsetDateTime?,
+        selection: BidResultSelection,
     ) {
         val row = dsl.newRecord(BID_OPENING_ANALYSES)
         row.status = BidOpeningAnalysisStatus.PARTICIPANT_MISSING.name
@@ -50,16 +53,19 @@ class BidOpeningAnalysisStorePersistenceAdapter(
         row.setCalculation(null)
         // 버전을 비워 두어, 결과가 다시 공개되면 findDue가 반드시 고르게 한다.
         row.sourceVersion = null
-        val isChanged =
-            changedSince?.let {
-                val changedResults = DSL.select(BID_NOTICE_RESULTS.ID).from(BID_NOTICE_RESULTS).where(BID_NOTICE_RESULTS.UPDATED_AT.ge(it))
-                BID_OPENING_ANALYSES.BID_RESULT_ID.`in`(changedResults)
+        val isSelected =
+            when (selection) {
+                is BidResultSelection.Changed ->
+                    BID_OPENING_ANALYSES.BID_RESULT_ID.`in`(
+                        DSL.select(BID_NOTICE_RESULTS.ID).from(BID_NOTICE_RESULTS).where(BID_NOTICE_RESULTS.UPDATED_AT.ge(selection.since)),
+                    )
+                is BidResultSelection.Chunk -> selection.contains(BID_OPENING_ANALYSES.BID_RESULT_ID)
             }
         dsl
             .update(BID_OPENING_ANALYSES)
             .set(row)
             .where(BID_OPENING_ANALYSES.COMPANY_COUNT.gt(0))
-            .and(isChanged ?: DSL.noCondition())
+            .and(isSelected)
             .andNotExists(
                 DSL
                     .selectOne()
@@ -71,6 +77,8 @@ class BidOpeningAnalysisStorePersistenceAdapter(
             ).execute()
     }
 
+    private fun BidResultSelection.Chunk.contains(resultId: Field<Long?>): Condition = resultId.gt(after).and(resultId.le(upTo))
+
     /** 결과가 공개되어 있고 지워지지 않은, 이미 열린 회차다. */
     private fun isOpened(now: OffsetDateTime): Condition =
         BID_NOTICE_RESULTS.DELETED_AT.isNull
@@ -80,11 +88,15 @@ class BidOpeningAnalysisStorePersistenceAdapter(
 
     override fun findDue(
         now: OffsetDateTime,
-        changedSince: OffsetDateTime?,
-        retryResultIds: Set<Long>,
+        selection: BidResultSelection,
         limit: Int,
     ): List<DueBidOpeningReadModel> {
-        val isChanged = changedSince?.let { BID_NOTICE_RESULTS.UPDATED_AT.ge(it).or(BID_NOTICE_RESULTS.ID.`in`(retryResultIds)) }
+        val isSelected =
+            when (selection) {
+                is BidResultSelection.Changed ->
+                    BID_NOTICE_RESULTS.UPDATED_AT.ge(selection.since).or(BID_NOTICE_RESULTS.ID.`in`(selection.retryResultIds))
+                is BidResultSelection.Chunk -> selection.contains(BID_NOTICE_RESULTS.ID)
+            }
         val results =
             latestUpdates(
                 BID_NOTICE_RESULT_SOURCE_STATES.UPDATED_AT,
@@ -138,7 +150,7 @@ class BidOpeningAnalysisStorePersistenceAdapter(
             .leftJoin(BID_OPENING_ANALYSES)
             .on(BID_OPENING_ANALYSES.BID_RESULT_ID.eq(BID_NOTICE_RESULTS.ID))
             .where(isOpened(now))
-            .and(isChanged ?: DSL.noCondition())
+            .and(isSelected)
             .and(agencyName.isNotNull)
             // 아직 계산하지 않은 회차는 버전이 NULL이라 여기에 든다.
             .and(BID_OPENING_ANALYSES.SOURCE_VERSION.isDistinctFrom(sourceVersion))
@@ -215,6 +227,53 @@ class BidOpeningAnalysisStorePersistenceAdapter(
                 .on(REGIONS.ID.eq(BID_NOTICE_PARTICIPATION_REGION_CURRENT_ITEMS.REGION_ID))
                 .where(BID_NOTICE_PARTICIPATION_REGION_CURRENT_ITEMS.BID_NOTICE_ID.eq(BID_NOTICES.ID)),
         )
+    }
+
+    override fun findChunkEnd(
+        resultId: Long,
+        size: Int,
+    ): Long? {
+        val chunk =
+            DSL
+                .select(BID_NOTICE_RESULTS.ID)
+                .from(BID_NOTICE_RESULTS)
+                .where(BID_NOTICE_RESULTS.ID.gt(resultId))
+                .orderBy(BID_NOTICE_RESULTS.ID)
+                .limit(size)
+                .asTable("chunk")
+        return dsl
+            .select(DSL.max(chunk.field(BID_NOTICE_RESULTS.ID)))
+            .from(chunk)
+            .fetchOne()
+            ?.value1()
+    }
+
+    override fun findProgress(): BidOpeningAnalysisProgress? =
+        dsl.selectFrom(BID_OPENING_ANALYSIS_PROGRESS).fetchOne { row ->
+            BidOpeningAnalysisProgress(
+                changesCheckedAt = requireNotNull(row.changesCheckedAt),
+                fullCheckDate = requireNotNull(row.fullCheckDate),
+                fullCheckedResultId = requireNotNull(row.fullCheckedResultId),
+                isFullCheckDone = requireNotNull(row.isFullCheckDone),
+                failedResultIds = requireNotNull(row.failedResultIds).filterNotNull().toSet(),
+            )
+        }
+
+    override fun saveProgress(progress: BidOpeningAnalysisProgress) {
+        val row = dsl.newRecord(BID_OPENING_ANALYSIS_PROGRESS)
+        row.id = PROGRESS_ID
+        row.changesCheckedAt = progress.changesCheckedAt
+        row.fullCheckDate = progress.fullCheckDate
+        row.fullCheckedResultId = progress.fullCheckedResultId
+        row.isFullCheckDone = progress.isFullCheckDone
+        row.failedResultIds = progress.failedResultIds.toTypedArray()
+        dsl
+            .insertInto(BID_OPENING_ANALYSIS_PROGRESS)
+            .set(row)
+            .onConflict(BID_OPENING_ANALYSIS_PROGRESS.ID)
+            .doUpdate()
+            .setAllToExcluded()
+            .execute()
     }
 
     /**
@@ -313,6 +372,9 @@ class BidOpeningAnalysisStorePersistenceAdapter(
     }
 
     private companion object {
+        /** 한 줄만 두는 표다. */
+        const val PROGRESS_ID: Short = 1
+
         /** 재입찰이 정해지면 다음 회차를 이 상태로 미리 만든다. */
         const val NOT_PUBLISHED = "NOT_PUBLISHED"
 

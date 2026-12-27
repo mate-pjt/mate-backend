@@ -1,9 +1,13 @@
 package kr.co.mate.mate_api.application.service.bid.analysis
 
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidOpeningAnalysisStatus
+import kr.co.mate.mate_api.application.port.out.bid.analysis.BidOpeningAnalysisProgress
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidOpeningAnalysisStorePort
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidOpeningSourceReadModel
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidOpeningSourceReadModel.Participant
+import kr.co.mate.mate_api.application.port.out.bid.analysis.BidResultSelection
+import kr.co.mate.mate_api.application.port.out.bid.analysis.BidResultSelection.Changed
+import kr.co.mate.mate_api.application.port.out.bid.analysis.BidResultSelection.Chunk
 import kr.co.mate.mate_api.application.port.out.bid.analysis.DueBidOpeningReadModel
 import kr.co.mate.mate_api.application.port.out.bid.analysis.command.BidOpeningAnalysisSaveCommand
 import kr.co.mate.mate_api.application.port.out.bid.analysis.command.BidOpeningAnalysisSaveCommand.Bidder
@@ -96,51 +100,69 @@ class BidOpeningAnalysisRefreshServiceTest {
         service.refreshDue()
         service.refreshDue()
 
-        assertThat(store.checkedSince).containsExactly(null, NOW.minusHours(3), NOW.minusHours(3), NOW.minusHours(3))
-        assertThat(store.retried).containsExactly(emptySet(), setOf(FAILING_RESULT_ID), setOf(FAILING_RESULT_ID), emptySet())
+        assertThat(store.changes.map { it.retryResultIds })
+            .containsExactly(emptySet(), setOf(FAILING_RESULT_ID), setOf(FAILING_RESULT_ID), emptySet())
     }
 
     @Test
-    fun `처음과 새벽 4시가 지난 뒤에만 개찰을 모두 확인하고, 평소에는 세 시간 안에 결과가 바뀐 개찰만 확인한다`() {
-        val store = RecordingStore(listOf(DUE))
+    fun `모든 개찰은 하루에 한 번 새벽 4시부터 묶음으로 나눠 확인한다`() {
+        val store = RecordingStore(emptyList(), lastResultId = 7_000)
         val service = service(store, BidOpeningSample.SOURCE)
         val nextDawn = OffsetDateTime.parse("2026-12-25T19:00:00Z")
 
-        for (time in listOf(NOW, NOW.plusMinutes(10), nextDawn.minusSeconds(1), nextDawn, nextDawn.plusMinutes(10))) {
-            now = time
-            service.refreshDue()
-        }
+        repeat(5) { service.refreshDue() }
+        now = nextDawn.minusSeconds(1)
+        service.refreshDue()
+        assertThat(store.chunks).containsExactly(Chunk(0, 3_000), Chunk(3_000, 6_000), Chunk(6_000, 7_000))
 
-        assertThat(store.checkedSince)
-            .containsExactly(null, NOW.minusMinutes(170), nextDawn.minusSeconds(1).minusHours(3), null, nextDawn.minusMinutes(170))
+        store.chunks.clear()
+        now = nextDawn
+        service.refreshDue()
+        assertThat(store.chunks).containsExactly(Chunk(0, 3_000))
     }
 
     @Test
-    fun `계산할 개찰이 한 묶음을 다 채우면 남은 개찰이 없을 때까지 모두 확인한다`() {
-        val store = RecordingStore(emptyList())
+    fun `서버를 다시 켜면 마지막 확인 세 시간 전부터 바뀐 개찰과 남은 묶음만 이어서 확인한다`() {
+        val store = RecordingStore(emptyList(), lastResultId = 7_000)
+        service(store, BidOpeningSample.SOURCE).refreshDue()
+        store.changes.clear()
+        store.chunks.clear()
+
+        now = NOW.plusHours(5)
+        service(store, BidOpeningSample.SOURCE).refreshDue()
+
+        assertThat(store.changes).containsExactly(Changed(NOW.minusHours(3), emptySet()))
+        assertThat(store.chunks).containsExactly(Chunk(3_000, 6_000))
+    }
+
+    @Test
+    fun `바뀐 개찰이 한 묶음을 다 채우면 다음에도 같은 때부터 확인한다`() {
+        val store = RecordingStore(List(3_000) { DUE })
         val service = service(store, BidOpeningSample.SOURCE.copy(aValue = null))
+        service.refreshDue()
+        store.due = listOf(DUE)
+        now = NOW.plusMinutes(10)
+        service.refreshDue()
+        now = NOW.plusMinutes(20)
+        service.refreshDue()
 
-        for (dueCount in listOf(3_000, 1, 3_000, 1, 1)) {
-            store.due = List(dueCount) { DUE }
-            service.refreshDue()
-        }
-
-        assertThat(store.checkedSince).containsExactly(null, null, NOW.minusHours(3), null, NOW.minusHours(3))
+        assertThat(store.changes.map { it.since }).containsExactly(NOW.minusHours(3), NOW.minusHours(3), NOW.minusMinutes(170))
     }
 
     @Test
     fun `모든 개찰을 확인해 계산을 마친 뒤부터 다음 새벽 4시까지만 오늘 다 확인했다고 알려 준다`() {
-        val store = RecordingStore(List(3_000) { DUE })
+        val store = RecordingStore(List(3_000) { DUE }, lastResultId = 1)
         val service = service(store, BidOpeningSample.SOURCE.copy(aValue = null))
         assertThat(service.isAllCheckedToday()).isFalse()
 
-        service.refreshDue()
+        // 묶음은 하나뿐이지만 바뀐 개찰이 더 남아 있을 수 있다.
+        repeat(2) { service.refreshDue() }
         assertThat(service.isAllCheckedToday()).isFalse()
 
         store.due = listOf(DUE)
-        store.whenSaved = { assertThat(service.isAllCheckedToday()).isFalse() }
         service.refreshDue()
         assertThat(service.isAllCheckedToday()).isTrue()
+        assertThat(service(store, BidOpeningSample.SOURCE).isAllCheckedToday()).isTrue()
 
         now = OffsetDateTime.parse("2026-12-25T18:59:59Z")
         assertThat(service.isAllCheckedToday()).isTrue()
@@ -158,8 +180,6 @@ class BidOpeningAnalysisRefreshServiceTest {
         store.due = store.due.drop(1)
         service.refreshDue()
         assertThat(service.isAllCheckedToday()).isTrue()
-        // 기다리는 동안에도 모든 개찰을 다시 확인하지는 않는다.
-        assertThat(store.checkedSince).containsExactly(null, NOW.minusHours(3))
     }
 
     private fun service(
@@ -169,42 +189,56 @@ class BidOpeningAnalysisRefreshServiceTest {
 
     private inner class RecordingStore(
         var due: List<DueBidOpeningReadModel>,
+        /** 회차 번호는 1부터 이 번호까지 빈틈없이 있다. */
+        private val lastResultId: Long = 0,
     ) : BidOpeningAnalysisStorePort {
         val saved = mutableListOf<BidOpeningAnalysisSaveCommand>()
 
-        /** 실행할 때마다 언제부터 바뀐 개찰을 확인했는지. null이면 모두 확인했다. */
-        val checkedSince = mutableListOf<OffsetDateTime?>()
+        /** 실행할 때마다 확인한, 결과가 바뀐 개찰의 범위 */
+        val changes = mutableListOf<Changed>()
 
-        /** 실행할 때마다 결과가 언제 바뀌었든 함께 찾은 회차 */
-        val retried = mutableListOf<Set<Long>>()
+        /** 모든 개찰을 나눠 확인한 묶음 */
+        val chunks = mutableListOf<Chunk>()
         var canSaveAll = false
-        var whenSaved = {}
+        private var progress: BidOpeningAnalysisProgress? = null
+        private var cleared: BidResultSelection? = null
 
         override fun clearWithdrawn(
             now: OffsetDateTime,
-            changedSince: OffsetDateTime?,
+            selection: BidResultSelection,
         ) {
             assertThat(now).isEqualTo(this@BidOpeningAnalysisRefreshServiceTest.now)
-            checkedSince += changedSince
+            cleared = selection
         }
 
         override fun findDue(
             now: OffsetDateTime,
-            changedSince: OffsetDateTime?,
-            retryResultIds: Set<Long>,
+            selection: BidResultSelection,
             limit: Int,
         ): List<DueBidOpeningReadModel> {
             // 볼 수 없게 된 회차를 먼저 비우고, 같은 범위에서 지금까지 열린 개찰만 찾는다.
             assertThat(now).isEqualTo(this@BidOpeningAnalysisRefreshServiceTest.now)
-            assertThat(changedSince).isEqualTo(checkedSince.last())
-            retried += retryResultIds
-            return due.take(limit)
+            assertThat(selection).isEqualTo(cleared)
+            return when (selection) {
+                is Changed -> due.take(limit).also { changes += selection }
+                is Chunk -> emptyList<DueBidOpeningReadModel>().also { chunks += selection }
+            }
+        }
+
+        override fun findChunkEnd(
+            resultId: Long,
+            size: Int,
+        ): Long? = minOf(resultId + size, lastResultId).takeIf { it > resultId }
+
+        override fun findProgress(): BidOpeningAnalysisProgress? = progress
+
+        override fun saveProgress(progress: BidOpeningAnalysisProgress) {
+            this.progress = progress
         }
 
         override fun save(command: BidOpeningAnalysisSaveCommand) {
             check(canSaveAll || command.opening.bidResultId.let { it != FAILING_RESULT_ID && it < FIRST_FAILING_RESULT_ID }) { "저장 실패" }
             saved += command
-            whenSaved()
         }
     }
 
