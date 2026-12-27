@@ -89,8 +89,8 @@ class BidOpeningAnalysisStorePersistenceAdapterTest {
         val before = ids.first() - 1
 
         assertThat(port.findChunkEnd(before, size = 2)).isEqualTo(ids[1])
-        assertThat(port.findChunkEnd(ids[1], size = 2)).isEqualTo(ids[2])
-        assertThat(port.findChunkEnd(ids[2], size = 2)).isNull()
+        assertThat(port.findChunkEnd(ids[1], size = 1)).isEqualTo(ids[2])
+        assertThat(port.findChunkEnd(ids[1], size = 2)).isNull()
         val first = Chunk(before, ids[1])
         assertThat(findDue(first).map { it.bidResultId }).containsExactlyInAnyOrder(ids[0], ids[1])
         assertThat(findDue(Chunk(ids[1], ids[2])).map { it.bidResultId }).containsExactly(ids[2])
@@ -106,6 +106,7 @@ class BidOpeningAnalysisStorePersistenceAdapterTest {
         assertThat(port.findProgress()).isNull()
         val progress = BidOpeningAnalysisProgress(OPENED_AT, LocalDate.parse("2026-12-25"), 3_000, isFullCheckDone = false, setOf(7, 8))
         port.saveProgress(progress)
+        assertThat(port.findProgress()?.failedResultIds).containsExactlyInAnyOrder(7, 8)
         val next = progress.copy(changesCheckedAt = OPENED_AT.plusMinutes(10), isFullCheckDone = true, failedResultIds = emptySet())
         port.saveProgress(next)
 

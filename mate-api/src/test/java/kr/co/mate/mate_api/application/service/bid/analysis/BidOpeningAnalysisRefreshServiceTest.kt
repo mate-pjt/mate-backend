@@ -113,7 +113,7 @@ class BidOpeningAnalysisRefreshServiceTest {
         repeat(5) { service.refreshDue() }
         now = nextDawn.minusSeconds(1)
         service.refreshDue()
-        assertThat(store.chunks).containsExactly(Chunk(0, 3_000), Chunk(3_000, 6_000), Chunk(6_000, 7_000))
+        assertThat(store.chunks).containsExactly(Chunk(0, 3_000), Chunk(3_000, 6_000), Chunk(6_000, Long.MAX_VALUE))
 
         store.chunks.clear()
         now = nextDawn
@@ -133,6 +133,33 @@ class BidOpeningAnalysisRefreshServiceTest {
 
         assertThat(store.changes).containsExactly(Changed(NOW.minusHours(3), emptySet()))
         assertThat(store.chunks).containsExactly(Chunk(3_000, 6_000))
+    }
+
+    @Test
+    fun `나눠 확인한 묶음의 개찰도 저장하고 실패하면 다음에 다시 고른다`() {
+        val store = RecordingStore(emptyList(), lastResultId = 7_000)
+        store.dueInChunks = listOf(DUE.copy(bidResultId = FAILING_RESULT_ID), DUE)
+        val service = service(store, BidOpeningSample.SOURCE)
+
+        assertThat(service.refreshDue()).isEqualTo(1)
+        service.refreshDue()
+
+        assertThat(store.saved.map { it.opening.bidResultId }).containsExactly(DUE.bidResultId)
+        assertThat(store.changes.last().retryResultIds).containsExactly(FAILING_RESULT_ID)
+    }
+
+    @Test
+    fun `바뀐 개찰이 많아 이번에 고르지 못한 실패 회차는 다음에 다시 고른다`() {
+        val store = RecordingStore(listOf(DUE.copy(bidResultId = FAILING_RESULT_ID)))
+        val service = service(store, BidOpeningSample.SOURCE.copy(aValue = null))
+        service.refreshDue()
+        store.due = List(3_000) { DUE }
+        service.refreshDue()
+        store.due = emptyList()
+        repeat(2) { service.refreshDue() }
+
+        assertThat(store.changes.map { it.retryResultIds })
+            .containsExactly(emptySet(), setOf(FAILING_RESULT_ID), setOf(FAILING_RESULT_ID), emptySet())
     }
 
     @Test
@@ -156,7 +183,7 @@ class BidOpeningAnalysisRefreshServiceTest {
         assertThat(service.isAllCheckedToday()).isFalse()
 
         // 묶음은 하나뿐이지만 바뀐 개찰이 더 남아 있을 수 있다.
-        repeat(2) { service.refreshDue() }
+        service.refreshDue()
         assertThat(service.isAllCheckedToday()).isFalse()
 
         store.due = listOf(DUE)
@@ -165,6 +192,9 @@ class BidOpeningAnalysisRefreshServiceTest {
         assertThat(service(store, BidOpeningSample.SOURCE).isAllCheckedToday()).isTrue()
 
         now = OffsetDateTime.parse("2026-12-25T18:59:59Z")
+        // 오래 꺼져 있었으면 그동안 바뀐 개찰을 확인한 뒤에 알려 준다.
+        assertThat(service.isAllCheckedToday()).isFalse()
+        service.refreshDue()
         assertThat(service.isAllCheckedToday()).isTrue()
         now = now.plusSeconds(1)
         assertThat(service.isAllCheckedToday()).isFalse()
@@ -199,6 +229,7 @@ class BidOpeningAnalysisRefreshServiceTest {
 
         /** 모든 개찰을 나눠 확인한 묶음 */
         val chunks = mutableListOf<Chunk>()
+        var dueInChunks = emptyList<DueBidOpeningReadModel>()
         var canSaveAll = false
         private var progress: BidOpeningAnalysisProgress? = null
         private var cleared: BidResultSelection? = null
@@ -221,14 +252,18 @@ class BidOpeningAnalysisRefreshServiceTest {
             assertThat(selection).isEqualTo(cleared)
             return when (selection) {
                 is Changed -> due.take(limit).also { changes += selection }
-                is Chunk -> emptyList<DueBidOpeningReadModel>().also { chunks += selection }
+                is Chunk ->
+                    dueInChunks.filter { it.bidResultId > selection.after && it.bidResultId <= selection.upTo }.also {
+                        chunks +=
+                            selection
+                    }
             }
         }
 
         override fun findChunkEnd(
             resultId: Long,
             size: Int,
-        ): Long? = minOf(resultId + size, lastResultId).takeIf { it > resultId }
+        ): Long? = (resultId + size).takeIf { it <= lastResultId }
 
         override fun findProgress(): BidOpeningAnalysisProgress? = progress
 

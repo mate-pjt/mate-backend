@@ -40,11 +40,11 @@ interface BidOpeningAnalysisStorePort {
     ): List<DueBidOpeningReadModel>
 
     /**
-     * 모든 회차를 번호 순서로 나눠 확인할 때, 다음 묶음의 마지막 번호를 찾는다.
+     * 모든 회차를 번호 순서로 나눠 확인할 때, 회차를 다 채운 다음 묶음의 마지막 번호를 찾는다.
      *
      * @param resultId 이 번호까지는 확인했다.
-     * @param size 한 묶음의 최대 회차 수
-     * @return 다음 묶음의 마지막 번호. 남은 회차가 없으면 null
+     * @param size 한 묶음의 회차 수
+     * @return 다음 묶음의 마지막 번호. 남은 회차가 한 묶음보다 적으면 null
      */
     fun findChunkEnd(
         resultId: Long,

@@ -37,36 +37,43 @@ class BidOpeningAnalysisRefreshService(
         val last = store.findProgress() ?: BidOpeningAnalysisProgress(now, today, NOTHING_CHECKED, isFullCheckDone = false, emptySet())
         val changed = check(BidResultSelection.Changed(last.changesCheckedAt.minusHours(LATE_SAVE_HOURS), last.failedResultIds), now)
 
-        val checkedResultId = if (last.fullCheckDate == today) last.fullCheckedResultId else NOTHING_CHECKED
-        val chunkEnd = if (last.isFullCheckDone && last.fullCheckDate == today) null else store.findChunkEnd(checkedResultId, BATCH_SIZE)
-        val chunk = chunkEnd?.let { check(BidResultSelection.Chunk(checkedResultId, it), now) }
+        val isSameDay = last.fullCheckDate == today
+        val isDone = isSameDay && last.isFullCheckDone
+        val checkedResultId = if (isSameDay) last.fullCheckedResultId else NOTHING_CHECKED
+        // 한 묶음을 다 채우지 못하면 마지막 묶음이다. 그 뒤에 생긴 회차는 바뀐 개찰로 확인하므로 기다리지 않고 끝낸다.
+        val chunkEnd = if (isDone) null else store.findChunkEnd(checkedResultId, BATCH_SIZE)
+        val chunk = if (isDone) null else check(BidResultSelection.Chunk(checkedResultId, chunkEnd ?: Long.MAX_VALUE), now)
 
-        // 한 묶음을 다 채웠으면 바뀐 개찰이 더 남아 있을 수 있어, 다음에도 같은 때부터 확인한다.
-        val areChangesLeft = changed.dueCount == BATCH_SIZE
+        // 한 묶음을 다 채웠으면 바뀐 개찰이 더 남아 있을 수 있어, 다음에도 같은 때부터 확인한다. 이번에 고르지 못한 실패 회차도 남긴다.
+        val areChangesLeft = changed.dueResultIds.size == BATCH_SIZE
+        val unselectedResultIds = if (areChangesLeft) last.failedResultIds - changed.dueResultIds.toSet() else emptySet()
         store.saveProgress(
             BidOpeningAnalysisProgress(
                 changesCheckedAt = if (areChangesLeft) last.changesCheckedAt else now,
                 fullCheckDate = today,
                 fullCheckedResultId = chunkEnd ?: checkedResultId,
                 isFullCheckDone = chunkEnd == null && !areChangesLeft,
-                failedResultIds = changed.failedResultIds + chunk?.failedResultIds.orEmpty(),
+                failedResultIds = changed.failedResultIds + chunk?.failedResultIds.orEmpty() + unselectedResultIds,
             ),
         )
         return changed.savedCount + (chunk?.savedCount ?: 0)
     }
 
+    /** 서버가 꺼져 있던 동안 바뀐 개찰을 아직 확인하지 않았으면, 전에 다 확인했어도 기다리게 한다. */
     override fun isAllCheckedToday(): Boolean {
+        val now = OffsetDateTime.now(clock)
         val progress = store.findProgress() ?: return false
         return progress.isFullCheckDone &&
-            progress.fullCheckDate == OffsetDateTime.now(clock).toDailyWorkDate() &&
+            progress.fullCheckDate == now.toDailyWorkDate() &&
+            progress.changesCheckedAt >= now.minusHours(RECENT_CHECK_HOURS) &&
             progress.failedResultIds.size < MAX_FAILED
     }
 
     private class Checked(
-        val dueCount: Int,
+        val dueResultIds: List<Long>,
         val failedResultIds: Set<Long>,
     ) {
-        val savedCount = dueCount - failedResultIds.size
+        val savedCount = dueResultIds.size - failedResultIds.size
     }
 
     private fun check(
@@ -75,7 +82,8 @@ class BidOpeningAnalysisRefreshService(
     ): Checked {
         store.clearWithdrawn(now, selection)
         val openings = store.findDue(now, selection, BATCH_SIZE)
-        return Checked(openings.size, openings.filterNot { refresh(it, now) }.map { it.bidResultId }.toSet())
+        val failed = openings.filterNot { refresh(it, now) }
+        return Checked(openings.map { it.bidResultId }, failed.map { it.bidResultId }.toSet())
     }
 
     /** 하나 때문에 나머지 회차가 밀리지 않게 여기서 멈춘다. */
@@ -135,6 +143,9 @@ class BidOpeningAnalysisRefreshService(
 
         /** 참여 업체와 예비가격은 개찰 결과보다 30분쯤 늦게 저장되기도 하므로 넉넉히 거슬러 본다. */
         const val LATE_SAVE_HOURS = 3L
+
+        /** 10분마다 확인하므로, 이보다 오래됐으면 서버를 막 켰거나 계산 작업이 멈춘 것이다. */
+        const val RECENT_CHECK_HOURS = 1L
 
         /** 계산에 실패한 개찰이 이만큼 쌓이면 자료가 모자란 것으로 본다. 늘 실패하는 몇 건 때문에 배우는 일이 멈추지는 않게 한다. */
         const val MAX_FAILED = 500
