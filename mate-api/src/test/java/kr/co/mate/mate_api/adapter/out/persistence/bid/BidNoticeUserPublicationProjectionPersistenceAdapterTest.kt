@@ -13,6 +13,11 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.jooq.DSLContext
+import org.jooq.ExecuteContext
+import org.jooq.impl.DSL
+import org.jooq.impl.DefaultExecuteListener
+import org.jooq.impl.DefaultExecuteListenerProvider
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -21,13 +26,16 @@ import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.transaction.IllegalTransactionStateException
+import org.springframework.transaction.support.TransactionTemplate
 import java.sql.Timestamp
+import java.time.Clock
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -50,6 +58,15 @@ class BidNoticeUserPublicationProjectionPersistenceAdapterTest {
 
     @Autowired
     private lateinit var jdbcTemplate: JdbcTemplate
+
+    @Autowired
+    private lateinit var dsl: DSLContext
+
+    @Autowired
+    private lateinit var clock: Clock
+
+    @Autowired
+    private lateinit var transactionTemplate: TransactionTemplate
 
     @BeforeEach
     fun setUp() {
@@ -110,6 +127,50 @@ class BidNoticeUserPublicationProjectionPersistenceAdapterTest {
 
         assertThat(requirements(noticeId)).isEqualTo(beforeReplay)
         assertThat(publicationTime(noticeId)).isEqualTo(publishedAt)
+    }
+
+    @Test
+    fun `여러 공고를 한 번에 받아도 공고마다 자기 최초 시각으로 공개하고 덜 끝난 공고는 남겨 둔다`() {
+        val runId = insertRun()
+        val first = insertNotice("PRJ-BATCH-1", BidType.CONSTRUCTION)
+        val second = insertNotice("PRJ-BATCH-2", BidType.CONSTRUCTION)
+        val published = insertNotice("PRJ-BATCH-DONE", BidType.CONSTRUCTION)
+        val incomplete = insertNotice("PRJ-BATCH-WAIT", BidType.CONSTRUCTION)
+        projectionPort.project(
+            listOf(first to 10, second to 11, published to 12).flatMap { (noticeId, hour) -> enrichmentFacts(noticeId, runId, hour) },
+        )
+        projectionPort.project(listOf(fact(published, BASE_AMOUNT, NO_ROWS, BASE_AMOUNT_TARGET, runId, at(13))))
+
+        val result =
+            projectionPort.project(
+                listOf(first to 14, second to 15, published to 16, incomplete to 17).map { (noticeId, hour) ->
+                    fact(noticeId, BASE_AMOUNT, HAS_ROWS, BASE_AMOUNT_TARGET, runId, at(hour))
+                },
+            )
+
+        assertThat(result).containsExactlyInAnyOrder(first, second, published)
+        assertThat(listOf(first, second, published, incomplete).map(::publicationTime))
+            .containsExactly(at(14).toInstant(), at(15).toInstant(), at(13).toInstant(), null)
+        assertThat(requirementOutcomes(published)).containsEntry("BASE_AMOUNT", "NO_ROWS")
+        assertThat(requirementOutcomes(incomplete)).containsEntry("BASE_AMOUNT", "HAS_ROWS")
+    }
+
+    @Test
+    fun `공고가 늘어도 DB를 왕복하는 횟수는 늘지 않는다`() {
+        val runId = insertRun()
+        val counts =
+            listOf(1, 5).map { size ->
+                val noticeIds = List(size) { insertNotice("PRJ-COUNT-$size-$it", BidType.CONSTRUCTION) }
+                countExecutions { store ->
+                    store.project(
+                        noticeIds.flatMap { noticeId ->
+                            enrichmentFacts(noticeId, runId, 10) + fact(noticeId, BASE_AMOUNT, NO_ROWS, BASE_AMOUNT_TARGET, runId, at(11))
+                        },
+                    )
+                }
+            }
+
+        assertThat(counts.last()).isEqualTo(counts.first())
     }
 
     @Test
@@ -201,6 +262,26 @@ class BidNoticeUserPublicationProjectionPersistenceAdapterTest {
         assertThatThrownBy {
             store.project(listOf(fact(noticeId, LICENSE_LIMIT, HAS_ROWS, ENRICHMENT_STATUS, runId, at(10))))
         }.isInstanceOf(IllegalTransactionStateException::class.java)
+    }
+
+    private fun enrichmentFacts(
+        noticeId: Long,
+        runId: Long,
+        hour: Int,
+    ) = listOf(LICENSE_LIMIT, PARTICIPATION_REGION).map { fact(noticeId, it, NO_ROWS, ENRICHMENT_STATUS, runId, at(hour)) }
+
+    /** 묶음으로 보낸 SQL은 한 번으로 세어, 저장소가 DB에 다녀온 횟수를 돌려준다. */
+    private fun countExecutions(action: (BidNoticeUserPublicationStore) -> Unit): Int {
+        val count = AtomicInteger()
+        val listener =
+            object : DefaultExecuteListener() {
+                override fun executeStart(ctx: ExecuteContext) {
+                    count.incrementAndGet()
+                }
+            }
+        val configuration = dsl.configuration().derive(DefaultExecuteListenerProvider(listener))
+        transactionTemplate.executeWithoutResult { action(BidNoticeUserPublicationStore(DSL.using(configuration), clock)) }
+        return count.get()
     }
 
     private fun insertNotice(
