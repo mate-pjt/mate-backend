@@ -30,13 +30,13 @@ interface BidOpeningAnalysisStorePort {
      *
      * @param now 이 시각까지 열린 개찰만 찾는다.
      * @param selection 확인할 회차
-     * @param limit 최대 회차 수
+     * @param limit 최대 회차 수. null이면 고른 회차를 모두 찾는다.
      * @return 계산할 회차. 없으면 빈 목록
      */
     fun findDue(
         now: OffsetDateTime,
         selection: BidResultSelection,
-        limit: Int,
+        limit: Int?,
     ): List<DueBidOpeningReadModel>
 
     /**

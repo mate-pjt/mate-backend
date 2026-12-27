@@ -39,13 +39,15 @@ class BidOpeningAnalysisRefreshService(
         val now = OffsetDateTime.now(clock)
         val today = now.toDailyWorkDate()
         val last = store.findProgress() ?: BidOpeningAnalysisProgress(now, today, NOTHING_CHECKED, isFullCheckDone = false, emptySet())
-        val changed = check(BidResultSelection.Changed(last.changesCheckedAt.minusHours(LATE_SAVE_HOURS), last.failedResultIds), now)
+        val changed =
+            check(BidResultSelection.Changed(last.changesCheckedAt.minusHours(LATE_SAVE_HOURS), last.failedResultIds), now, BATCH_SIZE)
 
         val isSameDay = last.fullCheckDate == today
         val isDone = isSameDay && last.isFullCheckDone
         val checkedResultId = if (isSameDay) last.fullCheckedResultId else NOTHING_CHECKED
         val nextChunk = if (isDone) null else store.findNextChunk(checkedResultId, BATCH_SIZE)
-        val chunk = nextChunk?.let { check(BidResultSelection.Chunk(checkedResultId, it.lastResultId), now) }
+        // 묶음은 번호로 범위를 정했으니 모두 확인한다. 고른 뒤에 앞 번호가 늦게 저장돼 몇 건 늘어도 밀리는 회차가 없다.
+        val chunk = nextChunk?.let { check(BidResultSelection.Chunk(checkedResultId, it.lastResultId), now, limit = null) }
         // 한 묶음을 다 채우지 못하면 마지막 묶음이다. 그 뒤에 생긴 회차는 바뀐 개찰로 확인하므로 기다리지 않고 끝낸다.
         val isLastChunk = nextChunk == null || nextChunk.resultCount < BATCH_SIZE
 
@@ -84,9 +86,10 @@ class BidOpeningAnalysisRefreshService(
     private fun check(
         selection: BidResultSelection,
         now: OffsetDateTime,
+        limit: Int?,
     ): Checked {
         store.clearWithdrawn(now, selection)
-        val openings = store.findDue(now, selection, BATCH_SIZE)
+        val openings = store.findDue(now, selection, limit)
         val failed = openings.filterNot { refresh(it, now) }
         return Checked(openings.map { it.bidResultId }, failed.map { it.bidResultId }.toSet())
     }

@@ -94,6 +94,7 @@ class BidOpeningAnalysisStorePersistenceAdapterTest {
         assertThat(port.findNextChunk(ids[2], size = 2)).isNull()
         val first = Chunk(before, ids[1])
         assertThat(findDue(first).map { it.bidResultId }).containsExactlyInAnyOrder(ids[0], ids[1])
+        assertThat(findDue(first, limit = null)).hasSize(2)
         assertThat(findDue(Chunk(ids[1], ids[2])).map { it.bidResultId }).containsExactly(ids[2])
 
         findDue().forEach { port.save(commandOf(it)) }
@@ -366,7 +367,7 @@ class BidOpeningAnalysisStorePersistenceAdapterTest {
 
     private fun findDue(
         selection: BidResultSelection = ALL,
-        limit: Int = 10,
+        limit: Int? = 10,
     ) = port.findDue(OPENED_AT, selection, limit)
 
     /** 회차마다 저장한 상태, 업체 수, 참여 업체와 값이 있는 계산 열의 수 */

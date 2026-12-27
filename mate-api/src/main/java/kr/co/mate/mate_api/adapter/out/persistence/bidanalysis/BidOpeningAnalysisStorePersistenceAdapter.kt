@@ -90,7 +90,7 @@ class BidOpeningAnalysisStorePersistenceAdapter(
     override fun findDue(
         now: OffsetDateTime,
         selection: BidResultSelection,
-        limit: Int,
+        limit: Int?,
     ): List<DueBidOpeningReadModel> {
         val isSelected =
             when (selection) {
@@ -156,7 +156,7 @@ class BidOpeningAnalysisStorePersistenceAdapter(
             // 아직 계산하지 않은 회차는 버전이 NULL이라 여기에 든다.
             .and(BID_OPENING_ANALYSES.SOURCE_VERSION.isDistinctFrom(sourceVersion))
             .orderBy(OPENED_AT.desc(), BID_NOTICE_RESULTS.ID.desc())
-            .limit(limit)
+            .limit(limit ?: Int.MAX_VALUE)
             .fetch { row ->
                 DueBidOpeningReadModel(
                     bidNoticeId = requireNotNull(row[BID_NOTICES.ID]),

@@ -226,6 +226,20 @@ class BidOpeningAnalysisRefreshServiceTest {
     }
 
     @Test
+    fun `묶음을 고른 뒤 앞 번호가 늦게 저장돼 한 묶음보다 많아져도 모두 확인한다`() {
+        val store = RecordingStore(emptyList(), lastResultId = 3_001)
+        // 처음에는 3,001번까지 2,999건이었는데, 조회할 때는 늦게 저장된 두 건이 앞 번호에 끼어 3,001건이다.
+        store.countBeforeLateSave = 2_999
+        store.dueInChunks = List(3_001) { DUE.copy(bidResultId = it + 1L) }
+        store.canSaveAll = true
+        val service = service(store, BidOpeningSample.SOURCE.copy(aValue = null))
+
+        assertThat(service.refreshDue()).isEqualTo(3_001)
+        assertThat(store.saved.map { it.opening.bidResultId }).contains(1, 3_001)
+        assertThat(service.isAllCheckedToday()).isTrue()
+    }
+
+    @Test
     fun `계산에 실패해 다시 할 개찰이 500건 아래로 줄어야 오늘 다 확인했다고 알려 준다`() {
         val store = RecordingStore(List(500) { DUE.copy(bidResultId = FIRST_FAILING_RESULT_ID + it) })
         val service = service(store, BidOpeningSample.SOURCE)
@@ -255,6 +269,9 @@ class BidOpeningAnalysisRefreshServiceTest {
         /** 모든 개찰을 나눠 확인한 묶음 */
         val chunks = mutableListOf<Chunk>()
         var savedAfterChunk = 0L
+
+        /** 앞 번호가 늦게 저장되기 전에 센 회차 수. null이면 번호가 빈틈없다. */
+        var countBeforeLateSave: Int? = null
         var dueInChunks = emptyList<DueBidOpeningReadModel>()
         var canSaveAll = false
         var canFind = true
@@ -272,19 +289,25 @@ class BidOpeningAnalysisRefreshServiceTest {
         override fun findDue(
             now: OffsetDateTime,
             selection: BidResultSelection,
-            limit: Int,
+            limit: Int?,
         ): List<DueBidOpeningReadModel> {
             // 볼 수 없게 된 회차를 먼저 비우고, 같은 범위에서 지금까지 열린 개찰만 찾는다.
             assertThat(now).isEqualTo(this@BidOpeningAnalysisRefreshServiceTest.now)
             assertThat(selection).isEqualTo(cleared)
             check(canFind) { "조회 실패" }
             return when (selection) {
-                is Changed -> due.take(limit).also { changes += selection }
+                is Changed -> due.take(limit ?: due.size).also { changes += selection }
                 is Chunk ->
-                    dueInChunks.filter { it.bidResultId > selection.after && it.bidResultId <= selection.upTo }.also {
-                        chunks +=
-                            selection
-                    }
+                    dueInChunks
+                        .filter { it.bidResultId > selection.after && it.bidResultId <= selection.upTo }
+                        .let { found ->
+                            found.take(
+                                limit ?: found.size,
+                            )
+                        }.also {
+                            chunks +=
+                                selection
+                        }
             }
         }
 
@@ -292,6 +315,7 @@ class BidOpeningAnalysisRefreshServiceTest {
             resultId: Long,
             size: Int,
         ): BidResultChunk? {
+            countBeforeLateSave?.let { return BidResultChunk(lastResultId, it) }
             val last = minOf(resultId + size, lastResultId)
             // 묶음을 고른 뒤에 수집이 새 회차를 저장해도 이번 묶음에는 들지 않는다.
             lastResultId += savedAfterChunk
