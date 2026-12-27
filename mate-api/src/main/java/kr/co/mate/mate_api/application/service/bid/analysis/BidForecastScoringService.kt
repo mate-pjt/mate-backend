@@ -12,10 +12,11 @@ import org.springframework.stereotype.Service
 /** 실제 업체들의 금액은 그대로 두고 AI 투찰가를 한 곳 더 넣어, 공고 상세와 같은 방법으로 결과를 계산한다. */
 @Service
 class BidForecastScoringService(
+    private val targets: BidForecastScoringTargetFinder,
     private val outcomes: BidForecastOutcomeStorePort,
     private val openings: BidOpeningAnalysisReader,
 ) : BidForecastScoringUseCase {
-    override fun scoreDue(): Int = outcomes.findDue(BATCH_SIZE).count { score(it) }
+    override fun scoreDue(): Int = targets.findDue(BATCH_SIZE).count { score(it) }
 
     /** 저장하지 못한 회차는 다음 실행에서 다시 고른다. 원본이 바뀌어 이제 계산할 수 없는 회차는 개찰 계산을 고칠 때까지 기다린다. */
     private fun score(opening: DueForecastOutcomeReadModel): Boolean =
