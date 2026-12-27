@@ -23,12 +23,15 @@ class RuntimeJdbcPreparedStatementPolicyTest {
     fun applicationPool_initialAndReplacementConnectionsKeepFixedPolicy() {
         val pool = dataSource as HikariDataSource
         assertThat(pool.dataSourceProperties.getProperty("autosave")).isEqualTo("conservative")
+        assertThat(pool.dataSourceProperties.getProperty("tcpKeepAlive")).isEqualTo("true")
         val firstPid =
             pool.connection.use { first ->
                 val pg = first.unwrap(PGConnection::class.java)
                 assertThat(pg.autosave).isEqualTo(AutoSave.CONSERVATIVE)
                 assertThat(pg.prepareThreshold).isEqualTo(5)
                 assertThat(first.autoCommit).isTrue()
+                // 답이 없는 DB를 끝없이 기다리지 않는다. 0이면 제한이 없다.
+                assertThat(first.networkTimeout).isEqualTo(180_000)
                 pool.connection.use { additional ->
                     val other = additional.unwrap(PGConnection::class.java)
                     assertThat(other.backendPID).isNotEqualTo(pg.backendPID)
@@ -43,6 +46,7 @@ class RuntimeJdbcPreparedStatementPolicyTest {
             assertThat(pg.backendPID).isNotEqualTo(firstPid)
             assertThat(pg.autosave).isEqualTo(AutoSave.CONSERVATIVE)
             assertThat(pg.prepareThreshold).isEqualTo(5)
+            assertThat(replacement.networkTimeout).isEqualTo(180_000)
         }
     }
 
