@@ -50,15 +50,17 @@ class BidderRankingServiceTest {
     }
 
     @Test
-    fun `기간 셋과 모든 업무를 합친 순위까지 넷을 곱한 열두 개를 다시 만든다`() {
+    fun `세 기간의 순위를 한 번에 다시 만든다`() {
         service.refresh()
 
-        assertThat(rankings.replaced).hasSize(12)
-        val tables = rankings.replaced.keys
-        assertThat(tables.map { it.months }.distinct()).containsExactlyInAnyOrder(3, 6, 12)
-        assertThat(tables.map { it.bidType }.distinct()).containsExactlyInAnyOrder(*BidType.entries.toTypedArray(), null)
-        // 한국 시각으로 열두 달 전 같은 날 0시부터 센다.
-        assertThat(rankings.replaced[BidderRankingTable(12, null)]).isEqualTo(OffsetDateTime.parse("2025-12-25T00:00:00+09:00"))
+        // 한국 시각으로 몇 달 전 같은 날 0시부터 센다.
+        assertThat(rankings.replaced).containsExactly(
+            mapOf(
+                3 to OffsetDateTime.parse("2026-09-25T00:00:00+09:00"),
+                6 to OffsetDateTime.parse("2026-06-25T00:00:00+09:00"),
+                12 to OffsetDateTime.parse("2025-12-25T00:00:00+09:00"),
+            ),
+        )
     }
 
     private fun ranked(rank: Int) =
@@ -74,16 +76,15 @@ class BidderRankingServiceTest {
 
     private class FakeRankings : BidderRankingPort {
         val stored = mutableMapOf<BidderRankingTable, List<RankedBidderReadModel>>()
-        val replaced = mutableMapOf<BidderRankingTable, OffsetDateTime>()
+        val replaced = mutableListOf<Map<Int, OffsetDateTime>>()
 
-        override fun replace(
-            table: BidderRankingTable,
-            openedFrom: OffsetDateTime,
+        override fun replaceAll(
+            openedFromByMonths: Map<Int, OffsetDateTime>,
             minimumBidCount: Int,
             limit: Int,
         ) {
             assertThat(minimumBidCount to limit).isEqualTo(100 to 100)
-            replaced[table] = openedFrom
+            replaced += openedFromByMonths
         }
 
         override fun find(table: BidderRankingTable): List<RankedBidderReadModel> = stored[table].orEmpty()

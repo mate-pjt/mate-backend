@@ -6,7 +6,6 @@ import kr.co.mate.mate_api.application.port.input.bid.analysis.BidderRankingUseC
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidderRankingPort
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidderRankingTable
 import kr.co.mate.mate_api.application.port.out.bid.analysis.RankedBidderReadModel
-import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import org.springframework.stereotype.Service
 import java.time.Clock
 
@@ -24,12 +23,8 @@ class BidderRankingService(
     }
 
     override fun refresh() {
-        for (months in BID_ANALYSIS_MONTHS) {
-            for (bidType in BidType.entries + null) {
-                val openedFrom = BidAnalysisPeriodQuery(months, bidType).toFilter(clock).openedFrom
-                rankings.replace(BidderRankingTable(months, bidType), openedFrom, MINIMUM_BID_COUNT, RANKING_SIZE)
-            }
-        }
+        val openedFromByMonths = BID_ANALYSIS_MONTHS.associateWith { BidAnalysisPeriodQuery(it, bidType = null).toFilter(clock).openedFrom }
+        rankings.replaceAll(openedFromByMonths, MINIMUM_BID_COUNT, RANKING_SIZE)
     }
 
     private fun RankedBidderReadModel.toResult() =

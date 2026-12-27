@@ -74,7 +74,7 @@ class BidderRankingPersistenceAdapterTest {
     fun `투찰을 충분히 한 업체를 1순위 확률이 평균의 몇 배인지로 줄 세운다`() {
         val table = BidderRankingTable(months = 3, BidType.CONSTRUCTION)
 
-        port.replace(table, FIRST, minimumBidCount = 2, limit = 10)
+        port.replaceAll(mapOf(3 to FIRST), minimumBidCount = 2, limit = 10)
 
         val (first, second) = port.find(table).also { assertThat(it).hasSize(2) }
         assertThat(first.rank).isEqualTo(1)
@@ -91,36 +91,56 @@ class BidderRankingPersistenceAdapterTest {
     }
 
     @Test
-    fun `동가는 확률을 나누고 기간과 업무가 다른 순위표는 건드리지 않는다`() {
-        val all = BidderRankingTable(months = 3, bidType = null)
-        val goods = BidderRankingTable(months = 12, BidType.GOODS)
-        port.replace(all, FIRST, minimumBidCount = 1, limit = 10)
-        port.replace(goods, FIRST, minimumBidCount = 1, limit = 10)
+    fun `한 번에 기간과 업무마다 따로 세고 동가는 확률을 나눈다`() {
+        port.replaceAll(mapOf(3 to FIRST.plusDays(1), 12 to FIRST), minimumBidCount = 1, limit = 10)
 
-        val once = port.find(all).single { it.bidder.bidderId == ONCE }
+        val once = ranking(12, bidType = null).single { it.bidder.bidderId == ONCE }
         // 두 곳이 같은 금액을 낸 0.4를 나눈 0.2에, 혼자 낸 물품 개찰의 1을 더한다.
         assertThat(once.expectedFirstPlaceCount).isCloseTo(1.2, within(1e-9))
         assertThat(once.averageFirstPlaceCount).isCloseTo(1.25, within(1e-9))
-        assertThat(port.find(goods).map { it.bidder.bidderId }).containsExactly(ONCE)
+        assertThat(once.period.lastOpenedAt).isEqualTo(FIRST.plusDays(3))
+        assertThat(ranking(12, BidType.GOODS).map { it.bidder.bidderId to it.bidCount }).containsExactly(ONCE to 1)
+        assertThat(ranking(12, BidType.CONSTRUCTION).associate { it.bidder.bidderId to it.bidCount })
+            .isEqualTo(mapOf(STEADY to 2, WINNER to 2, ONCE to 1))
+        // 짧은 기간은 첫 개찰을 빼고 센다.
+        val recent = ranking(3, BidType.CONSTRUCTION)
+        assertThat(recent.associate { it.bidder.bidderId to it.bidCount }).isEqualTo(mapOf(STEADY to 1, WINNER to 1, ONCE to 1))
+        assertThat(recent.first().period.firstOpenedAt).isEqualTo(FIRST.plusDays(1))
+        assertThat(ranking(12, BidType.SERVICE)).isEmpty()
+    }
 
-        port.replace(all, FIRST.plusDays(1), minimumBidCount = 1, limit = 1)
+    @Test
+    fun `업무마다는 모자라도 합쳐서 충분하면 모든 업무 순위에만 들고 다시 만들면 전의 순위는 없어진다`() {
+        port.replaceAll(mapOf(3 to FIRST, 12 to FIRST), minimumBidCount = 2, limit = 10)
 
-        assertThat(port.find(all).map { it.bidder.bidderId to it.bidCount }).containsExactly(STEADY to 1)
-        assertThat(port.find(goods)).hasSize(1)
-        assertThat(port.find(BidderRankingTable(months = 6, bidType = null))).isEmpty()
+        assertThat(ranking(12, bidType = null).map { it.bidder.bidderId }).contains(ONCE)
+        assertThat(ranking(12, BidType.CONSTRUCTION).map { it.bidder.bidderId }).doesNotContain(ONCE)
+        assertThat(ranking(12, BidType.GOODS)).isEmpty()
+
+        port.replaceAll(mapOf(3 to FIRST.plusDays(1)), minimumBidCount = 1, limit = 1)
+
+        assertThat(ranking(3, BidType.CONSTRUCTION).map { it.bidder.bidderId to it.bidCount }).containsExactly(STEADY to 1)
+        assertThat(ranking(12, bidType = null)).isEmpty()
     }
 
     @Test
     fun `새 순위를 넣다가 실패하면 지운 순위를 되돌린다`() {
         val table = BidderRankingTable(months = 3, BidType.CONSTRUCTION)
-        port.replace(table, FIRST, minimumBidCount = 2, limit = 10)
+        port.replaceAll(mapOf(3 to FIRST), minimumBidCount = 2, limit = 10)
         val before = port.find(table).also { assertThat(it).isNotEmpty() }
 
-        // LIMIT이 음수면 PostgreSQL이 INSERT를 거절한다. 앞선 DELETE는 이미 끝난 뒤다.
-        assertThatThrownBy { port.replace(table, FIRST, minimumBidCount = 2, limit = -1) }.isInstanceOf(DataAccessException::class.java)
+        // 이미 있는 줄은 두고 새 줄만 거절하는 제약이다. 앞선 DELETE가 끝난 뒤 INSERT가 실패한다.
+        jdbc.execute("ALTER TABLE bid_opening_bidder_rankings ADD CONSTRAINT chk_reject_new_rows CHECK (rank < 1) NOT VALID")
+        assertThatThrownBy { port.replaceAll(mapOf(3 to FIRST), minimumBidCount = 2, limit = 10) }
+            .isInstanceOf(DataAccessException::class.java)
 
         assertThat(port.find(table)).isEqualTo(before)
     }
+
+    private fun ranking(
+        months: Int,
+        bidType: BidType?,
+    ) = port.find(BidderRankingTable(months, bidType))
 
     private companion object {
         const val STEADY = 11
