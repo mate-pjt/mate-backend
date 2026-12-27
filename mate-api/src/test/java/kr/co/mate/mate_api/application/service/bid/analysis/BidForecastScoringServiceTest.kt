@@ -77,7 +77,7 @@ class BidForecastScoringServiceTest {
                 }
             }
         val reader = BidOpeningAnalysisReader(source, BidNoticeUserPublicationGuard { true })
-        return BidForecastScoringService(outcomes, reader)
+        return BidForecastScoringService(BidForecastScoringTargetFinder(outcomes), outcomes, reader)
     }
 
     private class FakeOutcomes : BidForecastOutcomeStorePort {
