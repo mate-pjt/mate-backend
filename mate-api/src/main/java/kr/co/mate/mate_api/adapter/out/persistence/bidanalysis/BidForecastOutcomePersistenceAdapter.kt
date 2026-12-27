@@ -19,6 +19,7 @@ import org.jooq.Field
 import org.jooq.SelectField
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
+import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
 import java.time.OffsetDateTime
 
@@ -28,7 +29,7 @@ class BidForecastOutcomePersistenceAdapter(
     private val dsl: DSLContext,
 ) : BidForecastOutcomeStorePort,
     BidNoticeStandingReadPort {
-    @Transactional
+    @Transactional(propagation = Propagation.MANDATORY)
     override fun findDue(limit: Int): List<DueForecastOutcomeReadModel> {
         dequeueSettled()
         return selectDue(

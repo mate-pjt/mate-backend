@@ -2,7 +2,7 @@ package kr.co.mate.mate_api.adapter.out.persistence.bidanalysis
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.adapter.out.persistence.bidanalysis.StoredBidOpeningFixture.Bid
-import kr.co.mate.mate_api.application.port.out.bid.analysis.BidForecastOutcomeStorePort
+import kr.co.mate.mate_api.application.service.bid.analysis.BidForecastScoringTargetFinder
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
@@ -24,7 +24,7 @@ import java.util.concurrent.TimeUnit
 @Import(TestcontainersConfiguration::class)
 class BidForecastScoringQueueConcurrencyTest {
     @Autowired
-    private lateinit var store: BidForecastOutcomeStorePort
+    private lateinit var targets: BidForecastScoringTargetFinder
 
     @Autowired
     private lateinit var jdbc: JdbcTemplate
@@ -65,7 +65,7 @@ class BidForecastScoringQueueConcurrencyTest {
 
     private fun findDueInOtherTransaction(): List<Long> =
         CompletableFuture
-            .supplyAsync { store.findDue(limit = 10).map { it.bidResultId } }
+            .supplyAsync { targets.findDue(limit = 10).map { it.bidResultId } }
             .get(10, TimeUnit.SECONDS)
 
     private fun inFixtureTransaction(action: (StoredBidOpeningFixture) -> Unit) =
