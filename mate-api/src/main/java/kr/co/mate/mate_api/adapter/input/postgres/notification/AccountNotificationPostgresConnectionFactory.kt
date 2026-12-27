@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.adapter.input.postgres.notification
 
 import kr.co.mate.mate_api.global.config.properties.AccountNotificationRealtimeProperties
+import kr.co.mate.mate_api.global.config.runtime.DATABASE_SOCKET_TIMEOUT_SECONDS
 import org.postgresql.ds.PGSimpleDataSource
 import org.springframework.boot.jdbc.autoconfigure.JdbcConnectionDetails
 import org.springframework.stereotype.Component
@@ -41,6 +42,9 @@ class PgJdbcAccountNotificationPostgresConnectionFactory(
             password = connectionDetails.password
             connectTimeout = acquisitionTimeout.seconds.toInt()
             loginTimeout = acquisitionTimeout.seconds.toInt()
+            // 끊긴 연결에서 알림을 끝없이 기다리지 않는다. 주소를 넣은 뒤에 정해야 주소의 같은 옵션보다 앞선다.
+            tcpKeepAlive = true
+            socketTimeout = DATABASE_SOCKET_TIMEOUT_SECONDS
         }
 
     /** 설정된 connect·login timeout 안에서 listener 전용 physical connection을 연다. */

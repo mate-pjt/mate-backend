@@ -2,12 +2,14 @@ package kr.co.mate.mate_api.global.config.runtime
 
 import com.zaxxer.hikari.HikariDataSource
 import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.adapter.input.postgres.notification.PgJdbcAccountNotificationPostgresConnectionFactory
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 import org.postgresql.PGConnection
 import org.postgresql.jdbc.AutoSave
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.jdbc.autoconfigure.JdbcConnectionDetails
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.test.context.ActiveProfiles
@@ -18,6 +20,10 @@ import javax.sql.DataSource
 @Import(TestcontainersConfiguration::class)
 class RuntimeJdbcPreparedStatementPolicyTest {
     @Autowired private lateinit var dataSource: DataSource
+
+    @Autowired private lateinit var connectionDetails: JdbcConnectionDetails
+
+    @Autowired private lateinit var notificationConnectionFactory: PgJdbcAccountNotificationPostgresConnectionFactory
 
     @Test
     fun applicationPool_initialAndReplacementConnectionsKeepFixedPolicy() {
@@ -65,5 +71,25 @@ class RuntimeJdbcPreparedStatementPolicyTest {
         }
         val other = Any()
         assertThat(RuntimeJdbcPreparedStatementPolicy().postProcessBeforeInitialization(other, "other")).isSameAs(other)
+    }
+
+    @Test
+    fun `주소에 다른 대기 시간이 있어도 정한 180초를 지킨다`() {
+        val address = (dataSource as HikariDataSource).jdbcUrl.substringBefore('?')
+        HikariDataSource().use { pool ->
+            pool.jdbcUrl = "$address?socketTimeout=0&ApplicationName=policy-test&tcpKeepAlive=false"
+            pool.username = connectionDetails.username
+            pool.password = connectionDetails.password
+
+            RuntimeJdbcPreparedStatementPolicy().postProcessBeforeInitialization(pool, "dataSource")
+
+            assertThat(pool.jdbcUrl).isEqualTo("$address?ApplicationName=policy-test")
+            pool.connection.use { assertThat(it.networkTimeout).isEqualTo(180_000) }
+        }
+    }
+
+    @Test
+    fun `알림을 듣는 전용 연결도 답을 180초까지만 기다린다`() {
+        notificationConnectionFactory.open().use { assertThat(it.networkTimeout).isEqualTo(180_000) }
     }
 }
