@@ -11,6 +11,7 @@ interface BidderRankingPort {
      * 기간마다 업무별 순위표와 모든 업무를 합친 순위표를 만든다.
      *
      * @param openedFromByMonths 순위표의 기간(개월)과, 그 기간이 시작하는 시각. 그 시각부터 열린 개찰만 모은다.
+     *   하나 이상 넣고, 기간이 길수록 시작하는 시각이 같거나 일러야 한다. 긴 기간은 짧은 기간을 더해 만든다.
      * @param minimumBidCount 투찰이 이보다 적은 업체는 뺀다.
      * @param limit 순위표마다 최대 업체 수
      */
