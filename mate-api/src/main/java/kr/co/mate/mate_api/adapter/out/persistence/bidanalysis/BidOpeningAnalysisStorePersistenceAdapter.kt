@@ -4,6 +4,7 @@ import kr.co.mate.mate_api.application.port.input.bid.analysis.BidAmountPosition
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidOpeningAnalysisStatus
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidOpeningAnalysisProgress
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidOpeningAnalysisStorePort
+import kr.co.mate.mate_api.application.port.out.bid.analysis.BidResultChunk
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidResultSelection
 import kr.co.mate.mate_api.application.port.out.bid.analysis.DueBidOpeningReadModel
 import kr.co.mate.mate_api.application.port.out.bid.analysis.command.BidOpeningAnalysisSaveCommand
@@ -229,19 +230,24 @@ class BidOpeningAnalysisStorePersistenceAdapter(
         )
     }
 
-    override fun findChunkEnd(
+    override fun findNextChunk(
         resultId: Long,
         size: Int,
-    ): Long? =
-        dsl
-            .select(BID_NOTICE_RESULTS.ID)
-            .from(BID_NOTICE_RESULTS)
-            .where(BID_NOTICE_RESULTS.ID.gt(resultId))
-            .orderBy(BID_NOTICE_RESULTS.ID)
-            .offset(size - 1)
-            .limit(1)
-            .fetchOne()
-            ?.value1()
+    ): BidResultChunk? {
+        val chunk =
+            DSL
+                .select(BID_NOTICE_RESULTS.ID)
+                .from(BID_NOTICE_RESULTS)
+                .where(BID_NOTICE_RESULTS.ID.gt(resultId))
+                .orderBy(BID_NOTICE_RESULTS.ID)
+                .limit(size)
+                .asTable("chunk")
+        val lastResultId = DSL.max(chunk.field(BID_NOTICE_RESULTS.ID))
+        val resultCount = DSL.count()
+        return dsl.select(lastResultId, resultCount).from(chunk).fetchOne { row ->
+            row[lastResultId]?.let { BidResultChunk(it, row[resultCount]) }
+        }
+    }
 
     override fun findProgress(): BidOpeningAnalysisProgress? =
         dsl.selectFrom(BID_OPENING_ANALYSIS_PROGRESS).fetchOne { row ->

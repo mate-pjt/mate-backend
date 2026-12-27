@@ -40,16 +40,16 @@ interface BidOpeningAnalysisStorePort {
     ): List<DueBidOpeningReadModel>
 
     /**
-     * 모든 회차를 번호 순서로 나눠 확인할 때, 회차를 다 채운 다음 묶음의 마지막 번호를 찾는다.
+     * 모든 회차를 번호 순서로 나눠 확인할 때, 다음 묶음의 범위를 찾는다.
      *
      * @param resultId 이 번호까지는 확인했다.
-     * @param size 한 묶음의 회차 수
-     * @return 다음 묶음의 마지막 번호. 남은 회차가 한 묶음보다 적으면 null
+     * @param size 한 묶음의 최대 회차 수
+     * @return 다음 묶음. 남은 회차가 없으면 null
      */
-    fun findChunkEnd(
+    fun findNextChunk(
         resultId: Long,
         size: Int,
-    ): Long?
+    ): BidResultChunk?
 
     /** @return 지난번까지 확인한 곳. 한 번도 확인하지 않았으면 null */
     fun findProgress(): BidOpeningAnalysisProgress?
@@ -82,6 +82,13 @@ sealed interface BidResultSelection {
         val upTo: Long,
     ) : BidResultSelection
 }
+
+/** 번호 순서로 나눈 회차 한 묶음이다. */
+data class BidResultChunk(
+    /** 묶음을 고를 때 있던 회차의 마지막 번호. 그 뒤에 저장된 회차는 묶음에 들지 않는다. */
+    val lastResultId: Long,
+    val resultCount: Int,
+)
 
 /** 개찰 계산이 확인한 곳이다. */
 data class BidOpeningAnalysisProgress(

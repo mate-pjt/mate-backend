@@ -9,6 +9,7 @@ import kr.co.mate.mate_api.application.port.input.bid.analysis.BidOpeningAnalysi
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidOpeningCompanyResult
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidOpeningAnalysisProgress
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidOpeningAnalysisStorePort
+import kr.co.mate.mate_api.application.port.out.bid.analysis.BidResultChunk
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidResultSelection
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidResultSelection.Changed
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidResultSelection.Chunk
@@ -88,9 +89,9 @@ class BidOpeningAnalysisStorePersistenceAdapterTest {
         val ids = List(3) { insertOpening(openedAt = OPENED_AT).bidResultId }.sorted()
         val before = ids.first() - 1
 
-        assertThat(port.findChunkEnd(before, size = 2)).isEqualTo(ids[1])
-        assertThat(port.findChunkEnd(ids[1], size = 1)).isEqualTo(ids[2])
-        assertThat(port.findChunkEnd(ids[1], size = 2)).isNull()
+        assertThat(port.findNextChunk(before, size = 2)).isEqualTo(BidResultChunk(ids[1], resultCount = 2))
+        assertThat(port.findNextChunk(ids[1], size = 2)).isEqualTo(BidResultChunk(ids[2], resultCount = 1))
+        assertThat(port.findNextChunk(ids[2], size = 2)).isNull()
         val first = Chunk(before, ids[1])
         assertThat(findDue(first).map { it.bidResultId }).containsExactlyInAnyOrder(ids[0], ids[1])
         assertThat(findDue(Chunk(ids[1], ids[2])).map { it.bidResultId }).containsExactly(ids[2])

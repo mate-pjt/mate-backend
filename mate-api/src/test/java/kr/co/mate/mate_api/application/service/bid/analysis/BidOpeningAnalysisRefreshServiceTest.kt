@@ -5,6 +5,7 @@ import kr.co.mate.mate_api.application.port.out.bid.analysis.BidOpeningAnalysisP
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidOpeningAnalysisStorePort
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidOpeningSourceReadModel
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidOpeningSourceReadModel.Participant
+import kr.co.mate.mate_api.application.port.out.bid.analysis.BidResultChunk
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidResultSelection
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidResultSelection.Changed
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidResultSelection.Chunk
@@ -14,6 +15,7 @@ import kr.co.mate.mate_api.application.port.out.bid.analysis.command.BidOpeningA
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.math.BigDecimal
 import java.time.Clock
 import java.time.Instant
@@ -113,7 +115,7 @@ class BidOpeningAnalysisRefreshServiceTest {
         repeat(5) { service.refreshDue() }
         now = nextDawn.minusSeconds(1)
         service.refreshDue()
-        assertThat(store.chunks).containsExactly(Chunk(0, 3_000), Chunk(3_000, 6_000), Chunk(6_000, Long.MAX_VALUE))
+        assertThat(store.chunks).containsExactly(Chunk(0, 3_000), Chunk(3_000, 6_000), Chunk(6_000, 7_000))
 
         store.chunks.clear()
         now = nextDawn
@@ -189,15 +191,38 @@ class BidOpeningAnalysisRefreshServiceTest {
         store.due = listOf(DUE)
         service.refreshDue()
         assertThat(service.isAllCheckedToday()).isTrue()
-        assertThat(service(store, BidOpeningSample.SOURCE).isAllCheckedToday()).isTrue()
 
         now = OffsetDateTime.parse("2026-12-25T18:59:59Z")
-        // 오래 꺼져 있었으면 그동안 바뀐 개찰을 확인한 뒤에 알려 준다.
-        assertThat(service.isAllCheckedToday()).isFalse()
-        service.refreshDue()
         assertThat(service.isAllCheckedToday()).isTrue()
         now = now.plusSeconds(1)
         assertThat(service.isAllCheckedToday()).isFalse()
+    }
+
+    @Test
+    fun `서버를 다시 켜면 바뀐 개찰을 한 번 확인할 때까지 오늘 다 확인했다고 알려 주지 않는다`() {
+        val store = RecordingStore(emptyList())
+        service(store, BidOpeningSample.SOURCE).refreshDue()
+
+        val restarted = service(store, BidOpeningSample.SOURCE)
+        store.canFind = false
+        assertThrows<IllegalStateException> { restarted.refreshDue() }
+        assertThat(restarted.isAllCheckedToday()).isFalse()
+
+        store.canFind = true
+        restarted.refreshDue()
+        assertThat(restarted.isAllCheckedToday()).isTrue()
+    }
+
+    @Test
+    fun `마지막 묶음을 고른 뒤 저장된 회차는 이번 묶음에 넣지 않고 전체 확인을 끝낸다`() {
+        val store = RecordingStore(emptyList(), lastResultId = 2_999)
+        store.savedAfterChunk = 2
+        val service = service(store, BidOpeningSample.SOURCE)
+
+        repeat(2) { service.refreshDue() }
+
+        assertThat(store.chunks).containsExactly(Chunk(0, 2_999))
+        assertThat(service.isAllCheckedToday()).isTrue()
     }
 
     @Test
@@ -220,7 +245,7 @@ class BidOpeningAnalysisRefreshServiceTest {
     private inner class RecordingStore(
         var due: List<DueBidOpeningReadModel>,
         /** 회차 번호는 1부터 이 번호까지 빈틈없이 있다. */
-        private val lastResultId: Long = 0,
+        private var lastResultId: Long = 0,
     ) : BidOpeningAnalysisStorePort {
         val saved = mutableListOf<BidOpeningAnalysisSaveCommand>()
 
@@ -229,8 +254,10 @@ class BidOpeningAnalysisRefreshServiceTest {
 
         /** 모든 개찰을 나눠 확인한 묶음 */
         val chunks = mutableListOf<Chunk>()
+        var savedAfterChunk = 0L
         var dueInChunks = emptyList<DueBidOpeningReadModel>()
         var canSaveAll = false
+        var canFind = true
         private var progress: BidOpeningAnalysisProgress? = null
         private var cleared: BidResultSelection? = null
 
@@ -250,6 +277,7 @@ class BidOpeningAnalysisRefreshServiceTest {
             // 볼 수 없게 된 회차를 먼저 비우고, 같은 범위에서 지금까지 열린 개찰만 찾는다.
             assertThat(now).isEqualTo(this@BidOpeningAnalysisRefreshServiceTest.now)
             assertThat(selection).isEqualTo(cleared)
+            check(canFind) { "조회 실패" }
             return when (selection) {
                 is Changed -> due.take(limit).also { changes += selection }
                 is Chunk ->
@@ -260,10 +288,15 @@ class BidOpeningAnalysisRefreshServiceTest {
             }
         }
 
-        override fun findChunkEnd(
+        override fun findNextChunk(
             resultId: Long,
             size: Int,
-        ): Long? = (resultId + size).takeIf { it <= lastResultId }
+        ): BidResultChunk? {
+            val last = minOf(resultId + size, lastResultId)
+            // 묶음을 고른 뒤에 수집이 새 회차를 저장해도 이번 묶음에는 들지 않는다.
+            lastResultId += savedAfterChunk
+            return BidResultChunk(last, (last - resultId).toInt()).takeIf { it.resultCount > 0 }
+        }
 
         override fun findProgress(): BidOpeningAnalysisProgress? = progress
 

@@ -27,6 +27,10 @@ class BidOpeningAnalysisRefreshService(
     private val clock: Clock,
 ) : BidOpeningAnalysisRefreshUseCase,
     BidOpeningAnalysisProgressUseCase {
+    /** 서버를 켠 뒤 바뀐 개찰을 한 번이라도 확인했는지. 저장하지 않으므로 다시 켜면 꺼져 있던 동안 바뀐 개찰부터 확인한다. */
+    @Volatile
+    private var isCheckedSinceStart = false
+
     /**
      * 평소에는 지난번 뒤로 결과가 바뀐 개찰만 확인한다. 다른 자료만 바뀐 개찰까지 찾는 전체 확인은 하루에 한 번, 새벽 4시부터 실행할
      * 때마다 한 묶음씩 나눠 한다. 한 번에 지난 개찰을 모두 읽으면 그동안 다른 조회가 느려진다.
@@ -40,9 +44,10 @@ class BidOpeningAnalysisRefreshService(
         val isSameDay = last.fullCheckDate == today
         val isDone = isSameDay && last.isFullCheckDone
         val checkedResultId = if (isSameDay) last.fullCheckedResultId else NOTHING_CHECKED
+        val nextChunk = if (isDone) null else store.findNextChunk(checkedResultId, BATCH_SIZE)
+        val chunk = nextChunk?.let { check(BidResultSelection.Chunk(checkedResultId, it.lastResultId), now) }
         // 한 묶음을 다 채우지 못하면 마지막 묶음이다. 그 뒤에 생긴 회차는 바뀐 개찰로 확인하므로 기다리지 않고 끝낸다.
-        val chunkEnd = if (isDone) null else store.findChunkEnd(checkedResultId, BATCH_SIZE)
-        val chunk = if (isDone) null else check(BidResultSelection.Chunk(checkedResultId, chunkEnd ?: Long.MAX_VALUE), now)
+        val isLastChunk = nextChunk == null || nextChunk.resultCount < BATCH_SIZE
 
         // 한 묶음을 다 채웠으면 바뀐 개찰이 더 남아 있을 수 있어, 다음에도 같은 때부터 확인한다. 이번에 고르지 못한 실패 회차도 남긴다.
         val areChangesLeft = changed.dueResultIds.size == BATCH_SIZE
@@ -51,21 +56,21 @@ class BidOpeningAnalysisRefreshService(
             BidOpeningAnalysisProgress(
                 changesCheckedAt = if (areChangesLeft) last.changesCheckedAt else now,
                 fullCheckDate = today,
-                fullCheckedResultId = chunkEnd ?: checkedResultId,
-                isFullCheckDone = chunkEnd == null && !areChangesLeft,
+                fullCheckedResultId = nextChunk?.lastResultId ?: checkedResultId,
+                isFullCheckDone = isLastChunk && !areChangesLeft,
                 failedResultIds = changed.failedResultIds + chunk?.failedResultIds.orEmpty() + unselectedResultIds,
             ),
         )
+        isCheckedSinceStart = true
         return changed.savedCount + (chunk?.savedCount ?: 0)
     }
 
     /** 서버가 꺼져 있던 동안 바뀐 개찰을 아직 확인하지 않았으면, 전에 다 확인했어도 기다리게 한다. */
     override fun isAllCheckedToday(): Boolean {
-        val now = OffsetDateTime.now(clock)
+        if (!isCheckedSinceStart) return false
         val progress = store.findProgress() ?: return false
         return progress.isFullCheckDone &&
-            progress.fullCheckDate == now.toDailyWorkDate() &&
-            progress.changesCheckedAt >= now.minusHours(RECENT_CHECK_HOURS) &&
+            progress.fullCheckDate == OffsetDateTime.now(clock).toDailyWorkDate() &&
             progress.failedResultIds.size < MAX_FAILED
     }
 
@@ -143,9 +148,6 @@ class BidOpeningAnalysisRefreshService(
 
         /** 참여 업체와 예비가격은 개찰 결과보다 30분쯤 늦게 저장되기도 하므로 넉넉히 거슬러 본다. */
         const val LATE_SAVE_HOURS = 3L
-
-        /** 10분마다 확인하므로, 이보다 오래됐으면 서버를 막 켰거나 계산 작업이 멈춘 것이다. */
-        const val RECENT_CHECK_HOURS = 1L
 
         /** 계산에 실패한 개찰이 이만큼 쌓이면 자료가 모자란 것으로 본다. 늘 실패하는 몇 건 때문에 배우는 일이 멈추지는 않게 한다. */
         const val MAX_FAILED = 500
