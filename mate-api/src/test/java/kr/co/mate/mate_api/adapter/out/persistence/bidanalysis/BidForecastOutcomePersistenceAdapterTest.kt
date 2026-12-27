@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
+import org.springframework.core.io.ClassPathResource
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.transaction.annotation.Transactional
@@ -61,6 +62,45 @@ class BidForecastOutcomePersistenceAdapterTest {
         assertThat(latest.bidNoticeId).isEqualTo(1_002)
         assertThat(latest.recommendedRate).isEqualTo(BigDecimal("100.9250"))
         assertThat(latest.analyzedAt).isEqualTo(NOW.minusDays(1))
+    }
+
+    @Test
+    fun `채점했거나 채점할 수 없는 개찰은 한 시간 뒤 차례에서 빠지고, 개찰이나 예측이 다시 저장되면 돌아온다`() {
+        insertOpening(id = 1, daysAgo = 1)
+        insertOpening(id = 2, daysAgo = 1, isCalculated = false)
+        fixture.insertOpening(id = 3, openedAt = NOW, bids = BIDS)
+        assertThat(queued()).containsExactly(1, 3)
+
+        store.save(BidForecastOutcomeSaveCommand(1, ELIGIBLE, store.findDue(limit = 10).single().analyzedAt))
+        assertThat(store.findDue(limit = 10)).isEmpty()
+        // 개찰과 동시에 저장하던 예측이 늦게 끝날 수 있어 바로 빼지 않는다.
+        assertThat(queued()).containsExactly(1, 3)
+
+        jdbc.update("UPDATE bid_forecast_scoring_queue SET queued_at = queued_at - INTERVAL '61 minutes'")
+        assertThat(store.findDue(limit = 10)).isEmpty()
+        assertThat(queued()).isEmpty()
+
+        recalculate(analyzedAt = NOW, reservePriceRange = 3)
+        fixture.insertForecast(1_003)
+        assertThat(store.findDue(limit = 10).map { it.bidResultId }).containsExactly(3, 1)
+    }
+
+    @Test
+    fun `차례 표를 만들 때 예측이 있고 지금 계산으로 채점하지 않은 개찰만 넣는다`() {
+        insertOpening(id = 1, daysAgo = 1)
+        insertOpening(id = 2, daysAgo = 1)
+        insertOpening(id = 3, daysAgo = 1)
+        insertOpening(id = 4, daysAgo = 1, isCalculated = false)
+        fixture.insertOpening(id = 5, openedAt = NOW, bids = BIDS)
+        store.save(BidForecastOutcomeSaveCommand(2, ELIGIBLE, analyzedAt = NOW.minusDays(1)))
+        store.save(BidForecastOutcomeSaveCommand(3, ELIGIBLE, analyzedAt = NOW.minusDays(2)))
+        jdbc.update("DELETE FROM bid_forecast_scoring_queue")
+
+        val migration = ClassPathResource("db/migration/V175__bid_forecast_scoring_queue.sql").getContentAsString(Charsets.UTF_8)
+        val firstFill = migration.substring(migration.lastIndexOf("INSERT INTO bid_forecast_scoring_queue"))
+        jdbc.update(firstFill)
+
+        assertThat(queued()).containsExactly(1, 3)
     }
 
     @Test
@@ -193,6 +233,9 @@ class BidForecastOutcomePersistenceAdapterTest {
         val latest = standings.findLatest(listOf(1_001), bidderId = null).getValue(1_001)
         assertThat(latest.forecast?.standing?.position).isEqualTo(BidAmountPosition.BELOW_MINIMUM)
     }
+
+    private fun queued(): List<Long> =
+        jdbc.queryForList("SELECT bid_result_id FROM bid_forecast_scoring_queue ORDER BY bid_result_id", Long::class.java)
 
     /** 공고 1001을 [NOW]에 다시 입찰한 개찰이다. */
     private fun insertRebid(
