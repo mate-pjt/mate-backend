@@ -81,16 +81,28 @@ internal fun DSLContext.countBidsByRateBand(
 }
 
 /**
+ * openings의 업체 배열을 item으로 펼친 뒤, 묶은 투찰을 더하는 열이다.
+ *
+ * bid_count, first_place_count, expected_count, average_count 순서다.
+ */
+internal const val BIDDER_TOTAL_COLUMNS =
+    """count(*) AS bid_count, count(*) FILTER (WHERE item.opening_rank = 1) AS first_place_count,
+              sum(item.combination_count / ${ReservePriceDraw.COMBINATION_COUNT}::float8 / item.same_amount_count) AS expected_count,
+              sum(1.0::float8 / openings.company_count) AS average_count"""
+
+/** openings의 업체 배열을 item으로 펼치는 SQL이다. */
+internal const val UNNESTED_BIDS =
+    """unnest(openings.bidder_ids, openings.opening_ranks, openings.combination_counts, openings.same_amount_counts)
+           AS item(bidder_id, opening_rank, combination_count, same_amount_count)"""
+
+/**
  * openings라는 이름으로 고른 개찰의 업체 배열을 펼쳐 업체마다 더하는 SQL이다. 사업자번호를 모르는 업체는 뺀다.
  *
- * 열은 bidder_id, bid_count, first_place_count, expected_count, average_count 순서다. 뒤에 HAVING을 붙일 수 있다.
+ * 열은 bidder_id와 [BIDDER_TOTAL_COLUMNS]다.
  */
 internal const val BIDDER_TOTALS_OF_OPENINGS =
-    """SELECT item.bidder_id, count(*) AS bid_count, count(*) FILTER (WHERE item.opening_rank = 1) AS first_place_count,
-              sum(item.combination_count / ${ReservePriceDraw.COMBINATION_COUNT}::float8 / item.same_amount_count) AS expected_count,
-              sum(1.0::float8 / openings.company_count) AS average_count
-       FROM openings CROSS JOIN LATERAL unnest(bidder_ids, opening_ranks, combination_counts, same_amount_counts)
-           AS item(bidder_id, opening_rank, combination_count, same_amount_count)
+    """SELECT item.bidder_id, $BIDDER_TOTAL_COLUMNS
+       FROM openings CROSS JOIN LATERAL $UNNESTED_BIDS
        WHERE item.bidder_id IS NOT NULL
        GROUP BY item.bidder_id"""
 
