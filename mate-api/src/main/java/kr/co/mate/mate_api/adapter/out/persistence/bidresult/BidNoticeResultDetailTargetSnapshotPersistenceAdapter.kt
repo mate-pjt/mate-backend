@@ -236,46 +236,48 @@ class BidNoticeResultDetailTargetSnapshotPersistenceAdapter(
         }
     }
 
-    /** 대상마다 따로 저장하면 DB를 대상 수만큼 오가므로 한 문장으로 저장하고, 요청 키별 ID를 돌려준다. */
+    /** 대상마다 따로 저장하면 DB를 대상 수만큼 오가므로 묶어서 저장하고, 요청 키별 ID를 돌려준다. */
     private fun insertTargets(
         collectionRunId: Long,
         items: List<BidNoticeResultDetailTargetInsertItem>,
         createdAt: OffsetDateTime,
     ): Map<String, Long> {
-        if (items.isEmpty()) return emptyMap()
         val target = BID_NOTICE_RESULT_COLLECTION_TARGETS
         val idsByRequestKey =
-            dsl
-                .insertInto(
-                    target,
-                    target.COLLECTION_RUN_ID,
-                    target.TARGET_STAGE,
-                    target.SOURCE_OPERATION,
-                    target.BID_NOTICE_ID,
-                    target.BID_RESULT_ID,
-                    target.BUSINESS_TYPE,
-                    target.DIRECT_REQUEST_KEY,
-                    target.OUTCOME,
-                    target.CREATED_AT,
-                    target.UPDATED_AT,
-                ).valuesOfRows(
-                    items.map { item ->
-                        DSL.row(
-                            collectionRunId,
-                            DETAIL,
-                            item.sourceOperation.name,
-                            item.bidNoticeId,
-                            item.bidResultId,
-                            item.businessType.name,
-                            item.directRequestKey,
-                            PENDING,
-                            createdAt,
-                            createdAt,
-                        )
-                    },
-                ).returning(target.ID, target.DIRECT_REQUEST_KEY)
-                .fetch()
-                .associate { row ->
+            items
+                .chunked(INSERT_ROW_LIMIT)
+                .flatMap { chunk ->
+                    dsl
+                        .insertInto(
+                            target,
+                            target.COLLECTION_RUN_ID,
+                            target.TARGET_STAGE,
+                            target.SOURCE_OPERATION,
+                            target.BID_NOTICE_ID,
+                            target.BID_RESULT_ID,
+                            target.BUSINESS_TYPE,
+                            target.DIRECT_REQUEST_KEY,
+                            target.OUTCOME,
+                            target.CREATED_AT,
+                            target.UPDATED_AT,
+                        ).valuesOfRows(
+                            chunk.map { item ->
+                                DSL.row(
+                                    collectionRunId,
+                                    DETAIL,
+                                    item.sourceOperation.name,
+                                    item.bidNoticeId,
+                                    item.bidResultId,
+                                    item.businessType.name,
+                                    item.directRequestKey,
+                                    PENDING,
+                                    createdAt,
+                                    createdAt,
+                                )
+                            },
+                        ).returning(target.ID, target.DIRECT_REQUEST_KEY)
+                        .fetch()
+                }.associate { row ->
                     required(row[target.DIRECT_REQUEST_KEY], "detail target requestKey가 없습니다.") to
                         required(row[target.ID], "detail target ID가 없습니다.")
                 }
@@ -294,12 +296,13 @@ class BidNoticeResultDetailTargetSnapshotPersistenceAdapter(
                 val targetId = required(targetIds[item.directRequestKey], "저장한 detail target을 찾을 수 없습니다.")
                 item.targetResultIds.map { resultId -> DSL.row(targetId, item.bidNoticeId, resultId, createdAt) }
             }
-        if (rows.isEmpty()) return
         val affected =
-            dsl
-                .insertInto(link, link.TARGET_ID, link.BID_NOTICE_ID, link.BID_RESULT_ID, link.CREATED_AT)
-                .valuesOfRows(rows)
-                .execute()
+            rows.chunked(INSERT_ROW_LIMIT).sumOf { chunk ->
+                dsl
+                    .insertInto(link, link.TARGET_ID, link.BID_NOTICE_ID, link.BID_RESULT_ID, link.CREATED_AT)
+                    .valuesOfRows(chunk)
+                    .execute()
+            }
         if (affected != rows.size) persistenceError("BID_RESULT detail target-result 연결을 저장하지 못했습니다.")
     }
 
@@ -374,6 +377,9 @@ class BidNoticeResultDetailTargetSnapshotPersistenceAdapter(
         const val SUMMARY = "SUMMARY"
         const val DETAIL = "DETAIL"
         const val PENDING = "PENDING"
+
+        // PostgreSQL은 한 문장에 값을 65,535개까지만 받는다. 대상 한 행이 값 10개라 넉넉히 나눈다.
+        const val INSERT_ROW_LIMIT = 1_000
         val SUMMARY_OPERATIONS =
             BidNoticeResultSourceOperation.entries
                 .filter { it.semanticGroup == BidNoticeResultSemanticGroup.OPENING_SUMMARY }
