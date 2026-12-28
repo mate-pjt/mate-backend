@@ -13,6 +13,11 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
+import org.jooq.DSLContext
+import org.jooq.ExecuteContext
+import org.jooq.impl.DSL
+import org.jooq.impl.DefaultExecuteListener
+import org.jooq.impl.DefaultExecuteListenerProvider
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.springframework.beans.factory.annotation.Autowired
@@ -22,6 +27,7 @@ import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.transaction.annotation.Transactional
 import java.time.OffsetDateTime
+import java.util.concurrent.atomic.AtomicInteger
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -42,6 +48,12 @@ class BidNoticeResultTargetPersistenceAdaptersTest {
 
     @Autowired
     private lateinit var jdbcTemplate: JdbcTemplate
+
+    @Autowired
+    private lateinit var dsl: DSLContext
+
+    @Autowired
+    private lateinit var windowSummaryPageInvariantReader: BidNoticeResultWindowSummaryPageInvariantReader
 
     @Test
     fun `detail snapshot context는 없는 Run과 시작된 빈 Run을 구분하고 marker를 복원한다`() {
@@ -79,6 +91,37 @@ class BidNoticeResultTargetPersistenceAdaptersTest {
         assertThat(first.detailTargetCount).isEqualTo(2)
         assertThat(first.targets.single().bidResultId).isEqualTo(fixture.resultId)
         assertThat(second.targets.single().bidResultId).isNull()
+    }
+
+    @Test
+    fun `한 번에 저장하는 행 수를 넘어도 대상과 결과 연결을 빠짐없이 짝지어 저장한다`() {
+        val many = fixture("MANY")
+        val few = fixture("FEW").copy(runId = many.runId)
+        val manyResultIds = listOf(many.resultId) + insertResults(many.noticeId, 1_000)
+        val fewResultIds = listOf(few.resultId) + insertResults(few.noticeId, 1)
+        val items =
+            manyResultIds.map { item(many, PARTICIPANT, it, emptyList()) } +
+                item(many, FINAL_AWARD, null, manyResultIds) +
+                item(few, FINAL_AWARD, null, fewResultIds)
+
+        val marker = snapshotPort.insertSnapshot(many.runId, items, NOW)
+
+        assertThat(marker.selectedTargetCount).isEqualTo(1_003)
+        assertThat(linkedResultIds(many)).containsExactlyInAnyOrderElementsOf(manyResultIds)
+        assertThat(linkedResultIds(few)).containsExactlyInAnyOrderElementsOf(fewResultIds)
+    }
+
+    @Test
+    fun `대상과 결과 연결이 늘어도 DB를 오가는 횟수는 같다`() {
+        val counts =
+            listOf(1, 5).map { size ->
+                val fixture = fixture("ROUND-TRIP-$size")
+                val resultIds = listOf(fixture.resultId) + insertResults(fixture.noticeId, size - 1)
+                val items = resultIds.map { item(fixture, PARTICIPANT, it, emptyList()) } + item(fixture, FINAL_AWARD, null, resultIds)
+                countExecutions { it.insertSnapshot(fixture.runId, items, NOW) }
+            }
+
+        assertThat(counts.last()).isEqualTo(counts.first())
     }
 
     @Test
@@ -179,6 +222,38 @@ class BidNoticeResultTargetPersistenceAdaptersTest {
                 noticeId,
             )
         return Fixture(runId, noticeId, resultId)
+    }
+
+    private fun insertResults(
+        noticeId: Long,
+        count: Int,
+    ): List<Long> =
+        jdbcTemplate.queryForList(
+            "INSERT INTO bid_notice_results (bid_notice_id, bid_clsfc_no, rbid_no, result_status) SELECT ?, (n + 1)::text, '001', 'OPENED' FROM generate_series(1, ?) n RETURNING id",
+            Long::class.java,
+            noticeId,
+            count,
+        )
+
+    private fun linkedResultIds(fixture: Fixture): List<Long> =
+        jdbcTemplate.queryForList(
+            "SELECT r.bid_result_id FROM bid_notice_result_collection_target_results r JOIN bid_notice_result_collection_targets t ON t.id = r.target_id WHERE t.collection_run_id = ? AND t.bid_notice_id = ?",
+            Long::class.java,
+            fixture.runId,
+            fixture.noticeId,
+        )
+
+    private fun countExecutions(action: (BidNoticeResultDetailTargetSnapshotPersistenceAdapter) -> Unit): Int {
+        val count = AtomicInteger()
+        val listener =
+            object : DefaultExecuteListener() {
+                override fun executeStart(ctx: ExecuteContext) {
+                    count.incrementAndGet()
+                }
+            }
+        val configuration = dsl.configuration().derive(DefaultExecuteListenerProvider(listener))
+        action(BidNoticeResultDetailTargetSnapshotPersistenceAdapter(DSL.using(configuration), windowSummaryPageInvariantReader))
+        return count.get()
     }
 
     private fun item(

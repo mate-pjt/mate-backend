@@ -5,7 +5,18 @@ import org.springframework.beans.factory.config.BeanPostProcessor
 import org.springframework.core.Ordered
 import org.springframework.stereotype.Component
 
-/** 스키마 확장 중 cached plan 오류만 복구하도록, 모든 새 물리 연결에 Backend 소유 정책을 적용한다. */
+/**
+ * DB 답을 기다리는 최대 시간(초)이다.
+ *
+ * Flyway도 이 제한을 받는다. 배포 도구가 새 서버를 기다리는 180초보다 짧으면 끝낼 수 있는 DB 변경을 끊는다.
+ */
+internal const val DATABASE_SOCKET_TIMEOUT_SECONDS = 180
+
+/**
+ * 모든 새 물리 연결에 Backend 소유 정책을 적용한다.
+ *
+ * 스키마 확장 중 cached plan 오류만 복구하고, DB가 바뀌거나 재시작해 끊긴 연결은 기다리지 않고 버린다.
+ */
 @Component
 class RuntimeJdbcPreparedStatementPolicy :
     BeanPostProcessor,
@@ -31,7 +42,22 @@ class RuntimeJdbcPreparedStatementPolicy :
             // 시작한 pool의 연결 교체로 문제를 숨기지 않는다. 외부 driver 옵션 허용과도 별개다.
             check(bean.hikariPoolMXBean == null) { "JDBC 고정 정책은 Hikari pool 시작 전에 적용해야 합니다." }
             bean.addDataSourceProperty("autosave", "conservative")
+            // 응답이 끝내 오지 않는 연결이 pool 자리와 작업 thread를 계속 차지하지 않게 한다.
+            // driver는 주소에 적힌 값을 먼저 쓰므로, 같은 옵션이 주소에 있으면 빼야 이 값이 지켜진다.
+            bean.jdbcUrl = bean.jdbcUrl?.let(::withoutConnectionLossOptions)
+            bean.addDataSourceProperty("tcpKeepAlive", "true")
+            bean.addDataSourceProperty("socketTimeout", DATABASE_SOCKET_TIMEOUT_SECONDS.toString())
         }
         return bean
+    }
+
+    private fun withoutConnectionLossOptions(url: String): String {
+        val options = url.substringAfter('?', "").split('&').filter { it.isNotEmpty() && it.substringBefore('=') !in connectionLossOptions }
+        val address = url.substringBefore('?')
+        return if (options.isEmpty()) address else address + options.joinToString("&", prefix = "?")
+    }
+
+    private companion object {
+        val connectionLossOptions = setOf("tcpKeepAlive", "socketTimeout")
     }
 }
