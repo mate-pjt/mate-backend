@@ -160,6 +160,34 @@ class BidOpeningAnalysisRefreshServiceTest {
     }
 
     @Test
+    fun `바뀐 개찰이 남은 채 전체 확인을 마친 것이 저장된 순간에도 오늘 다 확인했다고 알려 주지 않는다`() {
+        val store = RecordingStore(emptyList(), lastResultId = 3_001)
+        val service = service(store, BidOpeningSample.SOURCE.copy(aValue = null))
+        service.refreshDue()
+        store.due = List(3_000) { DUE }
+        var answer: Boolean? = null
+        store.afterSaveProgress = { answer = service.isAllCheckedToday() }
+
+        service.refreshDue()
+
+        assertThat(answer).isFalse()
+    }
+
+    @Test
+    fun `묻는 사이에 바뀐 개찰이 남은 채 전체 확인을 마쳐도 오늘 다 확인했다고 알려 주지 않는다`() {
+        val store = RecordingStore(emptyList(), lastResultId = 3_001)
+        val service = service(store, BidOpeningSample.SOURCE.copy(aValue = null))
+        service.refreshDue()
+        store.due = List(3_000) { DUE }
+        store.beforeFindProgress = {
+            store.beforeFindProgress = {}
+            service.refreshDue()
+        }
+
+        assertThat(service.isAllCheckedToday()).isFalse()
+    }
+
+    @Test
     fun `서버를 다시 켜면 마지막 확인 세 시간 전부터 바뀐 개찰과 남은 묶음만 이어서 확인한다`() {
         val store = RecordingStore(emptyList(), lastResultId = 7_000)
         service(store, BidOpeningSample.SOURCE).refreshDue()
@@ -311,6 +339,10 @@ class BidOpeningAnalysisRefreshServiceTest {
         var dueInChunks = emptyList<DueBidOpeningReadModel>()
         var canSaveAll = false
         var canFind = true
+
+        /** 다른 작업이 그 순간에 끼어드는 것을 흉내 낸다. */
+        var beforeFindProgress: () -> Unit = {}
+        var afterSaveProgress: () -> Unit = {}
         private var progress: BidOpeningAnalysisProgress? = null
         private var cleared: BidResultSelection? = null
 
@@ -358,10 +390,14 @@ class BidOpeningAnalysisRefreshServiceTest {
             return BidResultChunk(last, (last - resultId).toInt()).takeIf { it.resultCount > 0 }
         }
 
-        override fun findProgress(): BidOpeningAnalysisProgress? = progress
+        override fun findProgress(): BidOpeningAnalysisProgress? {
+            beforeFindProgress()
+            return progress
+        }
 
         override fun saveProgress(progress: BidOpeningAnalysisProgress) {
             this.progress = progress
+            afterSaveProgress()
         }
 
         override fun save(command: BidOpeningAnalysisSaveCommand) {
