@@ -17,6 +17,7 @@ import kr.co.mate.mate_api.global.logging.AppLog
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import java.time.Clock
+import java.time.LocalDate
 import java.time.OffsetDateTime
 
 /** 계산할 차례인 개찰을 읽어 공고 상세와 같은 방법으로 계산하고 저장한다. */
@@ -27,9 +28,12 @@ class BidOpeningAnalysisRefreshService(
     private val clock: Clock,
 ) : BidOpeningAnalysisRefreshUseCase,
     BidOpeningAnalysisProgressUseCase {
-    /** 가장 최근 실행에서 바뀐 개찰을 남김없이 확인했는지. 저장하지 않으므로 다시 켜면 꺼져 있던 동안 바뀐 개찰부터 확인한다. */
+    /**
+     * 가장 최근 실행을 마쳤을 때 모든 개찰의 계산이 끝나 있었으면 그날, 아니면 null. 배우는 작업이 실행 도중에 물어도 앞뒤가 맞는
+     * 답을 얻게 결론 하나만 둔다. 저장하지 않으므로 다시 켜면 꺼져 있던 동안 바뀐 개찰부터 확인한다.
+     */
     @Volatile
-    private var areChangesChecked = false
+    private var allCheckedDate: LocalDate? = null
 
     /**
      * 평소에는 지난번 뒤로 결과가 바뀐 개찰만 확인한다. 다른 자료만 바뀐 개찰까지 찾는 전체 확인은 하루에 한 번, 새벽 4시부터 실행할
@@ -55,29 +59,22 @@ class BidOpeningAnalysisRefreshService(
         // 한 묶음을 다 채웠으면 바뀐 개찰이 더 남아 있을 수 있어, 다음에도 같은 때부터 확인한다. 이번에 고르지 못한 실패 회차도 남긴다.
         val areChangesLeft = changed.dueResultIds.size == BATCH_SIZE
         val unselectedResultIds = if (areChangesLeft) last.failedResultIds - changed.dueResultIds.toSet() else emptySet()
-        // 배우는 작업이 사이에 끼어들어도 바뀐 개찰이 남은 것을 놓치지 않게, 진행 상태를 저장하기 전에 바꾼다.
-        areChangesChecked = !areChangesLeft
+        val failedResultIds = changed.failedResultIds + chunk?.failedResultIds.orEmpty() + unselectedResultIds
         store.saveProgress(
             BidOpeningAnalysisProgress(
                 changesCheckedAt = if (areChangesLeft) last.changesCheckedAt else now,
                 fullCheckDate = today,
                 fullCheckedResultId = nextChunk?.lastResultId ?: checkedResultId,
                 isFullCheckDone = isLastChunk,
-                failedResultIds = changed.failedResultIds + chunk?.failedResultIds.orEmpty() + unselectedResultIds,
+                failedResultIds = failedResultIds,
             ),
         )
+        allCheckedDate = today.takeIf { isLastChunk && !areChangesLeft && failedResultIds.size < MAX_FAILED }
         return changed.savedCount + (chunk?.savedCount ?: 0)
     }
 
     /** 바뀐 개찰이 더 남아 있거나 서버를 켠 뒤 아직 확인하지 않았으면, 전에 다 확인했어도 기다리게 한다. */
-    override fun isAllCheckedToday(): Boolean {
-        // 저장할 때와 반대 순서로 읽어야 새 진행 상태를 보고 옛 areChangesChecked를 믿는 일이 없다.
-        val progress = store.findProgress() ?: return false
-        return areChangesChecked &&
-            progress.isFullCheckDone &&
-            progress.fullCheckDate == OffsetDateTime.now(clock).toDailyWorkDate() &&
-            progress.failedResultIds.size < MAX_FAILED
-    }
+    override fun isAllCheckedToday(): Boolean = allCheckedDate == OffsetDateTime.now(clock).toDailyWorkDate()
 
     private class Checked(
         val dueResultIds: List<Long>,
