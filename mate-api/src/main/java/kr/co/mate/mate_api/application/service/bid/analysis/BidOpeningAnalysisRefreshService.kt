@@ -33,7 +33,7 @@ class BidOpeningAnalysisRefreshService(
 
     /**
      * 평소에는 지난번 뒤로 결과가 바뀐 개찰만 확인한다. 다른 자료만 바뀐 개찰까지 찾는 전체 확인은 하루에 한 번, 새벽 4시부터 실행할
-     * 때마다 한 묶음씩 나눠 한다. 한 번에 지난 개찰을 모두 읽으면 그동안 다른 조회가 느려진다.
+     * 때마다 한 묶음씩 나눠 하고, 하루에 못 마치면 다음 날 이어서 한다. 한 번에 지난 개찰을 모두 읽으면 그동안 다른 조회가 느려진다.
      */
     override fun refreshDue(): Int {
         val now = OffsetDateTime.now(clock)
@@ -42,9 +42,10 @@ class BidOpeningAnalysisRefreshService(
         val changed =
             check(BidResultSelection.Changed(last.changesCheckedAt.minusHours(LATE_SAVE_HOURS), last.failedResultIds), now, BATCH_SIZE)
 
-        val isSameDay = last.fullCheckDate == today
-        val isDone = isSameDay && last.isFullCheckDone
-        val checkedResultId = if (isSameDay) last.fullCheckedResultId else NOTHING_CHECKED
+        // 다 마친 뒤에 날이 바뀌었을 때만 처음부터 다시 한다. 하루에 못 마쳤으면 이어서 해야 개찰이 늘어도 언젠가 끝난다.
+        val isNewCheck = last.isFullCheckDone && last.fullCheckDate != today
+        val isDone = last.isFullCheckDone && !isNewCheck
+        val checkedResultId = if (isNewCheck) NOTHING_CHECKED else last.fullCheckedResultId
         val nextChunk = if (isDone) null else store.findNextChunk(checkedResultId, BATCH_SIZE)
         // 묶음은 번호로 범위를 정했으니 모두 확인한다. 고른 뒤에 앞 번호가 늦게 저장돼 몇 건 늘어도 밀리는 회차가 없다.
         val chunk = nextChunk?.let { check(BidResultSelection.Chunk(checkedResultId, it.lastResultId), now, limit = null) }
