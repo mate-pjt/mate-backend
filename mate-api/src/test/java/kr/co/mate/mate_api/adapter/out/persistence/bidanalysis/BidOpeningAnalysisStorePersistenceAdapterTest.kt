@@ -7,7 +7,12 @@ import kr.co.mate.mate_api.application.port.input.bid.analysis.BidAmountPosition
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidAmountPosition.ELIGIBLE
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidOpeningAnalysisStatus
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidOpeningCompanyResult
+import kr.co.mate.mate_api.application.port.out.bid.analysis.BidOpeningAnalysisProgress
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidOpeningAnalysisStorePort
+import kr.co.mate.mate_api.application.port.out.bid.analysis.BidResultChunk
+import kr.co.mate.mate_api.application.port.out.bid.analysis.BidResultSelection
+import kr.co.mate.mate_api.application.port.out.bid.analysis.BidResultSelection.Changed
+import kr.co.mate.mate_api.application.port.out.bid.analysis.BidResultSelection.Chunk
 import kr.co.mate.mate_api.application.port.out.bid.analysis.DueBidOpeningReadModel
 import kr.co.mate.mate_api.application.port.out.bid.analysis.command.BidOpeningAnalysisSaveCommand
 import kr.co.mate.mate_api.application.port.out.bid.analysis.command.BidOpeningAnalysisSaveCommand.Bidder
@@ -23,6 +28,7 @@ import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.transaction.annotation.Transactional
 import java.math.BigDecimal
+import java.time.LocalDate
 import java.time.OffsetDateTime
 
 @SpringBootTest
@@ -64,21 +70,51 @@ class BidOpeningAnalysisStorePersistenceAdapterTest {
         val changedAt = OPENED_AT.plusHours(1)
         jdbc.update("UPDATE bid_notice_results SET updated_at = ? WHERE id = ?", changedAt, changed)
 
-        assertThat(findDue(changedSince = changedAt).map { it.bidResultId }).containsExactly(changed)
-        assertThat(findDue(changedSince = changedAt.plusSeconds(1))).isEmpty()
-        // 지난번에 실패한 회차는 결과가 언제 바뀌었든 함께 찾는다. 모두 확인할 때 그 회차만 찾지는 않는다.
-        assertThat(
-            findDue(changedSince = changedAt.plusSeconds(1), retryResultIds = setOf(old)).map { it.bidResultId },
-        ).containsExactly(old)
-        assertThat(findDue(retryResultIds = setOf(old)).map { it.bidResultId }).containsExactly(changed, old)
+        assertThat(findDue(Changed(changedAt, emptySet())).map { it.bidResultId }).containsExactly(changed)
+        assertThat(findDue(Changed(changedAt.plusSeconds(1), emptySet()))).isEmpty()
+        // 지난번에 실패한 회차는 결과가 언제 바뀌었든 함께 찾는다.
+        assertThat(findDue(Changed(changedAt.plusSeconds(1), setOf(old))).map { it.bidResultId }).containsExactly(old)
 
         findDue().forEach { port.save(commandOf(it)) }
         jdbc.update("UPDATE bid_notice_results SET result_status = 'NOT_PUBLISHED'")
-        port.clearWithdrawn(OPENED_AT, changedSince = changedAt)
+        port.clearWithdrawn(OPENED_AT, Changed(changedAt, emptySet()))
         assertThat(storedCalculations()[changed]).isEqualTo(CLEARED)
         assertThat(storedCalculations()[old]).startsWith("AVAILABLE")
-        port.clearWithdrawn(OPENED_AT, changedSince = null)
+        port.clearWithdrawn(OPENED_AT, ALL)
         assertThat(storedCalculations()[old]).isEqualTo(CLEARED)
+    }
+
+    @Test
+    fun `번호로 나눈 묶음은 그 묶음의 회차만 찾고 비운다`() {
+        val ids = List(3) { insertOpening(openedAt = OPENED_AT).bidResultId }.sorted()
+        val before = ids.first() - 1
+
+        assertThat(port.findNextChunk(before, size = 2)).isEqualTo(BidResultChunk(ids[1], resultCount = 2))
+        assertThat(port.findNextChunk(ids[1], size = 2)).isEqualTo(BidResultChunk(ids[2], resultCount = 1))
+        assertThat(port.findNextChunk(ids[2], size = 2)).isNull()
+        val first = Chunk(before, ids[1])
+        assertThat(findDue(first).map { it.bidResultId }).containsExactlyInAnyOrder(ids[0], ids[1])
+        assertThat(findDue(first, limit = null)).hasSize(2)
+        assertThat(findDue(Chunk(ids[1], ids[2])).map { it.bidResultId }).containsExactly(ids[2])
+
+        findDue().forEach { port.save(commandOf(it)) }
+        jdbc.update("UPDATE bid_notice_results SET result_status = 'NOT_PUBLISHED'")
+        port.clearWithdrawn(OPENED_AT, first)
+        assertThat(storedCalculations().filterValues { it == CLEARED }.keys).containsExactlyInAnyOrder(ids[0], ids[1])
+    }
+
+    @Test
+    fun `확인한 곳은 마지막에 저장한 것만 남는다`() {
+        assertThat(port.findProgress()).isNull()
+        val progress = BidOpeningAnalysisProgress(OPENED_AT, LocalDate.parse("2026-12-25"), 3_000, isFullCheckDone = false, setOf(7, 8))
+        port.saveProgress(progress)
+        assertThat(port.findProgress()?.failedResultIds).containsExactlyInAnyOrder(7, 8)
+        val next = progress.copy(changesCheckedAt = OPENED_AT.plusMinutes(10), isFullCheckDone = true, failedResultIds = emptySet())
+        port.saveProgress(next)
+
+        val stored = requireNotNull(port.findProgress())
+        assertThat(stored.changesCheckedAt).isEqualTo(next.changesCheckedAt)
+        assertThat(stored).isEqualTo(next.copy(changesCheckedAt = stored.changesCheckedAt))
     }
 
     @Test
@@ -209,7 +245,7 @@ class BidOpeningAnalysisStorePersistenceAdapterTest {
             jdbc.update("UPDATE $table SET $withdraw WHERE id = ?", id)
             // 참조 검사를 꺼 두면 회차를 지워도 딸린 채점이 남으므로, 비우는 동안만 켠다.
             jdbc.execute("SET LOCAL session_replication_role = origin")
-            port.clearWithdrawn(OPENED_AT, changedSince = null)
+            port.clearWithdrawn(OPENED_AT, ALL)
             jdbc.execute("SET LOCAL session_replication_role = replica")
             assertThat(storedCalculations()[other.bidResultId]).isEqualTo(calculated[other.bidResultId])
             assertThat(storedCalculations()[opening.bidResultId]).isEqualTo(CLEARED)
@@ -330,10 +366,9 @@ class BidOpeningAnalysisStorePersistenceAdapterTest {
     }
 
     private fun findDue(
-        limit: Int = 10,
-        changedSince: OffsetDateTime? = null,
-        retryResultIds: Set<Long> = emptySet(),
-    ) = port.findDue(OPENED_AT, changedSince, retryResultIds, limit)
+        selection: BidResultSelection = ALL,
+        limit: Int? = 10,
+    ) = port.findDue(OPENED_AT, selection, limit)
 
     /** 회차마다 저장한 상태, 업체 수, 참여 업체와 값이 있는 계산 열의 수 */
     private fun storedCalculations(): Map<Long, String> =
@@ -463,6 +498,8 @@ class BidOpeningAnalysisStorePersistenceAdapterTest {
     )
 
     private companion object {
+        /** 모든 회차를 한 묶음으로 본다. */
+        private val ALL = Chunk(after = 0, upTo = Long.MAX_VALUE)
         const val DAEJEON = 12L
         const val CHUNGNAM = 18L
         const val BUSINESS_NUMBER = "9990000001"

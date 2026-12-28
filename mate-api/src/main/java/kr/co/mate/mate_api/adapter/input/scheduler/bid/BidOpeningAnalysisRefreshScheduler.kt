@@ -7,7 +7,7 @@ import org.slf4j.LoggerFactory
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
 
-/** 끝난 개찰의 계산 결과를 10분마다 한 묶음씩 채운다. 계산할 개찰을 찾을 때 개찰 결과를 모두 훑으므로 더 자주 돌리지 않는다. */
+/** 끝난 개찰의 계산 결과를 10분마다 한 묶음씩 채운다. 바뀐 개찰을 찾을 때 개찰 결과를 모두 훑으므로 더 자주 돌리지 않는다. */
 @Component
 class BidOpeningAnalysisRefreshScheduler(
     private val useCase: BidOpeningAnalysisRefreshUseCase,

@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.application.port.out.bid.analysis
 import kr.co.mate.mate_api.application.port.out.bid.analysis.command.BidOpeningAnalysisSaveCommand
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import java.math.BigDecimal
+import java.time.LocalDate
 import java.time.OffsetDateTime
 
 /** 끝난 개찰의 계산 결과를 모아 두고, 계산할 차례인 개찰을 찾는다. */
@@ -14,11 +15,11 @@ interface BidOpeningAnalysisStorePort {
      * 회차에 딸린 AI 투찰가 채점이 남고, 결과가 다시 공개되면 [findDue]가 그 회차를 다시 고른다.
      *
      * @param now 이 시각까지 열린 개찰만 그대로 둔다.
-     * @param changedSince 개찰 결과가 이때부터 바뀐 회차만 확인한다. 공고만 지워진 회차는 null을 넣어 모두 확인할 때 비운다.
+     * @param selection 확인할 회차. 공고만 지워진 회차는 번호로 나눠 모두 확인할 때 비운다.
      */
     fun clearWithdrawn(
         now: OffsetDateTime,
-        changedSince: OffsetDateTime?,
+        selection: BidResultSelection,
     )
 
     /**
@@ -28,17 +29,33 @@ interface BidOpeningAnalysisStorePort {
      * 기초금액처럼 계산에 쓰는 자료가 하나라도 바뀌면 다시 고른다. 재입찰 때문에 미리 만들어 둔 회차는 결과가 나온 뒤에 고른다.
      *
      * @param now 이 시각까지 열린 개찰만 찾는다.
-     * @param changedSince 개찰 결과가 이때부터 바뀐 회차만 찾는다. null이면 모두 찾는데, 지난 자료를 다 읽으므로 드물게만 쓴다.
-     * @param retryResultIds 개찰 결과가 [changedSince]보다 먼저 바뀌었어도 함께 찾을 회차
-     * @param limit 최대 회차 수
+     * @param selection 확인할 회차
+     * @param limit 최대 회차 수. null이면 고른 회차를 모두 찾는다.
      * @return 계산할 회차. 없으면 빈 목록
      */
     fun findDue(
         now: OffsetDateTime,
-        changedSince: OffsetDateTime?,
-        retryResultIds: Set<Long>,
-        limit: Int,
+        selection: BidResultSelection,
+        limit: Int?,
     ): List<DueBidOpeningReadModel>
+
+    /**
+     * 모든 회차를 번호 순서로 나눠 확인할 때, 다음 묶음의 범위를 찾는다.
+     *
+     * @param resultId 이 번호까지는 확인했다.
+     * @param size 한 묶음의 최대 회차 수
+     * @return 다음 묶음. 남은 회차가 없으면 null
+     */
+    fun findNextChunk(
+        resultId: Long,
+        size: Int,
+    ): BidResultChunk?
+
+    /** @return 지난번까지 확인한 곳. 한 번도 확인하지 않았으면 null */
+    fun findProgress(): BidOpeningAnalysisProgress?
+
+    /** @param progress 다음에 이어서 할 곳. 전에 저장한 것은 지운다. */
+    fun saveProgress(progress: BidOpeningAnalysisProgress)
 
     /**
      * 회차 하나의 계산 결과를 저장한다. 이미 있으면 덮어쓴다.
@@ -47,6 +64,44 @@ interface BidOpeningAnalysisStorePort {
      */
     fun save(command: BidOpeningAnalysisSaveCommand)
 }
+
+/** 한 번에 확인할 회차를 고르는 방법이다. */
+sealed interface BidResultSelection {
+    /**
+     * @property since 개찰 결과가 이때부터 바뀐 회차
+     * @property retryResultIds 결과가 [since]보다 먼저 바뀌었어도 계산할 차례인지 함께 볼 회차
+     */
+    data class Changed(
+        val since: OffsetDateTime,
+        val retryResultIds: Set<Long>,
+    ) : BidResultSelection
+
+    /** [after]보다 크고 [upTo]까지인 번호의 회차. 개찰 결과가 아닌 자료만 바뀐 회차도 찾는다. */
+    data class Chunk(
+        val after: Long,
+        val upTo: Long,
+    ) : BidResultSelection
+}
+
+/** 번호 순서로 나눈 회차 한 묶음이다. */
+data class BidResultChunk(
+    /** 묶음을 고를 때 있던 회차의 마지막 번호. 그 뒤에 저장된 회차는 묶음에 들지 않는다. */
+    val lastResultId: Long,
+    val resultCount: Int,
+)
+
+/** 개찰 계산이 확인한 곳이다. */
+data class BidOpeningAnalysisProgress(
+    /** 이때까지 바뀐 개찰 결과는 모두 확인했다. */
+    val changesCheckedAt: OffsetDateTime,
+    /** 모든 회차를 나눠 확인하고 있거나 확인을 마친 날 */
+    val fullCheckDate: LocalDate,
+    /** 그날 이 번호까지 확인했다. */
+    val fullCheckedResultId: Long,
+    val isFullCheckDone: Boolean,
+    /** 계산하거나 저장하지 못한 회차. 결과가 오래전에 바뀐 회차도 다음 새벽까지 미루지 않고 바로 다시 고른다. */
+    val failedResultIds: Set<Long>,
+)
 
 /** 계산할 차례인 개찰 회차다. */
 data class DueBidOpeningReadModel(
