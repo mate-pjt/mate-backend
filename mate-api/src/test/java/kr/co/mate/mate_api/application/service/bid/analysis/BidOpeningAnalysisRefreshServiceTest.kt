@@ -160,31 +160,31 @@ class BidOpeningAnalysisRefreshServiceTest {
     }
 
     @Test
-    fun `바뀐 개찰이 남은 채 전체 확인을 마친 것이 저장된 순간에도 오늘 다 확인했다고 알려 주지 않는다`() {
+    fun `바뀐 개찰이 남은 채 전체 확인을 마치면 저장하는 사이에 물어도 다 확인했다고 알려 주지 않는다`() {
         val store = RecordingStore(emptyList(), lastResultId = 3_001)
         val service = service(store, BidOpeningSample.SOURCE.copy(aValue = null))
         service.refreshDue()
         store.due = List(3_000) { DUE }
-        var answer: Boolean? = null
-        store.afterSaveProgress = { answer = service.isAllCheckedToday() }
+        val answers = mutableListOf<Boolean>()
+        store.aroundSaveProgress = { answers += service.isAllCheckedToday() }
 
         service.refreshDue()
 
-        assertThat(answer).isFalse()
+        assertThat(answers).containsExactly(false, false)
     }
 
     @Test
-    fun `묻는 사이에 바뀐 개찰이 남은 채 전체 확인을 마쳐도 오늘 다 확인했다고 알려 주지 않는다`() {
-        val store = RecordingStore(emptyList(), lastResultId = 3_001)
-        val service = service(store, BidOpeningSample.SOURCE.copy(aValue = null))
-        service.refreshDue()
-        store.due = List(3_000) { DUE }
-        store.beforeFindProgress = {
-            store.beforeFindProgress = {}
-            service.refreshDue()
-        }
+    fun `서버를 다시 켠 뒤 500건을 계산하지 못하면 저장하는 사이에 물어도 다 확인했다고 알려 주지 않는다`() {
+        val store = RecordingStore(emptyList())
+        service(store, BidOpeningSample.SOURCE).refreshDue()
+        val restarted = service(store, BidOpeningSample.SOURCE)
+        store.due = List(500) { DUE.copy(bidResultId = FIRST_FAILING_RESULT_ID + it) }
+        val answers = mutableListOf<Boolean>()
+        store.aroundSaveProgress = { answers += restarted.isAllCheckedToday() }
 
-        assertThat(service.isAllCheckedToday()).isFalse()
+        restarted.refreshDue()
+
+        assertThat(answers).containsExactly(false, false)
     }
 
     @Test
@@ -340,9 +340,8 @@ class BidOpeningAnalysisRefreshServiceTest {
         var canSaveAll = false
         var canFind = true
 
-        /** 다른 작업이 그 순간에 끼어드는 것을 흉내 낸다. */
-        var beforeFindProgress: () -> Unit = {}
-        var afterSaveProgress: () -> Unit = {}
+        /** 진행 상태를 저장하기 직전과 직후에 다른 작업이 끼어드는 것을 흉내 낸다. */
+        var aroundSaveProgress: () -> Unit = {}
         private var progress: BidOpeningAnalysisProgress? = null
         private var cleared: BidResultSelection? = null
 
@@ -390,14 +389,12 @@ class BidOpeningAnalysisRefreshServiceTest {
             return BidResultChunk(last, (last - resultId).toInt()).takeIf { it.resultCount > 0 }
         }
 
-        override fun findProgress(): BidOpeningAnalysisProgress? {
-            beforeFindProgress()
-            return progress
-        }
+        override fun findProgress(): BidOpeningAnalysisProgress? = progress
 
         override fun saveProgress(progress: BidOpeningAnalysisProgress) {
+            aroundSaveProgress()
             this.progress = progress
-            afterSaveProgress()
+            aroundSaveProgress()
         }
 
         override fun save(command: BidOpeningAnalysisSaveCommand) {
