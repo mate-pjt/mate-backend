@@ -55,6 +55,8 @@ class BidOpeningAnalysisRefreshService(
         // 한 묶음을 다 채웠으면 바뀐 개찰이 더 남아 있을 수 있어, 다음에도 같은 때부터 확인한다. 이번에 고르지 못한 실패 회차도 남긴다.
         val areChangesLeft = changed.dueResultIds.size == BATCH_SIZE
         val unselectedResultIds = if (areChangesLeft) last.failedResultIds - changed.dueResultIds.toSet() else emptySet()
+        // 배우는 작업이 사이에 끼어들어도 바뀐 개찰이 남은 것을 놓치지 않게, 진행 상태를 저장하기 전에 바꾼다.
+        areChangesChecked = !areChangesLeft
         store.saveProgress(
             BidOpeningAnalysisProgress(
                 changesCheckedAt = if (areChangesLeft) last.changesCheckedAt else now,
@@ -64,15 +66,15 @@ class BidOpeningAnalysisRefreshService(
                 failedResultIds = changed.failedResultIds + chunk?.failedResultIds.orEmpty() + unselectedResultIds,
             ),
         )
-        areChangesChecked = !areChangesLeft
         return changed.savedCount + (chunk?.savedCount ?: 0)
     }
 
     /** 바뀐 개찰이 더 남아 있거나 서버를 켠 뒤 아직 확인하지 않았으면, 전에 다 확인했어도 기다리게 한다. */
     override fun isAllCheckedToday(): Boolean {
-        if (!areChangesChecked) return false
+        // 저장할 때와 반대 순서로 읽어야 새 진행 상태를 보고 옛 areChangesChecked를 믿는 일이 없다.
         val progress = store.findProgress() ?: return false
-        return progress.isFullCheckDone &&
+        return areChangesChecked &&
+            progress.isFullCheckDone &&
             progress.fullCheckDate == OffsetDateTime.now(clock).toDailyWorkDate() &&
             progress.failedResultIds.size < MAX_FAILED
     }
