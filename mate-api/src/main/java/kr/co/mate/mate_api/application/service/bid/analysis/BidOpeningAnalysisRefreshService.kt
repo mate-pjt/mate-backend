@@ -27,9 +27,9 @@ class BidOpeningAnalysisRefreshService(
     private val clock: Clock,
 ) : BidOpeningAnalysisRefreshUseCase,
     BidOpeningAnalysisProgressUseCase {
-    /** 서버를 켠 뒤 바뀐 개찰을 한 번이라도 확인했는지. 저장하지 않으므로 다시 켜면 꺼져 있던 동안 바뀐 개찰부터 확인한다. */
+    /** 가장 최근 실행에서 바뀐 개찰을 남김없이 확인했는지. 저장하지 않으므로 다시 켜면 꺼져 있던 동안 바뀐 개찰부터 확인한다. */
     @Volatile
-    private var isCheckedSinceStart = false
+    private var areChangesChecked = false
 
     /**
      * 평소에는 지난번 뒤로 결과가 바뀐 개찰만 확인한다. 다른 자료만 바뀐 개찰까지 찾는 전체 확인은 하루에 한 번, 새벽 4시부터 실행할
@@ -60,17 +60,17 @@ class BidOpeningAnalysisRefreshService(
                 changesCheckedAt = if (areChangesLeft) last.changesCheckedAt else now,
                 fullCheckDate = today,
                 fullCheckedResultId = nextChunk?.lastResultId ?: checkedResultId,
-                isFullCheckDone = isLastChunk && !areChangesLeft,
+                isFullCheckDone = isLastChunk,
                 failedResultIds = changed.failedResultIds + chunk?.failedResultIds.orEmpty() + unselectedResultIds,
             ),
         )
-        isCheckedSinceStart = true
+        areChangesChecked = !areChangesLeft
         return changed.savedCount + (chunk?.savedCount ?: 0)
     }
 
-    /** 서버가 꺼져 있던 동안 바뀐 개찰을 아직 확인하지 않았으면, 전에 다 확인했어도 기다리게 한다. */
+    /** 바뀐 개찰이 더 남아 있거나 서버를 켠 뒤 아직 확인하지 않았으면, 전에 다 확인했어도 기다리게 한다. */
     override fun isAllCheckedToday(): Boolean {
-        if (!isCheckedSinceStart) return false
+        if (!areChangesChecked) return false
         val progress = store.findProgress() ?: return false
         return progress.isFullCheckDone &&
             progress.fullCheckDate == OffsetDateTime.now(clock).toDailyWorkDate() &&
