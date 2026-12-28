@@ -142,6 +142,24 @@ class BidOpeningAnalysisRefreshServiceTest {
     }
 
     @Test
+    fun `다 확인한 뒤 바뀐 개찰이 한 묶음을 채운 채 날이 바뀌어도 처음부터 다시 확인한다`() {
+        val store = RecordingStore(emptyList(), lastResultId = 1)
+        val service = service(store, BidOpeningSample.SOURCE.copy(aValue = null))
+        val nextDawn = OffsetDateTime.parse("2026-12-25T19:00:00Z")
+        service.refreshDue()
+        assertThat(service.isAllCheckedToday()).isTrue()
+
+        store.due = List(3_000) { DUE }
+        now = nextDawn.minusMinutes(10)
+        service.refreshDue()
+        assertThat(service.isAllCheckedToday()).isFalse()
+
+        now = nextDawn
+        service.refreshDue()
+        assertThat(store.chunks).containsExactly(Chunk(0, 1), Chunk(0, 1))
+    }
+
+    @Test
     fun `서버를 다시 켜면 마지막 확인 세 시간 전부터 바뀐 개찰과 남은 묶음만 이어서 확인한다`() {
         val store = RecordingStore(emptyList(), lastResultId = 7_000)
         service(store, BidOpeningSample.SOURCE).refreshDue()
