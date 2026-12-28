@@ -124,6 +124,70 @@ class BidOpeningAnalysisRefreshServiceTest {
     }
 
     @Test
+    fun `하루에 다 확인하지 못하면 날이 바뀌어도 이어서 확인하고 마친 다음 날 처음부터 다시 확인한다`() {
+        val store = RecordingStore(emptyList(), lastResultId = 7_000)
+        val service = service(store, BidOpeningSample.SOURCE)
+        val nextDawn = OffsetDateTime.parse("2026-12-25T19:00:00Z")
+        service.refreshDue()
+
+        now = nextDawn
+        service.refreshDue()
+        assertThat(service.isAllCheckedToday()).isFalse()
+        service.refreshDue()
+        assertThat(service.isAllCheckedToday()).isTrue()
+
+        now = nextDawn.plusDays(1)
+        service.refreshDue()
+        assertThat(store.chunks).containsExactly(Chunk(0, 3_000), Chunk(3_000, 6_000), Chunk(6_000, 7_000), Chunk(0, 3_000))
+    }
+
+    @Test
+    fun `다 확인한 뒤 바뀐 개찰이 한 묶음을 채운 채 날이 바뀌어도 처음부터 다시 확인한다`() {
+        val store = RecordingStore(emptyList(), lastResultId = 1)
+        val service = service(store, BidOpeningSample.SOURCE.copy(aValue = null))
+        val nextDawn = OffsetDateTime.parse("2026-12-25T19:00:00Z")
+        service.refreshDue()
+        assertThat(service.isAllCheckedToday()).isTrue()
+
+        store.due = List(3_000) { DUE }
+        now = nextDawn.minusMinutes(10)
+        service.refreshDue()
+        assertThat(service.isAllCheckedToday()).isFalse()
+
+        now = nextDawn
+        service.refreshDue()
+        assertThat(store.chunks).containsExactly(Chunk(0, 1), Chunk(0, 1))
+    }
+
+    @Test
+    fun `바뀐 개찰이 남은 채 전체 확인을 마치면 저장하는 사이에 물어도 다 확인했다고 알려 주지 않는다`() {
+        val store = RecordingStore(emptyList(), lastResultId = 3_001)
+        val service = service(store, BidOpeningSample.SOURCE.copy(aValue = null))
+        service.refreshDue()
+        store.due = List(3_000) { DUE }
+        val answers = mutableListOf<Boolean>()
+        store.aroundSaveProgress = { answers += service.isAllCheckedToday() }
+
+        service.refreshDue()
+
+        assertThat(answers).containsExactly(false, false)
+    }
+
+    @Test
+    fun `서버를 다시 켠 뒤 500건을 계산하지 못하면 저장하는 사이에 물어도 다 확인했다고 알려 주지 않는다`() {
+        val store = RecordingStore(emptyList())
+        service(store, BidOpeningSample.SOURCE).refreshDue()
+        val restarted = service(store, BidOpeningSample.SOURCE)
+        store.due = List(500) { DUE.copy(bidResultId = FIRST_FAILING_RESULT_ID + it) }
+        val answers = mutableListOf<Boolean>()
+        store.aroundSaveProgress = { answers += restarted.isAllCheckedToday() }
+
+        restarted.refreshDue()
+
+        assertThat(answers).containsExactly(false, false)
+    }
+
+    @Test
     fun `서버를 다시 켜면 마지막 확인 세 시간 전부터 바뀐 개찰과 남은 묶음만 이어서 확인한다`() {
         val store = RecordingStore(emptyList(), lastResultId = 7_000)
         service(store, BidOpeningSample.SOURCE).refreshDue()
@@ -275,6 +339,9 @@ class BidOpeningAnalysisRefreshServiceTest {
         var dueInChunks = emptyList<DueBidOpeningReadModel>()
         var canSaveAll = false
         var canFind = true
+
+        /** 진행 상태를 저장하기 직전과 직후에 다른 작업이 끼어드는 것을 흉내 낸다. */
+        var aroundSaveProgress: () -> Unit = {}
         private var progress: BidOpeningAnalysisProgress? = null
         private var cleared: BidResultSelection? = null
 
@@ -325,7 +392,9 @@ class BidOpeningAnalysisRefreshServiceTest {
         override fun findProgress(): BidOpeningAnalysisProgress? = progress
 
         override fun saveProgress(progress: BidOpeningAnalysisProgress) {
+            aroundSaveProgress()
             this.progress = progress
+            aroundSaveProgress()
         }
 
         override fun save(command: BidOpeningAnalysisSaveCommand) {
