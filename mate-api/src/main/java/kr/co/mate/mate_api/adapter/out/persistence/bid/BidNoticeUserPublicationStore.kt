@@ -94,8 +94,10 @@ internal class BidNoticeUserPublicationStore(
             }
         }
 
-        facts.sortedWith(compareBy({ it.bidNoticeId }, { it.requirementType.ordinal })).forEach(::recordFirstAttempt)
-        noticeIds.forEach(::createPublicationWhenComplete)
+        // 다시 확인한 공고는 대부분 최초 시도가 이미 있으므로, 잠근 기록에서 비어 있던 항목만 저장한다.
+        val unattemptedKeys = lockedRequirements.filter { it.firstAttemptedAt == null }.map { it.bidNoticeId to it.requirementType }.toSet()
+        recordFirstAttempts(facts.filter { (it.bidNoticeId to it.requirementType.name) in unattemptedKeys })
+        createPublicationsWhenComplete(noticeIds)
         return findPublishedNoticeIds(noticeIds)
     }
 
@@ -187,46 +189,59 @@ internal class BidNoticeUserPublicationStore(
                 )
         }
 
-    /** 최초 시도 정보가 모두 비어 있을 때만 한 번 기록해 같은 요청의 재전달이나 후속 재수집이 처음 기록을 덮어쓰지 못하게 한다. */
-    private fun recordFirstAttempt(fact: BidNoticeUserPublicationFact) {
-        dsl
-            .update(BID_NOTICE_USER_PUBLICATION_REQUIREMENTS)
-            .set(BID_NOTICE_USER_PUBLICATION_REQUIREMENTS.FIRST_ATTEMPTED_AT, fact.sourceAttemptedAt)
-            .set(BID_NOTICE_USER_PUBLICATION_REQUIREMENTS.FIRST_OUTCOME, fact.outcome.name)
-            .set(BID_NOTICE_USER_PUBLICATION_REQUIREMENTS.EVIDENCE_KIND, fact.evidenceKind.name)
-            .set(BID_NOTICE_USER_PUBLICATION_REQUIREMENTS.EVIDENCE_COLLECTION_RUN_ID, fact.evidenceCollectionRunId)
-            .set(BID_NOTICE_USER_PUBLICATION_REQUIREMENTS.UPDATED_AT, fact.sourceAttemptedAt)
-            .where(BID_NOTICE_USER_PUBLICATION_REQUIREMENTS.BID_NOTICE_ID.eq(fact.bidNoticeId))
-            .and(BID_NOTICE_USER_PUBLICATION_REQUIREMENTS.REQUIREMENT_TYPE.eq(fact.requirementType.name))
-            .and(BID_NOTICE_USER_PUBLICATION_REQUIREMENTS.FIRST_ATTEMPTED_AT.isNull)
-            .execute()
+    /**
+     * 최초 시도 정보가 모두 비어 있을 때만 한 번 기록해 같은 요청의 재전달이나 후속 재수집이 처음 기록을 덮어쓰지 못하게 한다.
+     *
+     * 한 완료 요청에 공고가 100건까지 들어오므로 공고마다 DB를 왕복하지 않고 한 묶음으로 보낸다.
+     */
+    private fun recordFirstAttempts(facts: List<BidNoticeUserPublicationFact>) {
+        if (facts.isEmpty()) return
+        val updates =
+            facts.map { fact ->
+                dsl
+                    .update(BID_NOTICE_USER_PUBLICATION_REQUIREMENTS)
+                    .set(BID_NOTICE_USER_PUBLICATION_REQUIREMENTS.FIRST_ATTEMPTED_AT, fact.sourceAttemptedAt)
+                    .set(BID_NOTICE_USER_PUBLICATION_REQUIREMENTS.FIRST_OUTCOME, fact.outcome.name)
+                    .set(BID_NOTICE_USER_PUBLICATION_REQUIREMENTS.EVIDENCE_KIND, fact.evidenceKind.name)
+                    .set(BID_NOTICE_USER_PUBLICATION_REQUIREMENTS.EVIDENCE_COLLECTION_RUN_ID, fact.evidenceCollectionRunId)
+                    .set(BID_NOTICE_USER_PUBLICATION_REQUIREMENTS.UPDATED_AT, fact.sourceAttemptedAt)
+                    .where(BID_NOTICE_USER_PUBLICATION_REQUIREMENTS.BID_NOTICE_ID.eq(fact.bidNoticeId))
+                    .and(BID_NOTICE_USER_PUBLICATION_REQUIREMENTS.REQUIREMENT_TYPE.eq(fact.requirementType.name))
+                    .and(BID_NOTICE_USER_PUBLICATION_REQUIREMENTS.FIRST_ATTEMPTED_AT.isNull)
+            }
+        dsl.batch(updates).execute()
     }
 
-    /** 필수 수집을 모두 시도한 공고에 시도 근거 시각과 실제 공개 기록 작성 시각을 각각 한 번만 남긴다. */
-    private fun createPublicationWhenComplete(bidNoticeId: Long) {
-        val completion =
+    /** 필수 수집을 모두 시도했지만 아직 공개되지 않은 공고에 시도 근거 시각과 실제 공개 기록 작성 시각을 각각 한 번만 남긴다. */
+    private fun createPublicationsWhenComplete(noticeIds: List<Long>) {
+        val publishedAt = DSL.max(BID_NOTICE_USER_PUBLICATION_REQUIREMENTS.FIRST_ATTEMPTED_AT)
+        val completed =
             dsl
-                .select(
-                    DSL.count(),
-                    DSL.count(BID_NOTICE_USER_PUBLICATION_REQUIREMENTS.FIRST_ATTEMPTED_AT),
-                    DSL.max(BID_NOTICE_USER_PUBLICATION_REQUIREMENTS.FIRST_ATTEMPTED_AT),
-                ).from(BID_NOTICE_USER_PUBLICATION_REQUIREMENTS)
-                .where(BID_NOTICE_USER_PUBLICATION_REQUIREMENTS.BID_NOTICE_ID.eq(bidNoticeId))
-                .fetchOne() ?: persistenceError("공개 checklist 집계 결과가 없습니다. bidNoticeId=$bidNoticeId")
-        val requirementCount = completion.value1()
-        val attemptedCount = completion.value2()
-        val publishedAt = completion.value3()
-        if (requirementCount == 0 || requirementCount != attemptedCount || publishedAt == null) return
+                .select(BID_NOTICE_USER_PUBLICATION_REQUIREMENTS.BID_NOTICE_ID, publishedAt)
+                .from(BID_NOTICE_USER_PUBLICATION_REQUIREMENTS)
+                .where(BID_NOTICE_USER_PUBLICATION_REQUIREMENTS.BID_NOTICE_ID.`in`(noticeIds))
+                .andNotExists(
+                    dsl
+                        .selectOne()
+                        .from(BID_NOTICE_USER_PUBLICATIONS)
+                        .where(BID_NOTICE_USER_PUBLICATIONS.BID_NOTICE_ID.eq(BID_NOTICE_USER_PUBLICATION_REQUIREMENTS.BID_NOTICE_ID)),
+                ).groupBy(BID_NOTICE_USER_PUBLICATION_REQUIREMENTS.BID_NOTICE_ID)
+                .having(DSL.count().eq(DSL.count(BID_NOTICE_USER_PUBLICATION_REQUIREMENTS.FIRST_ATTEMPTED_AT)))
+                .orderBy(BID_NOTICE_USER_PUBLICATION_REQUIREMENTS.BID_NOTICE_ID.asc())
+                .fetch()
+        if (completed.isEmpty()) return
 
         // 회차 후보 복사가 끝날 때까지 기다린 다음 시각을 읽어, 복사 뒤 저장된 공고가 앞 구간에 끼어 누락되지 않게 한다.
         // 공고 → 필수 수집 기록의 기존 잠금 순서는 유지하고, 후보 복사 쪽에서는 이 두 행을 잠그지 않는다.
         dsl.execute("LOCK TABLE bid_notice_user_publications IN ROW EXCLUSIVE MODE")
         val firstAvailableAt = OffsetDateTime.now(clock)
         dsl
-            .insertInto(BID_NOTICE_USER_PUBLICATIONS)
-            .set(BID_NOTICE_USER_PUBLICATIONS.BID_NOTICE_ID, bidNoticeId)
-            .set(BID_NOTICE_USER_PUBLICATIONS.PUBLISHED_AT, publishedAt)
-            .set(BID_NOTICE_USER_PUBLICATIONS.FIRST_AVAILABLE_AT, firstAvailableAt)
+            .insertInto(
+                BID_NOTICE_USER_PUBLICATIONS,
+                BID_NOTICE_USER_PUBLICATIONS.BID_NOTICE_ID,
+                BID_NOTICE_USER_PUBLICATIONS.PUBLISHED_AT,
+                BID_NOTICE_USER_PUBLICATIONS.FIRST_AVAILABLE_AT,
+            ).valuesOfRows(completed.map { DSL.row(it.value1(), it.value2(), firstAvailableAt) })
             .onConflict(BID_NOTICE_USER_PUBLICATIONS.BID_NOTICE_ID)
             .doNothing()
             .execute()

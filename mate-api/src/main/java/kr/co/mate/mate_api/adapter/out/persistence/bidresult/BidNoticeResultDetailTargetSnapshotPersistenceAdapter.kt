@@ -30,6 +30,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_SOURCE_PAYLOAD_
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.DSLContext
+import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
 import java.time.OffsetDateTime
 
@@ -86,10 +87,7 @@ class BidNoticeResultDetailTargetSnapshotPersistenceAdapter(
         finalizedAt: OffsetDateTime,
     ): BidNoticeResultDetailSnapshotRecord {
         validateInsertItems(collectionRunId, targets)
-        targets.forEach { item ->
-            val targetId = insertTarget(collectionRunId, item, finalizedAt)
-            item.targetResultIds.forEach { resultId -> insertTargetResult(targetId, item.bidNoticeId, resultId, finalizedAt) }
-        }
+        insertTargetResults(targets, insertTargets(collectionRunId, targets, finalizedAt), finalizedAt)
         val markerCount =
             dsl
                 .insertInto(BID_NOTICE_RESULT_DETAIL_TARGET_SNAPSHOTS)
@@ -119,17 +117,12 @@ class BidNoticeResultDetailTargetSnapshotPersistenceAdapter(
                 .orderBy(BID_NOTICE_RESULT_COLLECTION_TARGETS.ID)
                 .fetch()
         if (marker.selectedTargetCount != targets.size) persistenceError("detail marker count와 target 수가 일치하지 않습니다.")
+        val linkCounts = findTargetResultCounts(collectionRunId)
         targets.forEach { row ->
             val targetId = required(row[BID_NOTICE_RESULT_COLLECTION_TARGETS.ID], "detail target ID가 없습니다.")
             val operation = sourceOperation(row[BID_NOTICE_RESULT_COLLECTION_TARGETS.SOURCE_OPERATION])
             val type = businessType(row[BID_NOTICE_RESULT_COLLECTION_TARGETS.BUSINESS_TYPE])
-            val linkCount =
-                dsl.fetchCount(
-                    dsl
-                        .selectOne()
-                        .from(BID_NOTICE_RESULT_COLLECTION_TARGET_RESULTS)
-                        .where(BID_NOTICE_RESULT_COLLECTION_TARGET_RESULTS.TARGET_ID.eq(targetId)),
-                )
+            val linkCount = linkCounts[targetId] ?: 0
             if (operation.targetStage != BidNoticeResultTargetStage.DETAIL ||
                 type !in operation.allowedBusinessTypes ||
                 operation.targetBinding == BidNoticeResultTargetBinding.RESULT &&
@@ -243,42 +236,90 @@ class BidNoticeResultDetailTargetSnapshotPersistenceAdapter(
         }
     }
 
-    private fun insertTarget(
+    /** 대상마다 따로 저장하면 DB를 대상 수만큼 오가므로 묶어서 저장하고, 요청 키별 ID를 돌려준다. */
+    private fun insertTargets(
         collectionRunId: Long,
-        item: BidNoticeResultDetailTargetInsertItem,
+        items: List<BidNoticeResultDetailTargetInsertItem>,
         createdAt: OffsetDateTime,
-    ): Long =
-        dsl
-            .insertInto(BID_NOTICE_RESULT_COLLECTION_TARGETS)
-            .set(BID_NOTICE_RESULT_COLLECTION_TARGETS.COLLECTION_RUN_ID, collectionRunId)
-            .set(BID_NOTICE_RESULT_COLLECTION_TARGETS.TARGET_STAGE, DETAIL)
-            .set(BID_NOTICE_RESULT_COLLECTION_TARGETS.SOURCE_OPERATION, item.sourceOperation.name)
-            .set(BID_NOTICE_RESULT_COLLECTION_TARGETS.BID_NOTICE_ID, item.bidNoticeId)
-            .set(BID_NOTICE_RESULT_COLLECTION_TARGETS.BID_RESULT_ID, item.bidResultId)
-            .set(BID_NOTICE_RESULT_COLLECTION_TARGETS.BUSINESS_TYPE, item.businessType.name)
-            .set(BID_NOTICE_RESULT_COLLECTION_TARGETS.DIRECT_REQUEST_KEY, item.directRequestKey)
-            .set(BID_NOTICE_RESULT_COLLECTION_TARGETS.OUTCOME, PENDING)
-            .set(BID_NOTICE_RESULT_COLLECTION_TARGETS.CREATED_AT, createdAt)
-            .set(BID_NOTICE_RESULT_COLLECTION_TARGETS.UPDATED_AT, createdAt)
-            .returning(BID_NOTICE_RESULT_COLLECTION_TARGETS.ID)
-            .fetchOne(BID_NOTICE_RESULT_COLLECTION_TARGETS.ID)
-            ?: persistenceError("BID_RESULT detail target을 저장하지 못했습니다.")
+    ): Map<String, Long> {
+        val target = BID_NOTICE_RESULT_COLLECTION_TARGETS
+        val idsByRequestKey =
+            items
+                .chunked(INSERT_ROW_LIMIT)
+                .flatMap { chunk ->
+                    dsl
+                        .insertInto(
+                            target,
+                            target.COLLECTION_RUN_ID,
+                            target.TARGET_STAGE,
+                            target.SOURCE_OPERATION,
+                            target.BID_NOTICE_ID,
+                            target.BID_RESULT_ID,
+                            target.BUSINESS_TYPE,
+                            target.DIRECT_REQUEST_KEY,
+                            target.OUTCOME,
+                            target.CREATED_AT,
+                            target.UPDATED_AT,
+                        ).valuesOfRows(
+                            chunk.map { item ->
+                                DSL.row(
+                                    collectionRunId,
+                                    DETAIL,
+                                    item.sourceOperation.name,
+                                    item.bidNoticeId,
+                                    item.bidResultId,
+                                    item.businessType.name,
+                                    item.directRequestKey,
+                                    PENDING,
+                                    createdAt,
+                                    createdAt,
+                                )
+                            },
+                        ).returning(target.ID, target.DIRECT_REQUEST_KEY)
+                        .fetch()
+                }.associate { row ->
+                    required(row[target.DIRECT_REQUEST_KEY], "detail target requestKey가 없습니다.") to
+                        required(row[target.ID], "detail target ID가 없습니다.")
+                }
+        if (idsByRequestKey.size != items.size) persistenceError("BID_RESULT detail target을 저장하지 못했습니다.")
+        return idsByRequestKey
+    }
 
-    private fun insertTargetResult(
-        targetId: Long,
-        bidNoticeId: Long,
-        bidResultId: Long,
+    private fun insertTargetResults(
+        items: List<BidNoticeResultDetailTargetInsertItem>,
+        targetIds: Map<String, Long>,
         createdAt: OffsetDateTime,
     ) {
+        val link = BID_NOTICE_RESULT_COLLECTION_TARGET_RESULTS
+        val rows =
+            items.flatMap { item ->
+                val targetId = required(targetIds[item.directRequestKey], "저장한 detail target을 찾을 수 없습니다.")
+                item.targetResultIds.map { resultId -> DSL.row(targetId, item.bidNoticeId, resultId, createdAt) }
+            }
         val affected =
-            dsl
-                .insertInto(BID_NOTICE_RESULT_COLLECTION_TARGET_RESULTS)
-                .set(BID_NOTICE_RESULT_COLLECTION_TARGET_RESULTS.TARGET_ID, targetId)
-                .set(BID_NOTICE_RESULT_COLLECTION_TARGET_RESULTS.BID_NOTICE_ID, bidNoticeId)
-                .set(BID_NOTICE_RESULT_COLLECTION_TARGET_RESULTS.BID_RESULT_ID, bidResultId)
-                .set(BID_NOTICE_RESULT_COLLECTION_TARGET_RESULTS.CREATED_AT, createdAt)
-                .execute()
-        if (affected != 1) persistenceError("BID_RESULT detail target-result 연결을 저장하지 못했습니다.")
+            rows.chunked(INSERT_ROW_LIMIT).sumOf { chunk ->
+                dsl
+                    .insertInto(link, link.TARGET_ID, link.BID_NOTICE_ID, link.BID_RESULT_ID, link.CREATED_AT)
+                    .valuesOfRows(chunk)
+                    .execute()
+            }
+        if (affected != rows.size) persistenceError("BID_RESULT detail target-result 연결을 저장하지 못했습니다.")
+    }
+
+    private fun findTargetResultCounts(collectionRunId: Long): Map<Long, Int> {
+        val target = BID_NOTICE_RESULT_COLLECTION_TARGETS
+        val link = BID_NOTICE_RESULT_COLLECTION_TARGET_RESULTS
+        val linkCount = DSL.count()
+        return dsl
+            .select(link.TARGET_ID, linkCount)
+            .from(target)
+            .join(link)
+            .on(link.TARGET_ID.eq(target.ID))
+            .where(target.COLLECTION_RUN_ID.eq(collectionRunId))
+            .and(target.TARGET_STAGE.eq(DETAIL))
+            .groupBy(link.TARGET_ID)
+            .fetch()
+            .associate { row -> required(row[link.TARGET_ID], "target-result 연결의 target ID가 없습니다.") to row[linkCount] }
     }
 
     private fun validateInsertItems(
@@ -336,6 +377,9 @@ class BidNoticeResultDetailTargetSnapshotPersistenceAdapter(
         const val SUMMARY = "SUMMARY"
         const val DETAIL = "DETAIL"
         const val PENDING = "PENDING"
+
+        // PostgreSQL은 한 문장에 값을 65,535개까지만 받는다. 대상 한 행이 값 10개라 넉넉히 나눈다.
+        const val INSERT_ROW_LIMIT = 1_000
         val SUMMARY_OPERATIONS =
             BidNoticeResultSourceOperation.entries
                 .filter { it.semanticGroup == BidNoticeResultSemanticGroup.OPENING_SUMMARY }
