@@ -40,6 +40,16 @@ class RateForecastTrainerTest {
     }
 
     @Test
+    fun `예정가격이 나올 수 없는 사정률은 미달하지 않더라도 추천하지 않는다`() {
+        // 100.7% 위가 103%까지 비어 있어, 예정가격이 나올 수 없는 102.375% 위로도 1순위 확률이 80%를 넘는다.
+        val forecast = forecastAfter(doubleArrayOf(99.4, 99.6, 99.8, 100.0, 100.2, 100.4, 100.7, 103.0))
+
+        assertThat(mostLikelyRate(forecast)).isCloseTo(99.225, within(1e-9))
+        assertThat(forecast.firstPlaceChances[107] / forecast.firstPlaceChances.max()).isGreaterThan(0.8)
+        assertThat(forecast.recommendedRate).isCloseTo(102.325, within(1e-9))
+    }
+
+    @Test
     fun `덜 미달하는 사정률의 1순위 확률이 크게 낮으면 확률이 가장 높은 사정률을 추천한다`() {
         val forecast = forecastAfter(crowdedBelow(100.8))
 

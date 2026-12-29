@@ -42,7 +42,8 @@ class RateForecastModel internal constructor(
 
     /**
      * 업체가 많은 공고는 낮은 사정률과 높은 사정률의 1순위 확률이 비슷한데, 낮은 쪽은 대부분 하한선에 미달한다. 그래서 확률이 가장 높은
-     * 칸보다 훨씬 덜 떨어지면서 확률은 크게 낮지 않은 칸이 있으면 그중 가장 덜 떨어지는 칸을 고른다.
+     * 칸보다 훨씬 덜 떨어지면서 확률은 크게 낮지 않은 칸이 있으면 그중 가장 덜 떨어지는 칸을 고른다. 예정가격이 나올 수 없는 높은
+     * 사정률은 미달하지 않더라도 투찰금액만 높이므로 고르지 않는다.
      */
     private fun recommendedCell(
         chances: DoubleArray,
@@ -52,7 +53,8 @@ class RateForecastModel internal constructor(
         val best = chances.indices.maxBy { chances[it] }
         val safeEnough = belowMinimumProbability(best) - SAFER_MISS_GAP
         return chances.indices
-            .filter { chances[it] >= chances[best] * SAFER_CHANCE_SHARE && belowMinimumProbability(it) <= safeEnough }
+            .filter { ForecastRates.centerOf(it) in distribution.possibleRates }
+            .filter { chances[it] >= chances[best] * SAFER_CHANCE_SHARE && belowMinimumProbability(it) < safeEnough }
             .minByOrNull(::belowMinimumProbability) ?: best
     }
 
