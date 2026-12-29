@@ -4,14 +4,12 @@ import kr.co.mate.mate_api.application.port.input.bid.analysis.BidForecastQueryU
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidForecastResult
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidForecastStatus
 import kr.co.mate.mate_api.application.service.bid.publication.BidNoticeUserPublicationGuard
-import kr.co.mate.mate_api.domain.bidanalysis.PlannedPriceDistribution
 import kr.co.mate.mate_api.domain.bidanalysis.forecast.ForecastRates
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
-import java.math.BigDecimal
 import java.time.Instant
 import java.time.ZoneOffset
 
@@ -42,13 +40,13 @@ private class BidForecastDetail(
     private val reading: BidForecastReading.Available,
 ) {
     private val forecast = reading.stored.forecast
-    private val distribution = PlannedPriceDistribution.of(reading.stored.reservePriceRange)
+    private val distribution = reading.distribution
 
     fun toResult(): BidForecastResult.Detail {
         val zones = (0 until ForecastRates.ZONE_COUNT).filter { isPossible(it, ForecastRates.ZONE_WIDTH) }
         val chances = (0 until ForecastRates.CHANCE_COUNT).filter { isPossible(it, ForecastRates.CHANCE_WIDTH) }
         return BidForecastResult.Detail(
-            recommended = bidAt(reading.recommendedRate, forecast.firstPlaceProbability),
+            recommended = reading.recommendedBid(),
             averageProbability = forecast.averageProbability.rounded(PROBABILITY_SCALE),
             expectedCompanyCount = forecast.companyCount,
             expectedCompanyCountLow = forecast.companyCountLow,
@@ -94,7 +92,7 @@ private class BidForecastDetail(
         val best = chanceCellsIn(index).maxBy { forecast.firstPlaceChances[it] }
         return BidForecastResult.TopZone(
             zone = zoneOf(index),
-            bid = bidAt(reading.personalRate(ForecastRates.centerOf(best)), chanceInZone(index)),
+            bid = reading.bidAt(reading.personalRate(ForecastRates.centerOf(best)), chanceInZone(index)),
         )
     }
 
@@ -103,27 +101,11 @@ private class BidForecastDetail(
     /** 0.1%p 구간 하나에는 1순위 확률을 구한 0.05%p 칸이 두 개 든다. */
     private fun chanceCellsIn(zoneIndex: Int): List<Int> = listOf(2 * zoneIndex, 2 * zoneIndex + 1)
 
-    private fun bidAt(
-        rate: BigDecimal,
-        firstPlaceProbability: Double,
-    ): BidForecastResult.Bid {
-        val bidAmount = reading.rule.bidAmountAt(rate)
-        return BidForecastResult.Bid(
-            rate = rate,
-            bidAmount = bidAmount,
-            firstPlaceProbability = firstPlaceProbability.rounded(PROBABILITY_SCALE),
-            averageMultiple = (firstPlaceProbability / forecast.averageProbability).rounded(MULTIPLE_SCALE),
-            belowMinimumProbability = reading.rule.belowMinimumProbability(bidAmount, distribution).rounded(PROBABILITY_SCALE),
-        )
-    }
-
     private fun Instant.toKoreanDay() = atOffset(ZoneOffset.UTC).toKoreanDate()
 
     private companion object {
         const val TOP_ZONE_COUNT = 10
         const val START_SCALE = 2
-        const val PROBABILITY_SCALE = 6
-        const val MULTIPLE_SCALE = 2
         const val FLOATING_ERROR = 1e-6
     }
 }

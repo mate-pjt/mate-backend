@@ -1,16 +1,22 @@
 package kr.co.mate.mate_api.application.service.bid.analysis
 
+import kr.co.mate.mate_api.application.port.input.bid.analysis.BidForecastResult
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidForecastStatus
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidForecastReadModel
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidForecastReadPort
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipQueryPort
 import kr.co.mate.mate_api.domain.bidanalysis.BidOpeningRule
+import kr.co.mate.mate_api.domain.bidanalysis.PlannedPriceDistribution
 import kr.co.mate.mate_api.domain.bidanalysis.ReservePriceRangePolicy
 import kr.co.mate.mate_api.domain.bidanalysis.forecast.PersonalRateOffset
 import org.springframework.stereotype.Component
 import java.math.BigDecimal
 import java.time.Clock
 import java.time.OffsetDateTime
+
+/** 예측한 확률과 비율을 알려 줄 때의 소수 자릿수 */
+internal const val PROBABILITY_SCALE = 6
+private const val MULTIPLE_SCALE = 2
 
 /** 저장한 예측이 지금 공고의 조건과 맞는지 보고, 투찰금액까지 계산할 수 있는 예측을 고른다. */
 @Component
@@ -68,11 +74,32 @@ internal sealed interface BidForecastReading {
         val stored: BidForecastReadModel,
         private val offset: BigDecimal,
     ) : BidForecastReading {
+        /** 예정가격이 어디에서 정해질지의 분포 */
+        val distribution: PlannedPriceDistribution = PlannedPriceDistribution.of(stored.reservePriceRange)
+
         /** 이 계정에 알려 줄 사정률(%) */
         val recommendedRate: BigDecimal = personalRate(stored.forecast.recommendedRate)
 
+        /** @return 이 계정에 추천하는 투찰 */
+        fun recommendedBid(): BidForecastResult.Bid = bidAt(recommendedRate, stored.forecast.firstPlaceProbability)
+
         /** @return 예측한 칸의 가운데 사정률을 이 계정의 폭만큼 옮긴 값 */
         fun personalRate(center: Double): BigDecimal = center.rounded(offset.scale()) + offset
+
+        /** @return [rate]로 투찰할 때의 금액과 확률 */
+        fun bidAt(
+            rate: BigDecimal,
+            firstPlaceProbability: Double,
+        ): BidForecastResult.Bid {
+            val bidAmount = rule.bidAmountAt(rate)
+            return BidForecastResult.Bid(
+                rate = rate,
+                bidAmount = bidAmount,
+                firstPlaceProbability = firstPlaceProbability.rounded(PROBABILITY_SCALE),
+                averageMultiple = (firstPlaceProbability / stored.forecast.averageProbability).rounded(MULTIPLE_SCALE),
+                belowMinimumProbability = rule.belowMinimumProbability(bidAmount, distribution).rounded(PROBABILITY_SCALE),
+            )
+        }
     }
 
     class Unavailable(
