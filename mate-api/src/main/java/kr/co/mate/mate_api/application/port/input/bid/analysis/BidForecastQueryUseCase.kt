@@ -7,7 +7,7 @@ import java.time.OffsetDateTime
 /** 공고의 AI 투찰가를 조회한다. */
 fun interface BidForecastQueryUseCase {
     /**
-     * 공고 하나에서 1순위 확률이 가장 높은 금액과 그 근거를 조회한다.
+     * 공고 하나에서 1순위 확률이 높으면서 하한선에 덜 미달하는 금액과 그 근거를 조회한다.
      *
      * @param accountId 로그인한 계정 ID. 같은 회사의 계정에는 같은 금액을, 다른 회사에는 조금 다른 금액을 알려 준다.
      * @param bidNoticeId 공고 ID
