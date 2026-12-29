@@ -2,10 +2,7 @@ package kr.co.mate.mate_api.adapter.out.persistence.matchedbidemail
 
 import kr.co.mate.mate_api.adapter.out.persistence.bid.classification.BidNoticeClassificationRowSource
 import kr.co.mate.mate_api.adapter.out.persistence.bid.publiclist.PublicBidNoticeListRowQuerySpecFactory
-import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListSort
-import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListView
-import kr.co.mate.mate_api.application.port.out.bid.notice.PublicBidNoticeListRowPageQuery
-import kr.co.mate.mate_api.application.port.out.bid.notice.query.BidNoticePageQuery
+import kr.co.mate.mate_api.adapter.out.persistence.bid.publiclist.toListQuery
 import kr.co.mate.mate_api.application.port.out.matchedbidemail.MatchedBidEmailCandidatePort
 import kr.co.mate.mate_api.application.port.out.matchedbidemail.MatchedBidEmailCandidateQuery
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
@@ -54,7 +51,7 @@ class MatchedBidEmailCandidatePersistenceAdapter(
     /** 후보 ID 조건을 본문과 분류 행 양쪽에 명시한다. 실행계획 검증도 실제 조회와 같은 SQL을 사용한다. */
     internal fun select(query: MatchedBidEmailCandidateQuery): Select<out Record> {
         val rows = rowSource.create(query.bidNoticeIds)
-        val listQuery = listQuery(query)
+        val listQuery = query.filter.toListQuery(requestedAt = query.queriedAt.atOffset(ZoneOffset.UTC))
         return dsl
             .select(
                 BID_NOTICES.ID,
@@ -72,41 +69,5 @@ class MatchedBidEmailCandidatePersistenceAdapter(
             .and(rows.bidNoticeId.`in`(query.bidNoticeIds))
             .and(querySpec.condition(listQuery, rows))
             .orderBy(querySpec.orderFields(listQuery, rows))
-    }
-
-    /** 개인 일정·금액 조건은 원래 의미로 옮기고, 원문 게시일 조건과 페이지 잘라내기는 사용하지 않는다. */
-    private fun listQuery(query: MatchedBidEmailCandidateQuery): PublicBidNoticeListRowPageQuery {
-        val filter = query.filter
-        return PublicBidNoticeListRowPageQuery(
-            noticeQuery =
-                BidNoticePageQuery(
-                    keyword = null,
-                    bidTypes = filter.bidTypes,
-                    statuses = emptySet(),
-                    progressStates = emptySet(),
-                    regionCodes = filter.regionCodes,
-                    industryCodes = filter.industryCodes,
-                    contractMethods = filter.contractMethods,
-                    noticePublishedFrom = null,
-                    noticePublishedTo = null,
-                    bidCloseFrom = null,
-                    bidCloseTo = null,
-                    estimatedPriceMin = null,
-                    estimatedPriceMax = null,
-                    page = 0,
-                    size = 1,
-                    sort = BidNoticeListSort.BID_CLOSE_ASC,
-                    requestedAt = query.queriedAt.atOffset(ZoneOffset.UTC),
-                ),
-            view = BidNoticeListView.ALL,
-            dateType = filter.dateType,
-            dateFrom = filter.dateFrom,
-            dateTo = filter.dateTo,
-            amountType = filter.amountType,
-            amountMin = filter.amountMin,
-            amountMax = filter.amountMax,
-            regionOnly = filter.regionOnly,
-            jointContract = filter.jointContract,
-        )
     }
 }

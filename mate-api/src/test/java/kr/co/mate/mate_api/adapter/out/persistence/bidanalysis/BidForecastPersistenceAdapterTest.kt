@@ -2,12 +2,19 @@ package kr.co.mate.mate_api.adapter.out.persistence.bidanalysis
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.adapter.out.persistence.bidanalysis.StoredBidOpeningFixture.Bid
+import kr.co.mate.mate_api.application.port.input.bid.analysis.BidForecastListSort
+import kr.co.mate.mate_api.application.port.out.bid.analysis.BidForecastNoticePageQuery
+import kr.co.mate.mate_api.application.port.out.bid.analysis.BidForecastNoticePageReadModel
+import kr.co.mate.mate_api.application.port.out.bid.analysis.BidForecastNoticeReadPort
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidForecastReadPort
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidForecastSourcePort
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidForecastStorePort
 import kr.co.mate.mate_api.application.port.out.bid.analysis.ForecastNoticeReadModel
 import kr.co.mate.mate_api.application.port.out.bid.analysis.command.BidForecastSaveCommand
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
+import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
+import kr.co.mate.mate_api.domain.bid.personalfilter.PersonalBidNoticeAmountType
+import kr.co.mate.mate_api.domain.bid.personalfilter.PersonalBidNoticeFilter
 import kr.co.mate.mate_api.domain.bidanalysis.forecast.RateForecast
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
@@ -35,6 +42,9 @@ class BidForecastPersistenceAdapterTest {
 
     @Autowired
     private lateinit var forecasts: BidForecastReadPort
+
+    @Autowired
+    private lateinit var forecastNotices: BidForecastNoticeReadPort
 
     @Autowired
     private lateinit var jdbc: JdbcTemplate
@@ -274,6 +284,92 @@ class BidForecastPersistenceAdapterTest {
         assertThat(stored.forecast).usingRecursiveComparison().isEqualTo(saved.forecast)
     }
 
+    @Test
+    fun `아직 마감하지 않았고 믿을 만한 예측이 있는 공고를 마감이 빠른 순서로 읽는다`() {
+        insertNotice(id = 1, bidEndDate = NOW.plusDays(2))
+        insertNotice(id = 2, bidEndDate = null, openDate = NOW.plusDays(1))
+        insertNotice(id = 3)
+        insertNotice(id = 4)
+        insertNotice(id = 5)
+        for (id in 6L..11L) insertNotice(id)
+        store.saveAll((listOf(1L, 2L) + (6L..11L)).map { forecastOf(it) })
+        store.saveAll(listOf(forecastOf(noticeId = 4, isBacktest = true), forecastOf(noticeId = 5, similarOpeningCount = 29)))
+        jdbc.update("UPDATE bid_notices SET bid_end_date = ? WHERE id = 6", NOW)
+        jdbc.update("UPDATE bid_notices SET status = 'CANCELLED' WHERE id = 7")
+        jdbc.update("DELETE FROM bid_notice_user_publications WHERE bid_notice_id = 8")
+        insertNextRound(id = 12, of = 9)
+        announceResult(noticeId = 10)
+        jdbc.update("UPDATE bid_notices SET bid_end_date = NULL, open_date = NULL WHERE id = 11")
+        jdbc.update("UPDATE bid_notices SET order_agency_name = '합성청', demand_agency_name = '' WHERE id = 1")
+        jdbc.update("UPDATE bid_notices SET order_agency_name = '합성청', demand_agency_name = '합성시' WHERE id = 2")
+
+        val page = findForecastNotices()
+
+        assertThat(page.totalElements).isEqualTo(2)
+        // 저장소는 같은 시각을 서버의 시간대로 돌려준다.
+        assertThat(page.notices.map { it.copy(closesAt = it.closesAt.withOffsetSameInstant(NOW.offset)) }).containsExactly(
+            BidForecastNoticePageReadModel.Notice(2, "예측할 공고", BidType.CONSTRUCTION, "합성시", NOW.plusDays(1)),
+            BidForecastNoticePageReadModel.Notice(1, "예측할 공고", BidType.CONSTRUCTION, "합성청", NOW.plusDays(2)),
+        )
+    }
+
+    @Test
+    fun `예측이 있는 공고를 업무와 검색어와 맞춤 조건으로 고른다`() {
+        for (id in 1L..4L) insertNotice(id, baseAmount = id * 1_000)
+        store.saveAll((1L..4L).map { forecastOf(it) })
+        jdbc.update("UPDATE bid_notices SET notice_name = '합성 도로 포장', contract_method = 'LIMITED' WHERE id = 1")
+        jdbc.update("UPDATE bid_notices SET demand_agency_name = '합성도로공사' WHERE id = 2")
+        jdbc.update("UPDATE bid_notices SET notice_name = '합성 도로 점검', bid_type = 'SERVICE' WHERE id = 3")
+        jdbc.update("UPDATE bid_notice_base_amounts SET scope = 'CLASSIFICATION', bid_classification_no = '1' WHERE bid_notice_id = 3")
+        // 공고 목록에서는 찾던 공고가 취소됐다고 알려 주지만, 여기에는 투찰할 수 있는 공고만 올린다.
+        jdbc.update("UPDATE bid_notices SET notice_name = '합성 도로 청소', status = 'CANCELLED' WHERE id = 4")
+
+        assertThat(idsOf(findForecastNotices(keyword = "도로"))).containsExactly(1, 2, 3)
+        assertThat(idsOf(findForecastNotices(keyword = "FORECAST-2"))).containsExactly(2)
+        assertThat(idsOf(findForecastNotices(keyword = "도로", bidType = BidType.SERVICE))).containsExactly(3)
+        val limited = PersonalBidNoticeFilter(contractMethods = setOf(ContractMethod.LIMITED))
+        assertThat(idsOf(findForecastNotices(filter = limited))).containsExactly(1)
+        val amount = PersonalBidNoticeFilter(amountType = PersonalBidNoticeAmountType.BASE_PRICE, amountMin = 2_000, amountMax = 3_000)
+        assertThat(idsOf(findForecastNotices(filter = amount))).containsExactly(2, 3)
+        // 맞춤 조건이 공사인데 용역을 고르면 맞는 공고가 없다.
+        val construction = PersonalBidNoticeFilter(bidTypes = setOf(BidType.CONSTRUCTION))
+        assertThat(findForecastNotices(filter = construction, bidType = BidType.SERVICE).totalElements).isZero()
+    }
+
+    @Test
+    fun `예측이 있는 공고를 유리한 순서로 세우고 쪽을 나눈다`() {
+        for (id in 1L..4L) insertNotice(id, bidEndDate = NOW.plusDays(5 - id))
+        store.saveAll(
+            listOf(
+                forecastOf(noticeId = 1, firstPlaceProbability = 0.03, averageProbability = 0.01),
+                forecastOf(noticeId = 2, firstPlaceProbability = 0.09, averageProbability = 0.06),
+                forecastOf(noticeId = 3, firstPlaceProbability = 0.04, averageProbability = 0.02),
+                forecastOf(noticeId = 4, firstPlaceProbability = 0.03, averageProbability = 0.01),
+            ),
+        )
+
+        // 배율과 확률이 같으면 먼저 마감하는 공고가 앞선다.
+        assertThat(idsOf(findForecastNotices(sort = BidForecastListSort.AVERAGE_MULTIPLE))).containsExactly(4, 1, 3, 2)
+        assertThat(idsOf(findForecastNotices(sort = BidForecastListSort.FIRST_PLACE_PROBABILITY))).containsExactly(2, 3, 4, 1)
+        assertThat(idsOf(findForecastNotices(sort = BidForecastListSort.CLOSING_SOON))).containsExactly(4, 3, 2, 1)
+        val secondPage = findForecastNotices(page = 1, size = 3)
+        assertThat(idsOf(secondPage)).containsExactly(1)
+        assertThat(secondPage.totalElements).isEqualTo(4)
+        val beyond = findForecastNotices(page = Int.MAX_VALUE, size = 100)
+        assertThat(beyond).isEqualTo(BidForecastNoticePageReadModel(emptyList(), totalElements = 4))
+    }
+
+    private fun findForecastNotices(
+        bidType: BidType? = null,
+        keyword: String? = null,
+        filter: PersonalBidNoticeFilter = PersonalBidNoticeFilter.empty(),
+        sort: BidForecastListSort = BidForecastListSort.CLOSING_SOON,
+        page: Int = 0,
+        size: Int = 20,
+    ) = forecastNotices.findPage(BidForecastNoticePageQuery(NOW, bidType, keyword, filter, sort, page, size))
+
+    private fun idsOf(page: BidForecastNoticePageReadModel) = page.notices.map { it.bidNoticeId }
+
     private fun savedRate() =
         jdbc.queryForObject("SELECT recommended_rate FROM bid_notice_rate_forecasts WHERE NOT is_backtest", Int::class.java)
 
@@ -416,6 +512,9 @@ class BidForecastPersistenceAdapterTest {
         isBacktest: Boolean = false,
         generatedAt: OffsetDateTime = NOW,
         reservePriceRange: Int = 3,
+        firstPlaceProbability: Double = 0.03,
+        averageProbability: Double = 0.02,
+        similarOpeningCount: Int = 700,
     ) = BidForecastSaveCommand(
         bidNoticeId = noticeId,
         isBacktest = isBacktest,
@@ -423,12 +522,12 @@ class BidForecastPersistenceAdapterTest {
         forecast =
             RateForecast(
                 recommendedRate = rate,
-                firstPlaceProbability = 0.03,
-                averageProbability = 0.02,
+                firstPlaceProbability = firstPlaceProbability,
+                averageProbability = averageProbability,
                 companyCount = 50,
                 companyCountLow = 30,
                 companyCountHigh = 90,
-                similarOpeningCount = 700,
+                similarOpeningCount = similarOpeningCount,
                 firstPlaceChances = DoubleArray(120) { it / 2.0 },
                 companyShares = DoubleArray(60) { it.toDouble() },
                 learnedFrom = NOW.minusDays(60).toInstant(),
