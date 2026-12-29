@@ -29,6 +29,25 @@ class RateForecastTrainerTest {
     }
 
     @Test
+    fun `1순위 확률이 크게 낮지 않으면 하한선에 훨씬 덜 미달하는 사정률을 추천한다`() {
+        val forecast = forecastAfter(crowdedBelow(100.7))
+
+        // 확률은 99.225%가 가장 높지만 열에 여덟은 하한선에 미달한다. 확률이 그 80% 이상인 칸 중 미달이 가장 적은 칸이다. numpy로 따로 계산한 답이다.
+        assertThat(mostLikelyRate(forecast)).isCloseTo(99.225, within(1e-9))
+        assertThat(forecast.recommendedRate).isCloseTo(102.325, within(1e-9))
+        assertThat(forecast.firstPlaceProbability).isEqualTo(forecast.firstPlaceChances[106])
+        assertThat(forecast.firstPlaceProbability / forecast.firstPlaceChances.max()).isBetween(0.8, 0.85)
+    }
+
+    @Test
+    fun `덜 미달하는 사정률의 1순위 확률이 크게 낮으면 확률이 가장 높은 사정률을 추천한다`() {
+        val forecast = forecastAfter(crowdedBelow(100.8))
+
+        assertThat(forecast.recommendedRate).isEqualTo(mostLikelyRate(forecast)).isCloseTo(99.225, within(1e-9))
+        assertThat(forecast.firstPlaceProbability).isEqualTo(forecast.firstPlaceChances.max())
+    }
+
+    @Test
     fun `지난 개찰의 예측에는 그 주의 결과가 섞이지 않는다`() {
         val (left, right) = List(2) { trainerAfter(weeks = 4) }
         val last = openingTimes(week = 4).last()
@@ -117,6 +136,15 @@ class RateForecastTrainerTest {
     ) = RateForecastTrainer().apply {
         (0 until weeks).flatMap { openingTimes(it) }.forEach { repeat(PER_TIME) { _ -> learn(it, CASE, bidRates) } }
     }
+
+    private fun forecastAfter(bidRates: DoubleArray): RateForecast =
+        requireNotNull(trainerAfter(weeks = 4, bidRates).learn(monday(4), CASE, bidRates))
+
+    private fun mostLikelyRate(forecast: RateForecast): Double =
+        ForecastRates.centerOf(forecast.firstPlaceChances.indices.maxBy { forecast.firstPlaceChances[it] })
+
+    /** 99.4%부터 [highest]까지 업체가 몰리고 102.5%까지 비어 있어, 99.4% 아래와 [highest] 위가 모두 유리한 개찰이다. */
+    private fun crowdedBelow(highest: Double) = doubleArrayOf(99.4, 99.6, 99.8, 100.0, 100.2, 100.4, highest, 102.5)
 
     private fun monday(week: Int): Instant = MONDAY + ForecastSample.week(week)
 
