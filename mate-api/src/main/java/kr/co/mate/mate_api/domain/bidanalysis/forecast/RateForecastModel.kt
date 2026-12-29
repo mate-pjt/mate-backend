@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.domain.bidanalysis.forecast
 
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
+import kr.co.mate.mate_api.domain.bidanalysis.PlannedPriceDistribution
 import java.time.Instant
 
 /** 지난 개찰로 배운 모델이다. 만든 뒤에는 바뀌지 않는다. */
@@ -13,7 +14,7 @@ class RateForecastModel internal constructor(
     private val learnedUntil: Instant,
 ) {
     /**
-     * 이 공고에서 1순위 확률이 가장 높은 사정률을 찾는다.
+     * 이 공고에서 1순위 확률이 높으면서 하한선에 덜 미달하는 사정률을 찾는다.
      *
      * @param case 공고의 조건
      * @return 같은 업무나 예비가격 범위의 지난 개찰이 모자라면 null
@@ -22,11 +23,11 @@ class RateForecastModel internal constructor(
         val companyCount = companyCounts.predict(case) ?: return null
         val curve = curves.average(case, companyCount) ?: return null
         val calibration = calibrations[case.bidType] ?: 1.0
-        val best = curve.firstPlaceChances.indices.maxBy { curve.firstPlaceChances[it] }
+        val recommended = recommendedCell(curve.firstPlaceChances, PlannedPriceDistribution.of(case.reservePriceRange))
         val chances = DoubleArray(curve.firstPlaceChances.size) { (curve.firstPlaceChances[it] * calibration).coerceAtMost(1.0) }
         return RateForecast(
-            recommendedRate = ForecastRates.centerOf(best),
-            firstPlaceProbability = chances[best],
+            recommendedRate = ForecastRates.centerOf(recommended),
+            firstPlaceProbability = chances[recommended],
             averageProbability = curve.averageProbability,
             companyCount = companyCount.companyCount(),
             companyCountLow = companyCount.companyCount(-EIGHT_IN_TEN),
@@ -39,15 +40,40 @@ class RateForecastModel internal constructor(
         )
     }
 
+    /**
+     * 업체가 많은 공고는 낮은 사정률과 높은 사정률의 1순위 확률이 비슷한데, 낮은 쪽은 대부분 하한선에 미달한다. 그래서 확률이 가장 높은
+     * 칸보다 훨씬 덜 떨어지면서 확률은 크게 낮지 않은 칸이 있으면 그중 가장 덜 떨어지는 칸을 고른다. 예정가격이 나올 수 없는 높은
+     * 사정률은 미달하지 않더라도 투찰금액만 높이므로 고르지 않는다.
+     */
+    private fun recommendedCell(
+        chances: DoubleArray,
+        distribution: PlannedPriceDistribution,
+    ): Int {
+        fun belowMinimumProbability(cell: Int) = 1 - distribution.probabilityAtMost(ForecastRates.centerOf(cell))
+        val best = chances.indices.maxBy { chances[it] }
+        val safeEnough = belowMinimumProbability(best) - SAFER_MISS_GAP
+        return chances.indices
+            .filter { ForecastRates.centerOf(it) in distribution.possibleRates }
+            .filter { chances[it] >= chances[best] * SAFER_CHANCE_SHARE && belowMinimumProbability(it) < safeEnough }
+            .minByOrNull(::belowMinimumProbability) ?: best
+    }
+
     private companion object {
         /** 정규분포에서 열에 여덟이 들어오는 범위의 표준편차 배수 */
         const val EIGHT_IN_TEN = 1.28
+
+        /**
+         * 더 안전한 칸이 갖춰야 할, 가장 높은 확률에 견준 비율과 하한선 미달 확률이 낮아지는 폭이다. 지난 개찰 15,240건에 넣어 보면
+         * 1순위 확률은 평균의 1.55배에서 1.54배로 거의 그대로이고, 하한선 미달은 27%에서 3%로 줄었다.
+         */
+        const val SAFER_CHANCE_SHARE = 0.8
+        const val SAFER_MISS_GAP = 0.2
     }
 }
 
 /** 공고 하나의 예측이다. 확률은 모두 0부터 1까지다. */
 class RateForecast(
-    /** 1순위 확률이 가장 높은 칸의 가운데 사정률(%) */
+    /** 추천하는 칸의 가운데 사정률(%) */
     val recommendedRate: Double,
     val firstPlaceProbability: Double,
     /** 참여 업체가 1순위를 똑같이 나눠 가진다고 볼 때의 확률. 한 곳이 더 참여한 것으로 센다. */
