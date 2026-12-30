@@ -11,7 +11,9 @@ import org.springframework.util.unit.DataSize
 class ProcurementCompanyReportPropertiesTest {
     @Test
     fun `기본 한도는 조달업체 전체 보고서를 받고 multipart 한도가 parser 한도보다 크다`() {
+        // 실행하는 컴퓨터의 환경변수가 아니라 YAML 기본값만 본다.
         val environment = StandardEnvironment()
+        environment.propertySources.map { it.name }.forEach { environment.propertySources.remove(it) }
         YamlPropertySourceLoader()
             .load("application-api", ClassPathResource("config/application-api.yml"))
             .forEach(environment.propertySources::addLast)

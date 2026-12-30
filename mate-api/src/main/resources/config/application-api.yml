@@ -5,6 +5,8 @@ spring:
       max-file-size: ${MATE_PROCUREMENT_REPORT_MULTIPART_MAX_FILE_SIZE:130MB}
       max-request-size: ${MATE_PROCUREMENT_REPORT_MULTIPART_MAX_REQUEST_SIZE:132MB}
       file-size-threshold: 0
+      # 파일을 실제로 받는 handler에서만 읽는다. 그러지 않으면 로그인 같은 공개 경로에 온 파일도 임시 공간에 먼저 저장한다.
+      resolve-lazily: true
   mvc:
     async:
       # 나라장터 read timeout과 별개로 StreamingResponseBody를 포함한 MVC 비동기 요청 전체에 적용한다.
