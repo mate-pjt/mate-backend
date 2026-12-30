@@ -22,7 +22,9 @@ import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.Import
+import org.springframework.util.MultiValueMap
 import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import java.net.URI
 import java.net.http.HttpClient
@@ -52,8 +54,8 @@ class MultipartUploadLimitHttpTest {
     fun stop() = context.close()
 
     @Test
-    fun `파일을 받지 않는 경로는 한도를 넘는 파일이 와도 파일을 읽지 않는다`() {
-        assertThat(postOversizedFile("/no-file").statusCode()).isEqualTo(200)
+    fun `매개변수를 읽는 다른 경로로 온 파일은 읽기 전에 415로 거절한다`() {
+        assertThat(postOversizedFile("/no-file?code=1").statusCode()).isEqualTo(415)
     }
 
     @Test
@@ -89,7 +91,12 @@ class MultipartUploadLimitHttpTest {
         HttpMessageConvertersAutoConfiguration::class,
         JacksonAutoConfiguration::class,
     )
-    @Import(ProcurementCompanyReportSnapshotController::class, GlobalExceptionHandler::class, NoFileController::class)
+    @Import(
+        ProcurementCompanyReportSnapshotController::class,
+        MultipartUploadPathFilter::class,
+        GlobalExceptionHandler::class,
+        NoFileController::class,
+    )
     class TestApplication {
         @Bean
         fun useCase(): IngestProcurementCompanyReportUseCase = mock(IngestProcurementCompanyReportUseCase::class.java)
@@ -98,6 +105,8 @@ class MultipartUploadLimitHttpTest {
     @RestController
     class NoFileController {
         @PostMapping("/no-file")
-        fun accept(): Map<String, String> = emptyMap()
+        fun accept(
+            @RequestParam query: MultiValueMap<String, String>,
+        ): Map<String, List<String>> = query
     }
 }

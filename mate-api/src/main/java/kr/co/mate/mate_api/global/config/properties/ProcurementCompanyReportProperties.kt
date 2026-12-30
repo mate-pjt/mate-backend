@@ -25,7 +25,7 @@ data class ProcurementCompanyReportProperties(
 
     private companion object {
         const val MAX_FILE_BYTES = 256L * 1024L * 1024L
-        const val MAX_ROWS = 2_000_000
+        const val MAX_ROWS = 1_000_000
         const val MAX_PREAMBLE_RECORDS = 256
         const val REQUIRED_COLUMN_COUNT = 9
         const val MAX_COLUMNS = 512
