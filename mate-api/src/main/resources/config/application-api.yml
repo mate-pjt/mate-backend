@@ -2,8 +2,8 @@ spring:
   servlet:
     multipart:
       # Servlet가 controller 호출 전에 temp-file 기반으로 강제하는 절대 upload 상한이다.
-      max-file-size: ${MATE_PROCUREMENT_REPORT_MULTIPART_MAX_FILE_SIZE:66MB}
-      max-request-size: ${MATE_PROCUREMENT_REPORT_MULTIPART_MAX_REQUEST_SIZE:68MB}
+      max-file-size: ${MATE_PROCUREMENT_REPORT_MULTIPART_MAX_FILE_SIZE:130MB}
+      max-request-size: ${MATE_PROCUREMENT_REPORT_MULTIPART_MAX_REQUEST_SIZE:132MB}
       file-size-threshold: 0
   mvc:
     async:
@@ -32,8 +32,8 @@ mate:
       completion-attempts: 3
   company-profile:
     report-ingestion:
-      max-file-bytes: ${MATE_PROCUREMENT_REPORT_MAX_FILE_BYTES:67108864}
-      max-rows: ${MATE_PROCUREMENT_REPORT_MAX_ROWS:500000}
+      max-file-bytes: ${MATE_PROCUREMENT_REPORT_MAX_FILE_BYTES:134217728}
+      max-rows: ${MATE_PROCUREMENT_REPORT_MAX_ROWS:1000000}
       max-preamble-records: ${MATE_PROCUREMENT_REPORT_MAX_PREAMBLE_RECORDS:64}
       max-columns: ${MATE_PROCUREMENT_REPORT_MAX_COLUMNS:128}
       max-field-characters: ${MATE_PROCUREMENT_REPORT_MAX_FIELD_CHARACTERS:4096}

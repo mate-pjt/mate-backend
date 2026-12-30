@@ -5,8 +5,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties
 /** UTF-16 TSV 보고서의 실제 stream과 구조에 적용하는 bounded parser 설정이다. */
 @ConfigurationProperties("mate.company-profile.report-ingestion")
 data class ProcurementCompanyReportProperties(
-    val maxFileBytes: Long = 64L * 1024L * 1024L,
-    val maxRows: Int = 500_000,
+    val maxFileBytes: Long = 128L * 1024L * 1024L,
+    val maxRows: Int = 1_000_000,
     val maxPreambleRecords: Int = 64,
     val maxColumns: Int = 128,
     val maxFieldCharacters: Int = 4_096,
