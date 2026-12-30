@@ -54,8 +54,12 @@ class MultipartUploadLimitHttpTest {
     fun stop() = context.close()
 
     @Test
-    fun `매개변수를 읽는 다른 경로로 온 파일은 읽기 전에 415로 거절한다`() {
-        assertThat(postOversizedFile("/no-file?code=1").statusCode()).isEqualTo(415)
+    fun `매개변수를 읽는 다른 경로로 온 파일은 읽기 전에 415와 공통 오류 응답으로 거절한다`() {
+        val response = postOversizedFile("/no-file?code=1")
+
+        assertThat(response.statusCode()).isEqualTo(415)
+        assertThat(response.headers().firstValue("Content-Type").orElse("")).startsWith("application/json")
+        assertThat(response.body()).contains("\"isSuccess\":false", "\"code\":\"C008\"", "\"message\":\"지원하지 않는 요청 형식입니다.\"")
     }
 
     @Test

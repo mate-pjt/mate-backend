@@ -3,11 +3,13 @@ package kr.co.mate.mate_api.adapter.input.web.companyprofile
 import jakarta.servlet.FilterChain
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
+import kr.co.mate.mate_api.global.exception.GlobalErrorCode
+import kr.co.mate.mate_api.global.security.SecurityErrorResponseWriter
 import org.springframework.core.Ordered
 import org.springframework.core.annotation.Order
-import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Component
 import org.springframework.web.filter.OncePerRequestFilter
+import tools.jackson.databind.ObjectMapper
 
 /**
  * 파일 업로드(multipart)는 조달업체 보고서 경로에서만 받고 나머지는 본문을 읽기 전에 415로 거절한다.
@@ -18,13 +20,17 @@ import org.springframework.web.filter.OncePerRequestFilter
  */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE)
-class MultipartUploadPathFilter : OncePerRequestFilter() {
+class MultipartUploadPathFilter(
+    objectMapper: ObjectMapper,
+) : OncePerRequestFilter() {
+    private val errorResponseWriter = SecurityErrorResponseWriter(objectMapper)
+
     override fun doFilterInternal(
         request: HttpServletRequest,
         response: HttpServletResponse,
         filterChain: FilterChain,
     ) {
-        response.status = HttpStatus.UNSUPPORTED_MEDIA_TYPE.value()
+        errorResponseWriter.write(response, GlobalErrorCode.UNSUPPORTED_MEDIA_TYPE)
     }
 
     override fun shouldNotFilter(request: HttpServletRequest): Boolean {
