@@ -255,6 +255,7 @@ class BidNoticeResultProjectionPersistenceAdapter(
         command.sourceVersionAt,
         command.contentFingerprint,
         command.observedAt,
+        laterFetchWins = command is BidNoticeResultScalarProjectionCommand.OpeningSummary,
     )
 
     private fun evidence(
