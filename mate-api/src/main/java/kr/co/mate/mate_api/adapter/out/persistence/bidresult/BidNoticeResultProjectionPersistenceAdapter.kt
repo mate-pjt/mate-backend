@@ -103,7 +103,7 @@ class BidNoticeResultProjectionPersistenceAdapter(
             openingStatus(command.progress) == RESULT_OPENED &&
             currentStatus in TERMINAL_STATUSES
         ) {
-            if (currentStatus == RESULT_AWARDED) updateOpeningMessage(resultId, command)
+            updateOpeningMessage(resultId, command)
             return ResultStatusChange(currentStatus, currentStatus)
         }
         val update = dsl.update(BID_NOTICE_RESULTS).set(BID_NOTICE_RESULTS.UPDATED_AT, command.observedAt)
@@ -157,7 +157,7 @@ class BidNoticeResultProjectionPersistenceAdapter(
         return ResultStatusChange(currentStatus, nextStatus)
     }
 
-    /** 낙찰이 확정된 뒤 온 개찰 요약은 낙찰 정보를 건드리지 않고 안내 문구만 최신으로 바꾼다. */
+    /** 낙찰·유찰·재입찰이 확정된 뒤 온 개찰 요약은 확정된 결과를 건드리지 않고 안내 문구만 최신으로 바꾼다. */
     private fun updateOpeningMessage(
         resultId: Long,
         command: BidNoticeResultScalarProjectionCommand.OpeningSummary,
@@ -269,7 +269,7 @@ class BidNoticeResultProjectionPersistenceAdapter(
         command.sourceVersionAt,
         command.contentFingerprint,
         command.observedAt,
-        laterFetchWins = command is BidNoticeResultScalarProjectionCommand.OpeningSummary,
+        openingItemIndex = (command as? BidNoticeResultScalarProjectionCommand.OpeningSummary)?.sourceItemIndex,
     )
 
     private fun evidence(

@@ -101,23 +101,46 @@ class BidNoticeResultProjectionPersistenceAdapterTest {
     }
 
     @Test
-    fun `낙찰이 확정된 뒤 안내 문구만 바뀌면 낙찰 정보를 두고 문구만 바꾼다`() {
-        val fixture = fixture("NOTE-AWARDED")
-        port.apply(opening(fixture, VERSION, FP_A, "낙찰자없음"))
-        jdbc.update("UPDATE bid_notice_results SET result_status = 'AWARDED', winner_name = '낙찰사' WHERE id = ?", fixture.resultId)
-        val later = fixture.copy(payloadId = summaryPayload(fixture, NOW.plusDays(1)))
+    fun `결과가 확정된 뒤 안내 문구만 바뀌면 확정된 결과를 두고 문구만 바꾼다`() {
+        listOf("AWARDED", "UNSUCCESSFUL", "REBID").forEach { confirmed ->
+            val fixture = fixture("NOTE-$confirmed")
+            port.apply(opening(fixture, VERSION, FP_A, "개찰완료"))
+            jdbc.update("UPDATE bid_notice_results SET result_status = ?, winner_name = '낙찰사' WHERE id = ?", confirmed, fixture.resultId)
+            val later = fixture.copy(payloadId = summaryPayload(fixture, NOW.plusDays(1)))
+
+            assertOutcome(
+                port.apply(opening(later, VERSION, FP_B, null)),
+                BidNoticeResultProjectionApplyResult.APPLIED,
+                emptySet(),
+            )
+
+            assertThat(message(fixture.resultId)).isNull()
+            assertThat(status(fixture.resultId)).isEqualTo(confirmed)
+            assertThat(
+                jdbc.queryForObject("SELECT winner_name FROM bid_notice_results WHERE id = ?", String::class.java, fixture.resultId),
+            ).isEqualTo("낙찰사")
+        }
+    }
+
+    @Test
+    fun `입력일시가 오래돼 무시한 응답을 더 늦게 받았어도 바뀐 안내 문구를 반영한다`() {
+        val fixture = fixture("NOTE-OUTDATED")
+        setInputAt(fixture.payloadId, "2026-08-12 09:00:00")
+        port.apply(opening(fixture, VERSION, FP_A, "처음 문구"))
+        val corrected = fixture.copy(payloadId = summaryPayload(fixture, NOW.plusDays(1)))
+        val outdated = fixture.copy(payloadId = summaryPayload(fixture, NOW.plusDays(2)))
+        setInputAt(outdated.payloadId, "2026-08-12 08:00:00")
+        val ignored = opening(outdated, VERSION.minusHours(1), FP_B, "예전 문구")
+        assertOutcome(port.apply(ignored), BidNoticeResultProjectionApplyResult.SUPERSEDED, emptySet())
+        discoveryPort.record(ignored)
 
         assertOutcome(
-            port.apply(opening(later, VERSION, FP_B, null)),
+            port.apply(opening(corrected, VERSION, FP_B, "바뀐 문구")),
             BidNoticeResultProjectionApplyResult.APPLIED,
             emptySet(),
         )
 
-        assertThat(message(fixture.resultId)).isNull()
-        assertThat(status(fixture.resultId)).isEqualTo("AWARDED")
-        assertThat(
-            jdbc.queryForObject("SELECT winner_name FROM bid_notice_results WHERE id = ?", String::class.java, fixture.resultId),
-        ).isEqualTo("낙찰사")
+        assertThat(message(fixture.resultId)).isEqualTo("바뀐 문구")
     }
 
     @Test
@@ -547,6 +570,17 @@ class BidNoticeResultProjectionPersistenceAdapterTest {
                 1.takeIf { targetId != 0L },
             )
         return Fixture(noticeId, resultId, targetId, payloadId, BidNoticeResultExecutionKey(noticeId, "1", "001"))
+    }
+
+    private fun setInputAt(
+        payloadId: Long,
+        inputAt: String,
+    ) {
+        jdbc.update(
+            "UPDATE bid_notice_result_source_payloads SET payload_json = ?::jsonb WHERE id = ?",
+            """{"response": {"body": {"items": [{"inptDt": "$inputAt"}]}}}""",
+            payloadId,
+        )
     }
 
     /** 같은 공고의 개찰 요약을 [fetchedAt]에 다시 받은 원문을 만든다. */
