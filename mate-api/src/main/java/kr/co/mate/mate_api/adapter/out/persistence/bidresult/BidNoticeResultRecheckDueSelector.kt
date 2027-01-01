@@ -34,7 +34,10 @@ class BidNoticeResultRecheckDueSelector(
         limit: Int,
     ): List<BidNoticeResultDueGroup> {
         completeUnreservedUnavailableNotices(currentAt)
-        val awardGroups = lockGroups(candidateNoticeIds(currentAt, limit / AWARD_SHARE, finalAwardState()), currentAt, limit / AWARD_SHARE)
+        val awardLimit = limit / AWARD_SHARE
+        // 후보를 읽은 뒤 다른 작업이 최종 낙찰 확인을 미뤘을 수 있어, 잠근 뒤에도 남아 있는 공고만 배정에 센다.
+        val awardGroups =
+            lockGroups(candidateNoticeIds(currentAt, awardLimit, finalAwardState()), currentAt, awardLimit, ::hasFinalAwardState)
         val awardNoticeIds = awardGroups.map(BidNoticeResultDueGroup::bidNoticeId).toSet()
         val otherGroups =
             lockGroups(
@@ -51,12 +54,13 @@ class BidNoticeResultRecheckDueSelector(
         candidateIds: List<Long>,
         currentAt: OffsetDateTime,
         limit: Int,
+        accepts: (BidNoticeResultDueGroup) -> Boolean = { true },
     ): List<BidNoticeResultDueGroup> {
         val selected = mutableListOf<BidNoticeResultDueGroup>()
         for (bidNoticeId in candidateIds) {
             if (selected.size == limit) break
             if (!tryLockNotice(bidNoticeId)) continue
-            lockAndBuildGroup(bidNoticeId, currentAt)?.let(selected::add)
+            lockAndBuildGroup(bidNoticeId, currentAt)?.takeIf(accepts)?.let(selected::add)
         }
         return selected
     }
@@ -190,6 +194,15 @@ class BidNoticeResultRecheckDueSelector(
             .and(BID_NOTICE_RESULT_RECHECK_STATES.DELETED_AT.isNull)
 
     private fun finalAwardState(): Condition = BID_NOTICE_RESULT_RECHECK_STATES.PHASE.eq(FINAL_AWARD)
+
+    private fun hasFinalAwardState(group: BidNoticeResultDueGroup): Boolean =
+        dsl.fetchExists(
+            dsl
+                .selectOne()
+                .from(BID_NOTICE_RESULT_RECHECK_STATES)
+                .where(BID_NOTICE_RESULT_RECHECK_STATES.ID.`in`(group.states.map(BidNoticeResultDueState::id)))
+                .and(finalAwardState()),
+        )
 
     private fun noActiveReservationForNotice() =
         DSL.notExists(
