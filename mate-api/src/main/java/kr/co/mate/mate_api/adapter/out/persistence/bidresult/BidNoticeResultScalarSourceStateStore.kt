@@ -12,7 +12,11 @@ import org.jooq.DSLContext
 import org.jooq.Field
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Component
+import java.time.LocalDateTime
 import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
 
 /** scalar source별 최신성 판정과 정상 관측 lifecycle 저장을 전담한다. */
 @Component
@@ -27,8 +31,8 @@ class BidNoticeResultScalarSourceStateStore(
         requireFingerprint(evidence.contentFingerprint)
         val state = lockState(bidResultId, evidence.sourceOperation)
         val decision =
-            if (evidence.openingItemIndex != null && state != null && changedWithinSameVersion(state, evidence)) {
-                decideByFetchedAt(state, evidence, evidence.openingItemIndex)
+            if (evidence.laterFetchWins && state != null && changedWithinSameVersion(state, evidence)) {
+                decideByFetchedAt(state, evidence)
             } else {
                 decide(state, evidence.sourceVersionAt, evidence.contentFingerprint)
             }
@@ -86,63 +90,59 @@ class BidNoticeResultScalarSourceStateStore(
     private fun decideByFetchedAt(
         state: BidNoticeResultSourceStatesRecord,
         evidence: Evidence,
-        itemIndex: Int,
     ): BidNoticeResultProjectionApplyResult {
-        val incoming =
+        val payloads = BID_NOTICE_RESULT_SOURCE_PAYLOADS
+        val discoveries = BID_NOTICE_RESULT_SUMMARY_DISCOVERIES
+        val confirmedAt =
             dsl
-                .select(BID_NOTICE_RESULT_SOURCE_PAYLOADS.FETCHED_AT, inputAt(DSL.`val`(itemIndex)))
-                .from(BID_NOTICE_RESULT_SOURCE_PAYLOADS)
-                .where(BID_NOTICE_RESULT_SOURCE_PAYLOADS.ID.eq(evidence.sourcePayloadId))
-                .fetchOne()
-                ?: persistenceError("BID_RESULT 원문을 찾을 수 없습니다.")
-        val fetchedAt = incoming.value1() ?: persistenceError("BID_RESULT 원문의 수집 시각을 찾을 수 없습니다.")
-        // 원문 표 전체를 읽지 않도록 비교할 원문 ID를 먼저 하나의 목록으로 모은다.
-        val seenPayloadIds =
-            dsl
-                .select(BID_NOTICE_RESULT_SUMMARY_DISCOVERIES.SOURCE_PAYLOAD_ID)
-                .from(BID_NOTICE_RESULT_SUMMARY_DISCOVERIES)
-                .join(BID_NOTICE_RESULT_SOURCE_PAYLOADS)
-                .on(BID_NOTICE_RESULT_SOURCE_PAYLOADS.ID.eq(BID_NOTICE_RESULT_SUMMARY_DISCOVERIES.SOURCE_PAYLOAD_ID))
-                .where(BID_NOTICE_RESULT_SUMMARY_DISCOVERIES.BID_RESULT_ID.eq(state.bidResultId))
-                .and(BID_NOTICE_RESULT_SUMMARY_DISCOVERIES.SOURCE_OPERATION.eq(evidence.sourceOperation))
-                .and(inputAt(BID_NOTICE_RESULT_SUMMARY_DISCOVERIES.SOURCE_ITEM_INDEX).isNotDistinctFrom(incoming.value2()))
-                .unionAll(dsl.select(DSL.`val`(state.sourcePayloadId)))
-        val latestSeenAt =
-            dsl
-                .select(DSL.max(BID_NOTICE_RESULT_SOURCE_PAYLOADS.FETCHED_AT))
-                .from(BID_NOTICE_RESULT_SOURCE_PAYLOADS)
-                .where(BID_NOTICE_RESULT_SOURCE_PAYLOADS.ID.`in`(seenPayloadIds))
-                .fetchOne()
-                ?.value1()
-                ?: persistenceError("저장된 BID_RESULT 원문의 수집 시각을 찾을 수 없습니다.")
-        return if (fetchedAt.isAfter(latestSeenAt)) {
+                .select(payloads.FETCHED_AT, inputAt())
+                .from(discoveries)
+                .join(payloads)
+                .on(payloads.ID.eq(discoveries.SOURCE_PAYLOAD_ID))
+                .where(discoveries.BID_RESULT_ID.eq(state.bidResultId))
+                .and(discoveries.SOURCE_OPERATION.eq(evidence.sourceOperation))
+                .fetch()
+                .filter { (_, inputAt) -> inputAt?.let(::parseInputAt)?.isEqual(evidence.sourceVersionAt) == true }
+                .mapNotNull { (fetchedAt, _) -> fetchedAt }
+        val latestSeenAt = (confirmedAt + fetchedAt(state.sourcePayloadId)).max()
+        return if (fetchedAt(evidence.sourcePayloadId).isAfter(latestSeenAt)) {
             BidNoticeResultProjectionApplyResult.APPLIED
         } else {
             BidNoticeResultProjectionApplyResult.SUPERSEDED
         }
     }
 
-    /**
-     * 원문 안에서 [itemIndex]번째 항목의 입력일시를 비교할 수 있게 숫자만 남겨 읽는다.
-     *
-     * 수집 코드가 받아들이는 `items` 배열, `items.item` 배열, `items.item` 한 건을 모두 읽고, 공백만 다른 입력일시는 같게 본다.
-     */
-    private fun inputAt(itemIndex: Field<Int?>): Field<String?> =
+    private fun fetchedAt(sourcePayloadId: Long?): OffsetDateTime =
+        dsl
+            .select(BID_NOTICE_RESULT_SOURCE_PAYLOADS.FETCHED_AT)
+            .from(BID_NOTICE_RESULT_SOURCE_PAYLOADS)
+            .where(BID_NOTICE_RESULT_SOURCE_PAYLOADS.ID.eq(sourcePayloadId))
+            .fetchOne()
+            ?.value1()
+            ?: persistenceError("BID_RESULT 원문의 수집 시각을 찾을 수 없습니다.")
+
+    /** 수집 코드가 받아들이는 `items` 배열, `items.item` 배열, `items.item` 한 건에서 요약 항목의 입력일시를 읽는다. */
+    private fun inputAt(): Field<String?> =
         DSL.field(
             """
-            regexp_replace(
-                coalesce(
-                    {0} #>> array['response', 'body', 'items', {1}::text, 'inptDt'],
-                    {0} #>> array['response', 'body', 'items', 'item', {1}::text, 'inptDt'],
-                    {0} #>> array['response', 'body', 'items', 'item', 'inptDt']
-                ),
-                '[^0-9]', '', 'g'
+            coalesce(
+                {0} #>> array['response', 'body', 'items', {1}::text, 'inptDt'],
+                {0} #>> array['response', 'body', 'items', 'item', {1}::text, 'inptDt'],
+                {0} #>> array['response', 'body', 'items', 'item', 'inptDt']
             )
             """.trimIndent(),
             String::class.java,
             BID_NOTICE_RESULT_SOURCE_PAYLOADS.PAYLOAD_JSON,
-            itemIndex,
+            BID_NOTICE_RESULT_SUMMARY_DISCOVERIES.SOURCE_ITEM_INDEX,
         )
+
+    /** 수집 코드와 같은 형식과 시간대로 해석해야 표기만 다른 같은 시각을 같게 본다. */
+    private fun parseInputAt(value: String): OffsetDateTime? =
+        try {
+            LocalDateTime.parse(value.trim().replace(WHITESPACE, " "), INPUT_AT_FORMATTER).atZone(NARA_ZONE).toOffsetDateTime()
+        } catch (_: DateTimeParseException) {
+            null
+        }
 
     private fun save(
         state: BidNoticeResultSourceStatesRecord?,
@@ -188,7 +188,7 @@ class BidNoticeResultScalarSourceStateStore(
         if (!value.matches(FINGERPRINT_PATTERN)) persistenceError("BID_RESULT fingerprint 형식이 올바르지 않습니다.")
     }
 
-    /** [openingItemIndex]는 개찰 요약에만 있는 원문 속 순서다. 있으면 입력일시가 같고 내용이 다를 때 실패하지 않고 나중에 받은 원문을 최신으로 본다. */
+    /** [laterFetchWins]가 true면 입력일시가 같고 내용이 다를 때 실패하지 않고 나중에 받은 원문을 최신으로 본다. */
     data class Evidence(
         val sourcePayloadId: Long,
         val targetId: Long?,
@@ -197,13 +197,16 @@ class BidNoticeResultScalarSourceStateStore(
         val sourceVersionAt: OffsetDateTime,
         val contentFingerprint: String,
         val observedAt: OffsetDateTime,
-        val openingItemIndex: Int? = null,
+        val laterFetchWins: Boolean = false,
     )
 
     private fun persistenceError(message: String): Nothing = throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR, message)
 
     private companion object {
         const val FETCH_FAILED = "FETCH_FAILED"
+        val NARA_ZONE: ZoneId = ZoneId.of("Asia/Seoul")
+        val INPUT_AT_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+        val WHITESPACE = Regex("\\s+")
         val FINGERPRINT_PATTERN = Regex("[0-9a-f]{64}")
     }
 }

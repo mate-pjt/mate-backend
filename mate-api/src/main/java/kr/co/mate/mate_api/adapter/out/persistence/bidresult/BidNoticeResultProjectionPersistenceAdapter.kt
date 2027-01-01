@@ -269,7 +269,7 @@ class BidNoticeResultProjectionPersistenceAdapter(
         command.sourceVersionAt,
         command.contentFingerprint,
         command.observedAt,
-        openingItemIndex = (command as? BidNoticeResultScalarProjectionCommand.OpeningSummary)?.sourceItemIndex,
+        laterFetchWins = command is BidNoticeResultScalarProjectionCommand.OpeningSummary,
     )
 
     private fun evidence(
