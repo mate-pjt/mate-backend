@@ -106,7 +106,15 @@ class BidNoticeResultQueryControllerTest {
             BidNoticeResultSectionResult(
                 7,
                 null,
-                listOf(awarded, awarded.copy(bidResultId = 9, rebidNo = "000", openingFirstPlace = null)),
+                listOf(
+                    awarded,
+                    awarded.copy(
+                        bidResultId = 9,
+                        rebidNo = "000",
+                        openingFirstPlace = null,
+                        winner = awarded.winner?.copy(otherWinners = emptyList()),
+                    ),
+                ),
                 BidNoticeSectionCollectionState(
                     BidNoticeSectionCollectionStatus.SUCCEEDED,
                     BidNoticeSectionCollectionReasonCode.COLLECTION_COMPLETED,
@@ -131,6 +139,8 @@ class BidNoticeResultQueryControllerTest {
             .andExpect(jsonPath("$.data.results[0].otherWinners[0].companyName").value("함께 낙찰된 업체"))
             .andExpect(jsonPath("$.data.results[0].otherWinners[0].businessNo").value("2345678901"))
             .andExpect(jsonPath("$.data.results[0].winner.otherWinners").doesNotHaveJsonPath())
+            .andExpect(jsonPath("$.data.results[1].winner.companyName").value("업체"))
+            .andExpect(jsonPath("$.data.results[1].otherWinners.length()").value(0))
     }
 
     @Test
