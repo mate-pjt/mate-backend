@@ -14,6 +14,7 @@ import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.jooq.DSLContext
+import org.jooq.ExecuteListener
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.springframework.beans.factory.annotation.Autowired
@@ -145,6 +146,63 @@ class BidNoticeResultRecheckPersistenceIntegrationTest {
         assertThat(groups.map { it.bidNoticeId }).containsExactly(earlierNotice, laterNotice)
         assertThat(groups.first().activeBidResultIds).containsExactly(resultId)
         assertThat(groups.first().phase).isEqualTo(BidNoticeResultRecheckPhase.OPENING_RESULT)
+    }
+
+    @Test
+    fun `밀린 개찰 확인이 많아도 전체 수의 4분의 1은 최종 낙찰을 확인한다`() {
+        val openingNotices = (1..10).map { insertNotice("SHARE-OPENING-$it") }
+        openingNotices.forEach { insertState(it, NOW.minusDays(1)) }
+        val awardNotices = (1..3).map { insertNotice("SHARE-AWARD-$it") }
+        awardNotices.forEach { insertResultState(it, insertResult(it), "FINAL_AWARD") }
+
+        val groups = adapter.lockAndFindDueGroups(NOW, 8)
+
+        assertThat(groups.map { it.bidNoticeId }).containsExactlyElementsOf(openingNotices.take(6) + awardNotices.take(2))
+        assertThat(groups.takeLast(2).map { it.phase }).containsOnly(BidNoticeResultRecheckPhase.FINAL_AWARD)
+    }
+
+    @Test
+    fun `한쪽 확인만 밀려 있으면 남은 자리를 모두 쓴다`() {
+        val awardNotices = (1..4).map { insertNotice("FILL-AWARD-$it") }
+        awardNotices.forEach { insertResultState(it, insertResult(it), "FINAL_AWARD") }
+
+        assertThat(adapter.lockAndFindDueGroups(NOW, 4).map { it.bidNoticeId }).containsExactlyElementsOf(awardNotices)
+
+        jdbcTemplate.update("UPDATE bid_notice_result_recheck_states SET next_check_at = ?", NOW.plusDays(1))
+        val openingNotices = (1..4).map { insertNotice("FILL-OPENING-$it") }
+        openingNotices.forEach { insertState(it, NOW.minusMinutes(1)) }
+
+        assertThat(adapter.lockAndFindDueGroups(NOW, 4).map { it.bidNoticeId }).containsExactlyElementsOf(openingNotices)
+    }
+
+    @Test
+    fun `후보를 읽은 뒤 최종 낙찰 확인이 미뤄진 공고는 낙찰 자리를 쓰지 않는다`() {
+        val openingNotices = (1..4).map { insertNotice("POSTPONED-OPENING-$it") }
+        openingNotices.forEach { insertState(it, NOW.minusDays(1)) }
+        val postponedNotice = insertNotice("POSTPONED-BOTH")
+        insertState(postponedNotice, NOW.minusMinutes(1))
+        val postponedAward = insertResultState(postponedNotice, insertResult(postponedNotice), "FINAL_AWARD")
+        val awardNotice = insertNotice("POSTPONED-AWARD")
+        insertResultState(awardNotice, insertResult(awardNotice), "FINAL_AWARD")
+        // 후보를 읽은 뒤 첫 공고를 잠그기 직전에 다른 작업이 낙찰 확인을 미룬 상황을 만든다.
+        var postponed = false
+        val listener =
+            ExecuteListener.onExecuteStart { context ->
+                if (!postponed && context.sql()?.contains("pg_try_advisory_xact_lock") == true) {
+                    postponed = true
+                    jdbcTemplate.update(
+                        "UPDATE bid_notice_result_recheck_states SET next_check_at = ? WHERE id = ?",
+                        NOW.plusDays(1),
+                        postponedAward,
+                    )
+                }
+            }
+        val selector = BidNoticeResultRecheckDueSelector(dsl.configuration().deriveAppending(listener).dsl())
+
+        val groups = selector.lockAndFind(NOW, 4)
+
+        assertThat(postponed).isTrue()
+        assertThat(groups.map { it.bidNoticeId }).containsExactlyElementsOf(openingNotices.take(3) + awardNotice)
     }
 
     @Test
