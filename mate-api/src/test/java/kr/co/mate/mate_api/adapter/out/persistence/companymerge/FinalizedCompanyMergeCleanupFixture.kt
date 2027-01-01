@@ -25,7 +25,9 @@ abstract class FinalizedCompanyMergeCleanupFixture {
 
     @Autowired protected lateinit var fixtureTransactions: PlatformTransactionManager
     private var fixtureSequence = 0
-    protected val now: OffsetDateTime = OffsetDateTime.parse("2027-01-01T00:00:00Z")
+
+    // 작업 행의 생성 시각은 DB의 실제 현재 시각이라, 테스트 기준 시각은 항상 그보다 뒤여야 한다.
+    protected val now: OffsetDateTime = OffsetDateTime.parse("2100-01-01T00:00:00Z")
 
     protected fun insertCase(
         decisions: List<String>,
