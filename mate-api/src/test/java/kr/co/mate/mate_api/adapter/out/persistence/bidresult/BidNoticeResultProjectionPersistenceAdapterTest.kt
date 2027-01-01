@@ -124,23 +124,26 @@ class BidNoticeResultProjectionPersistenceAdapterTest {
 
     @Test
     fun `입력일시가 오래돼 무시한 응답을 더 늦게 받았어도 바뀐 안내 문구를 반영한다`() {
-        val fixture = fixture("NOTE-OUTDATED")
-        setInputAt(fixture.payloadId, "2026-08-12 09:00:00")
-        port.apply(opening(fixture, VERSION, FP_A, "처음 문구"))
-        val corrected = fixture.copy(payloadId = summaryPayload(fixture, NOW.plusDays(1)))
-        val outdated = fixture.copy(payloadId = summaryPayload(fixture, NOW.plusDays(2)))
-        setInputAt(outdated.payloadId, "2026-08-12 08:00:00")
-        val ignored = opening(outdated, VERSION.minusHours(1), FP_B, "예전 문구")
-        assertOutcome(port.apply(ignored), BidNoticeResultProjectionApplyResult.SUPERSEDED, emptySet())
-        discoveryPort.record(ignored)
+        val containers = listOf<(String) -> String>({ "[$it]" }, { """{"item": [$it]}""" }, { """{"item": $it}""" })
+        containers.forEachIndexed { index, container ->
+            val fixture = fixture("NOTE-OUTDATED-$index")
+            setInputAt(fixture.payloadId, "2026-08-12 09:00:00", container)
+            port.apply(opening(fixture, VERSION, FP_A, "처음 문구"))
+            val corrected = fixture.copy(payloadId = summaryPayload(fixture, NOW.plusDays(1)))
+            val outdated = fixture.copy(payloadId = summaryPayload(fixture, NOW.plusDays(2)))
+            setInputAt(outdated.payloadId, "2026-08-12 08:00:00", container)
+            val ignored = opening(outdated, VERSION.minusHours(1), FP_B, "예전 문구")
+            assertOutcome(port.apply(ignored), BidNoticeResultProjectionApplyResult.SUPERSEDED, emptySet())
+            discoveryPort.record(ignored)
 
-        assertOutcome(
-            port.apply(opening(corrected, VERSION, FP_B, "바뀐 문구")),
-            BidNoticeResultProjectionApplyResult.APPLIED,
-            emptySet(),
-        )
+            assertOutcome(
+                port.apply(opening(corrected, VERSION, FP_B, "바뀐 문구")),
+                BidNoticeResultProjectionApplyResult.APPLIED,
+                emptySet(),
+            )
 
-        assertThat(message(fixture.resultId)).isEqualTo("바뀐 문구")
+            assertThat(message(fixture.resultId)).isEqualTo("바뀐 문구")
+        }
     }
 
     @Test
@@ -161,8 +164,11 @@ class BidNoticeResultProjectionPersistenceAdapterTest {
     @Test
     fun `같은 내용을 다시 확인한 뒤에는 그보다 먼저 받은 다른 문구를 반영하지 않는다`() {
         val fixture = fixture("NOTE-CONFIRMED")
+        setInputAt(fixture.payloadId, "2026-08-12 09:00:00")
         val between = fixture.copy(payloadId = summaryPayload(fixture, NOW.plusDays(1)))
         val confirmed = fixture.copy(payloadId = summaryPayload(fixture, NOW.plusDays(2)))
+        // 수집 코드는 공백만 다른 입력일시를 같은 시각으로 읽는다.
+        setInputAt(confirmed.payloadId, " 2026-08-12  09:00:00 ")
         listOf(fixture, confirmed).forEach { source ->
             val command = opening(source, VERSION, FP_A, "확인된 문구")
             port.apply(command)
@@ -575,10 +581,12 @@ class BidNoticeResultProjectionPersistenceAdapterTest {
     private fun setInputAt(
         payloadId: Long,
         inputAt: String,
+        container: (String) -> String = { "[$it]" },
     ) {
+        val items = container("""{"inptDt": "$inputAt"}""")
         jdbc.update(
             "UPDATE bid_notice_result_source_payloads SET payload_json = ?::jsonb WHERE id = ?",
-            """{"response": {"body": {"items": [{"inptDt": "$inputAt"}]}}}""",
+            """{"response": {"body": {"items": $items}}}""",
             payloadId,
         )
     }

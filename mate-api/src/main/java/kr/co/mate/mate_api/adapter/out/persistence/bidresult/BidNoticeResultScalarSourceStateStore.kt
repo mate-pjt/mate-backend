@@ -122,10 +122,23 @@ class BidNoticeResultScalarSourceStateStore(
         }
     }
 
-    /** 원문 안에서 [itemIndex]번째 항목의 입력일시를 나라장터가 준 글자 그대로 읽는다. */
+    /**
+     * 원문 안에서 [itemIndex]번째 항목의 입력일시를 비교할 수 있게 숫자만 남겨 읽는다.
+     *
+     * 수집 코드가 받아들이는 `items` 배열, `items.item` 배열, `items.item` 한 건을 모두 읽고, 공백만 다른 입력일시는 같게 본다.
+     */
     private fun inputAt(itemIndex: Field<Int?>): Field<String?> =
         DSL.field(
-            "{0} #>> array['response', 'body', 'items', {1}::text, 'inptDt']",
+            """
+            regexp_replace(
+                coalesce(
+                    {0} #>> array['response', 'body', 'items', {1}::text, 'inptDt'],
+                    {0} #>> array['response', 'body', 'items', 'item', {1}::text, 'inptDt'],
+                    {0} #>> array['response', 'body', 'items', 'item', 'inptDt']
+                ),
+                '[^0-9]', '', 'g'
+            )
+            """.trimIndent(),
             String::class.java,
             BID_NOTICE_RESULT_SOURCE_PAYLOADS.PAYLOAD_JSON,
             itemIndex,
