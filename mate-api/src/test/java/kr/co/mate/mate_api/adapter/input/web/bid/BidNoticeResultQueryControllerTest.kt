@@ -86,7 +86,18 @@ class BidNoticeResultQueryControllerTest {
                 participantCount = 1,
                 openingResultMessage = null,
                 openingFirstPlace = BidNoticeResultSectionResult.Participant("1", "업체", null, null, null, null, null, true),
-                winner = BidNoticeResultSectionResult.Winner("업체", "1234567890", null, null, null, null, null, null),
+                winner =
+                    BidNoticeResultSectionResult.Winner(
+                        "업체",
+                        "1234567890",
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        listOf(BidNoticeResultSectionResult.Winner("함께 낙찰된 업체", "2345678901", null, null, null, null, null, null)),
+                    ),
                 failing = null,
                 rebid = null,
                 recheck = null,
@@ -116,6 +127,10 @@ class BidNoticeResultQueryControllerTest {
             .andExpect(jsonPath("$.data.results[0].openingFirstPlace.isWinner").doesNotHaveJsonPath())
             .andExpect(jsonPath("$.data.results[1].openingFirstPlaceIsWinner").hasJsonPath())
             .andExpect(jsonPath("$.data.results[1].openingFirstPlaceIsWinner").isEmpty)
+            .andExpect(jsonPath("$.data.results[0].otherWinners.length()").value(1))
+            .andExpect(jsonPath("$.data.results[0].otherWinners[0].companyName").value("함께 낙찰된 업체"))
+            .andExpect(jsonPath("$.data.results[0].otherWinners[0].businessNo").value("2345678901"))
+            .andExpect(jsonPath("$.data.results[0].winner.otherWinners").doesNotHaveJsonPath())
     }
 
     @Test

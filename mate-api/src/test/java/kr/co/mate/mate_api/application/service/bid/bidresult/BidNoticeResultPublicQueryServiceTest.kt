@@ -285,6 +285,24 @@ class BidNoticeResultPublicQueryServiceTest {
     }
 
     @Test
+    fun `함께 낙찰된 나머지 업체도 결과에 옮긴다`() {
+        val other = BidNoticeResultSectionReadModel.Winner("함께 낙찰된 업체", "2345678901", null, null, null, null, null, null)
+        val awarded =
+            summary().copy(
+                resultStatus = BidNoticeResultStatus.AWARDED,
+                winner =
+                    BidNoticeResultSectionReadModel
+                        .Winner("낙찰사", "1234567890", null, null, null, null, null, null, listOf(other)),
+            )
+        val section = BidNoticeResultSectionReadModel(1, time(), null, listOf(awarded), successfulFacts())
+
+        val result = service(section).get(BidNoticeResultPublicQuery(1)).results.single()
+
+        assertThat(result.winner?.otherWinners?.map { it.companyName to it.businessNo })
+            .containsExactly("함께 낙찰된 업체" to "2345678901")
+    }
+
+    @Test
     fun `참여업체 응답은 필드를 매핑하고 다음 page 여부를 계산한다`() {
         val participant =
             BidNoticeResultParticipantPageReadModel.Participant(
