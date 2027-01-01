@@ -14,6 +14,8 @@ import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.OffsetDateTime
+import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 abstract class FinalizedCompanyMergeCleanupFixture {
@@ -26,9 +28,12 @@ abstract class FinalizedCompanyMergeCleanupFixture {
     @Autowired protected lateinit var fixtureTransactions: PlatformTransactionManager
     private var fixtureSequence = 0
 
-    // 작업 행의 생성 시각은 DB의 실제 현재 시각이라, 테스트 기준 시각은 항상 그보다 뒤여야 한다.
-    // 다른 테스트가 "가장 최근 보고서"로 쓰는 2099-12-31보다는 앞이어야 한다.
-    protected val now: OffsetDateTime = OffsetDateTime.parse("2090-01-01T00:00:00Z")
+    // 작업 행의 생성 시각은 DB의 실제 현재 시각이라, 기준 시각도 실행할 때의 현재에서 하루 뒤로 잡는다.
+    protected val now: OffsetDateTime =
+        OffsetDateTime
+            .now(ZoneOffset.UTC)
+            .truncatedTo(ChronoUnit.SECONDS)
+            .plusDays(1)
 
     protected fun insertCase(
         decisions: List<String>,
