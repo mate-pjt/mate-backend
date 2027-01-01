@@ -27,7 +27,8 @@ abstract class FinalizedCompanyMergeCleanupFixture {
     private var fixtureSequence = 0
 
     // 작업 행의 생성 시각은 DB의 실제 현재 시각이라, 테스트 기준 시각은 항상 그보다 뒤여야 한다.
-    protected val now: OffsetDateTime = OffsetDateTime.parse("2100-01-01T00:00:00Z")
+    // 다른 테스트가 "가장 최근 보고서"로 쓰는 2099-12-31보다는 앞이어야 한다.
+    protected val now: OffsetDateTime = OffsetDateTime.parse("2090-01-01T00:00:00Z")
 
     protected fun insertCase(
         decisions: List<String>,
