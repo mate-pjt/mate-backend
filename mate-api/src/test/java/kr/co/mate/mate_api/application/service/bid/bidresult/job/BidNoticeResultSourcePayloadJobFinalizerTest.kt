@@ -1,11 +1,13 @@
 package kr.co.mate.mate_api.application.service.bid.bidresult.job
 
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultFinalizationContextPort
+import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultOtherWinnerPort
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultPageEvidencePort
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultProjectionPort
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultSourcePayloadPort
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultSummaryDiscoveryPort
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultWholeSetPort
+import kr.co.mate.mate_api.application.port.out.bid.bidresult.command.BidNoticeResultOtherWinner
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.command.BidNoticeResultPageEvidenceCommand
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.command.BidNoticeResultScalarNoRowsCommand
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.command.BidNoticeResultScalarProjectionCommand
@@ -42,6 +44,7 @@ import org.junit.jupiter.params.provider.CsvSource
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
+import org.mockito.Mockito.verifyNoMoreInteractions
 import org.mockito.Mockito.`when`
 import tools.jackson.databind.json.JsonMapper
 import java.time.OffsetDateTime
@@ -53,6 +56,7 @@ class BidNoticeResultSourcePayloadJobFinalizerTest {
     private val contextPort = mock(BidNoticeResultFinalizationContextPort::class.java)
     private val evidencePort = mock(BidNoticeResultPageEvidencePort::class.java)
     private val projectionPort = mock(BidNoticeResultProjectionPort::class.java)
+    private val otherWinnerPort = mock(BidNoticeResultOtherWinnerPort::class.java)
     private val discoveryPort = mock(BidNoticeResultSummaryDiscoveryPort::class.java)
     private val wholeSetPort = mock(BidNoticeResultWholeSetPort::class.java)
     private val alertEventRecordingService = mock(BidNoticeResultAlertEventRecordingService::class.java)
@@ -65,6 +69,7 @@ class BidNoticeResultSourcePayloadJobFinalizerTest {
             contextPort,
             evidencePort,
             projectionPort,
+            otherWinnerPort,
             discoveryPort,
             wholeSetPort,
             alertEventRecordingService,
@@ -215,6 +220,66 @@ class BidNoticeResultSourcePayloadJobFinalizerTest {
 
         verify(alertEventRecordingService).recordCompletedResults(setOf(101, 102, 103), NOW)
     }
+
+    @Test
+    fun `낙찰 결과를 반영했을 때만 함께 낙찰된 업체를 바꾼다`() {
+        val source = source(itemCount = 2)
+        val page = page(2, 0)
+        val prepared = BidNoticeResultSourcePayloadPreparedResult(source.id, 2, page, NOW)
+        val applied = awardProjection(source, "1")
+        val outdated = awardProjection(source, "2")
+        val others = listOf(BidNoticeResultOtherWinner("둘째 낙찰사", "2222222222", null, null, null, null, null, null))
+        val resolved =
+            BidNoticeResultResolvedPage(
+                mock(BidNoticeResultPageEvidenceCommand::class.java),
+                listOf(applied, outdated),
+                2,
+                0,
+                0,
+                mapOf(applied to others, outdated to others),
+            )
+        val complete =
+            NaraSourcePayloadJobCompleteCommand(1, claim(2).processingToken, NaraSourcePayloadJobStatus.PROCESSED, 2, 2, 0, 0, NOW)
+        `when`(jobPort.findClaimForUpdate(claim(2).jobId, claim(2).processingToken)).thenReturn(claim(2))
+        `when`(sourcePort.findForUpdate(source.id)).thenReturn(source)
+        `when`(commandMapper.noticeKeys(page)).thenReturn(emptySet())
+        `when`(contextPort.findActiveNoticesForUpdate(emptySet())).thenReturn(emptyMap())
+        `when`(commandMapper.map(source, page, null, emptyMap(), NOW)).thenReturn(resolved)
+        `when`(projectionPort.apply(applied))
+            .thenReturn(BidNoticeResultProjectionOutcome(BidNoticeResultProjectionApplyResult.APPLIED, emptySet()))
+        `when`(projectionPort.apply(outdated))
+            .thenReturn(BidNoticeResultProjectionOutcome(BidNoticeResultProjectionApplyResult.SUPERSEDED, emptySet()))
+        `when`(jobPort.complete(complete)).thenReturn(true)
+
+        assertThat(finalizer.finalize(claim(2), prepared)).isTrue()
+
+        verify(otherWinnerPort).replace(applied.resultKey, others, NOW)
+        verifyNoMoreInteractions(otherWinnerPort)
+    }
+
+    private fun awardProjection(
+        source: BidNoticeResultSourcePayloadRecord,
+        classificationNo: String,
+    ) = BidNoticeResultScalarProjectionCommand.FinalAward(
+        source.id,
+        null,
+        source.sourceOperation,
+        NOW,
+        NOW,
+        "a".repeat(64),
+        BidNoticeResultExecutionKey(1, classificationNo, "000"),
+        3,
+        "낙찰사",
+        "1111111111",
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+    )
 
     @Test
     fun `잠긴 Job과 원문 식별 정보가 다르면 쓰기 전에 영구 실패한다`() {

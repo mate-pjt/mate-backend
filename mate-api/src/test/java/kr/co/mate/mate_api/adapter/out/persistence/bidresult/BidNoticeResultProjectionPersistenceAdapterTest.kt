@@ -1,7 +1,9 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bidresult
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultOtherWinnerPort
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultProjectionPort
+import kr.co.mate.mate_api.application.port.out.bid.bidresult.command.BidNoticeResultOtherWinner
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.command.BidNoticeResultScalarNoRowsCommand
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.command.BidNoticeResultScalarProjectionCommand
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.model.BidNoticeResultExecutionKey
@@ -27,6 +29,9 @@ import java.time.OffsetDateTime
 @Import(TestcontainersConfiguration::class)
 @Transactional
 class BidNoticeResultProjectionPersistenceAdapterTest {
+    @Autowired
+    private lateinit var otherWinnerPort: BidNoticeResultOtherWinnerPort
+
     @Autowired
     private lateinit var port: BidNoticeResultProjectionPort
 
@@ -115,6 +120,28 @@ class BidNoticeResultProjectionPersistenceAdapterTest {
             emptySet(),
         )
     }
+
+    @Test
+    fun `함께 낙찰된 업체를 저장하고 한 곳으로 정정되면 이전 업체를 남기지 않는다`() {
+        val fixture = fixture("MULTI-AWARD", FINAL_AWARD)
+        val winners =
+            listOf("둘째 낙찰사", "셋째 낙찰사").map {
+                BidNoticeResultOtherWinner(it, "2222222222", null, null, null, BigDecimal("870"), BigDecimal("87.971"), null)
+            }
+
+        otherWinnerPort.replace(fixture.key, winners, NOW)
+        assertThat(otherWinnerNames(fixture.resultId)).containsExactly("둘째 낙찰사", "셋째 낙찰사")
+
+        otherWinnerPort.replace(fixture.key, emptyList(), NOW)
+        assertThat(otherWinnerNames(fixture.resultId)).isEmpty()
+    }
+
+    private fun otherWinnerNames(resultId: Long): List<String?> =
+        jdbc.queryForList(
+            "SELECT winner_name FROM bid_notice_result_other_winners WHERE bid_result_id = ? ORDER BY winner_order",
+            String::class.java,
+            resultId,
+        )
 
     @Test
     fun `낙찰 유찰 재입찰 명령은 각 업무 필드와 상태 전이를 저장한다`() {

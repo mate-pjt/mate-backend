@@ -32,6 +32,7 @@ import java.time.OffsetDateTime
 internal class BidNoticeResultPublicQueryPersistenceAdapter(
     private val dsl: DSLContext,
     private val factsReader: BidNoticeResultCollectionFactsReader,
+    private val otherWinnerStore: BidNoticeResultOtherWinnerStore,
 ) : BidNoticeResultPublicQueryPort {
     private val businessNumberFormat = Regex("[0-9]{10}|[0-9]{3}-[0-9]{2}-[0-9]{5}")
 
@@ -86,7 +87,9 @@ internal class BidNoticeResultPublicQueryPersistenceAdapter(
         }
 
         val resultIds = scopedResults.map(ResultRow::id)
-        val firstPlaces = findOpeningFirstPlaces(scopedResults.associateBy(ResultRow::id))
+        val otherWinners = otherWinnerStore.findByResultIds(resultIds)
+        val winners = scopedResults.associate { it.id to listOfNotNull(it.winner()) + otherWinners[it.id].orEmpty() }
+        val firstPlaces = findOpeningFirstPlaces(winners)
         val rechecks = findResultRechecks(resultIds)
         val previousRebids = findPreviousRebids(resultIds)
         return BidNoticeResultSectionReadModel(
@@ -96,11 +99,13 @@ internal class BidNoticeResultPublicQueryPersistenceAdapter(
             noticeRecheck = null,
             results =
                 scopedResults.map { result ->
-                    result.toReadModel(
-                        firstPlace = firstPlaces[result.id],
-                        recheck = rechecks[result.id to result.status.recheckPhase()],
-                        previousRebid = previousRebids[result.id],
-                    )
+                    val orderedWinners = firstPlaces[result.id]?.winners ?: winners.getValue(result.id)
+                    result
+                        .toReadModel(
+                            firstPlace = firstPlaces[result.id]?.participant,
+                            recheck = rechecks[result.id to result.status.recheckPhase()],
+                            previousRebid = previousRebids[result.id],
+                        ).copy(winner = orderedWinners.firstOrNull()?.copy(otherWinners = orderedWinners.drop(1)))
                 },
             allActiveResultIdentities = allIdentities,
             classificationFacts = classificationFacts,
@@ -337,7 +342,7 @@ internal class BidNoticeResultPublicQueryPersistenceAdapter(
     }
 
     /** 회차별 첫 번째 활성 1순위 행의 번호만 같은 회차 낙찰자와 비교하고, 참여업체 번호는 공개 조회 모델에 남기지 않는다. */
-    private fun findOpeningFirstPlaces(resultsById: Map<Long, ResultRow>): Map<Long, BidNoticeResultSectionReadModel.Participant> =
+    private fun findOpeningFirstPlaces(winnersById: Map<Long, List<BidNoticeResultSectionReadModel.Winner>>): Map<Long, OpeningFirstPlace> =
         dsl
             .select(
                 BID_NOTICE_RESULT_PARTICIPANTS.BID_RESULT_ID,
@@ -351,7 +356,7 @@ internal class BidNoticeResultPublicQueryPersistenceAdapter(
                 BID_NOTICE_RESULT_PARTICIPANTS.RESULT_REMARK,
             ).distinctOn(BID_NOTICE_RESULT_PARTICIPANTS.BID_RESULT_ID)
             .from(BID_NOTICE_RESULT_PARTICIPANTS)
-            .where(BID_NOTICE_RESULT_PARTICIPANTS.BID_RESULT_ID.`in`(resultsById.keys))
+            .where(BID_NOTICE_RESULT_PARTICIPANTS.BID_RESULT_ID.`in`(winnersById.keys))
             .and(BID_NOTICE_RESULT_PARTICIPANTS.DELETED_AT.isNull)
             .and(numericOpeningRank().eq(1))
             .orderBy(
@@ -361,7 +366,9 @@ internal class BidNoticeResultPublicQueryPersistenceAdapter(
             ).fetch()
             .associate { row ->
                 val resultId = required(row[BID_NOTICE_RESULT_PARTICIPANTS.BID_RESULT_ID], "개찰 1위 result ID가 없습니다.")
-                resultId to
+                val businessNo = row[BID_NOTICE_RESULT_PARTICIPANTS.PARTICIPANT_BUSINESS_NO]
+                val winners = winnersById.getValue(resultId)
+                val participant =
                     BidNoticeResultSectionReadModel.Participant(
                         rank = row[BID_NOTICE_RESULT_PARTICIPANTS.OPENING_RANK],
                         companyName = row[BID_NOTICE_RESULT_PARTICIPANTS.PARTICIPANT_NAME],
@@ -370,13 +377,27 @@ internal class BidNoticeResultPublicQueryPersistenceAdapter(
                         bidRate = row[BID_NOTICE_RESULT_PARTICIPANTS.BID_RATE],
                         bidAmount = row[BID_NOTICE_RESULT_PARTICIPANTS.BID_AMOUNT],
                         resultRemark = row[BID_NOTICE_RESULT_PARTICIPANTS.RESULT_REMARK],
-                        isWinner =
-                            matchesWinner(
-                                row[BID_NOTICE_RESULT_PARTICIPANTS.PARTICIPANT_BUSINESS_NO],
-                                resultsById.getValue(resultId).winnerBusinessNo,
-                            ),
+                        isWinner = matchesAnyWinner(businessNo, winners),
                     )
+                // 화면이 1순위와 winner를 함께 보여 주므로, 1순위가 낙찰자 중 하나면 그 업체를 맨 앞에 둔다.
+                resultId to
+                    OpeningFirstPlace(participant, winners.sortedByDescending { matchesWinner(businessNo, it.businessNo) == true })
             }
+
+    /** 낙찰자 중 한 곳과 같으면 true다. 비교할 수 없는 낙찰자가 섞여 있으면 아니라고 단정하지 않는다. */
+    private fun matchesAnyWinner(
+        participantNo: String?,
+        winners: List<BidNoticeResultSectionReadModel.Winner>,
+    ): Boolean? {
+        val matches = winners.map { matchesWinner(participantNo, it.businessNo) }
+        return if (true in matches) {
+            true
+        } else if (matches.isEmpty() || null in matches) {
+            null
+        } else {
+            false
+        }
+    }
 
     /** 낙찰 전이거나 어느 한쪽 번호라도 열 자리 숫자 또는 3-2-5 형식이 아니면 일치 여부를 판단하지 않는다. */
     private fun matchesWinner(
@@ -433,7 +454,6 @@ internal class BidNoticeResultPublicQueryPersistenceAdapter(
         recheck: BidNoticeResultSectionReadModel.Recheck?,
         previousRebid: BidNoticeResultSectionReadModel.Rebid?,
     ): BidNoticeResultSectionReadModel.ResultSummary {
-        val winner = winner()
         val currentRebid =
             if (status == BidNoticeResultStatus.REBID && (rebidDeadlineAt != null || rebidOpenAt != null)) {
                 rebidReadModel(id, rebidNo, rebidReason, rebidDeadlineAt, rebidOpenAt)
@@ -450,7 +470,7 @@ internal class BidNoticeResultPublicQueryPersistenceAdapter(
             participantCount = participantCount,
             openingResultMessage = openingResultMessage,
             openingFirstPlace = firstPlace,
-            winner = winner,
+            winner = winner(),
             failingReason = failingReason,
             rebid = if (status == BidNoticeResultStatus.REBID) currentRebid else previousRebid,
             recheck = recheck,
@@ -552,6 +572,11 @@ internal class BidNoticeResultPublicQueryPersistenceAdapter(
     ): T = value ?: persistenceError(message)
 
     private fun persistenceError(message: String): Nothing = throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR, message)
+
+    private data class OpeningFirstPlace(
+        val participant: BidNoticeResultSectionReadModel.Participant,
+        val winners: List<BidNoticeResultSectionReadModel.Winner>,
+    )
 
     private data class NoticeRow(
         val id: Long,

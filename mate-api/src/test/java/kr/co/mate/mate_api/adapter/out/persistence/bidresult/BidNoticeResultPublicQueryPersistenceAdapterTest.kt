@@ -399,6 +399,36 @@ class BidNoticeResultPublicQueryPersistenceAdapterTest {
     }
 
     @Test
+    fun `낙찰자가 여러 곳이면 모두 반환하고 개찰 1순위 업체를 맨 앞에 둔다`() {
+        val notice = insertNotice("MULTI-WINNER")
+        val result = insertResult(notice, "1", "000", "AWARDED", winner = true)
+        listOf("둘째 업체" to "2222222222", "개찰 1순위" to "3333333333").forEachIndexed { index, (name, businessNo) ->
+            jdbcTemplate.update(
+                """
+                INSERT INTO bid_notice_result_other_winners
+                    (bid_result_id, winner_order, winner_name, winner_business_no, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """.trimIndent(),
+                result,
+                index + 1,
+                name,
+                businessNo,
+                NOW,
+            )
+        }
+
+        val withoutParticipants = requireNotNull(port.findSection(sectionCondition(notice))).results.single()
+        assertThat(withoutParticipants.winner?.companyName).isEqualTo("낙찰업체")
+        assertThat(withoutParticipants.winner?.otherWinners?.map { it.companyName }).containsExactly("둘째 업체", "개찰 1순위")
+
+        insertParticipant(result, insertParticipantEvidence(notice, result), "1", 1, "개찰 1순위", "333-33-33333")
+        val withFirstPlace = requireNotNull(port.findSection(sectionCondition(notice))).results.single()
+        assertThat(withFirstPlace.openingFirstPlace?.isWinner).isTrue()
+        assertThat(withFirstPlace.winner?.companyName).isEqualTo("개찰 1순위")
+        assertThat(withFirstPlace.winner?.otherWinners?.map { it.companyName }).containsExactly("낙찰업체", "둘째 업체")
+    }
+
+    @Test
     fun `낙찰 전 또는 번호가 누락되거나 형식이 맞지 않으면 1순위 낙찰 여부를 보류한다`() {
         val notice = insertNotice("AWARD-UNKNOWN")
         val pending = insertResult(notice, "1", "001", "AWARD_PENDING")

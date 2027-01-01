@@ -44,6 +44,8 @@ data class BidNoticeResultSectionResponse(
         /** 1순위 업체가 낙찰됐으면 true, 다른 업체가 낙찰됐으면 false, 미확정이거나 비교할 수 없으면 null이다. */
         val openingFirstPlaceIsWinner: Boolean?,
         val winner: Winner?,
+        /** 같은 분류에서 함께 낙찰된 나머지 업체다. 개찰 1순위가 낙찰자면 [winner]에 오고, 한 곳뿐이면 비어 있다. */
+        val otherWinners: List<Winner>,
         val failing: Failing?,
         val rebid: Rebid?,
         val recheck: Recheck?,
@@ -141,6 +143,11 @@ fun BidNoticeResultSectionResult.toResponse() =
                     openingFirstPlace = it.openingFirstPlace?.toResponse(),
                     openingFirstPlaceIsWinner = it.openingFirstPlace?.isWinner,
                     winner = it.winner?.toResponse(),
+                    otherWinners =
+                        it.winner
+                            ?.otherWinners
+                            .orEmpty()
+                            .map { winner -> winner.toResponse() },
                     failing = it.failing?.let { failing -> BidNoticeResultSectionResponse.Failing(failing.reason) },
                     rebid = it.rebid?.toResponse(),
                     recheck = it.recheck?.toResponse(),
