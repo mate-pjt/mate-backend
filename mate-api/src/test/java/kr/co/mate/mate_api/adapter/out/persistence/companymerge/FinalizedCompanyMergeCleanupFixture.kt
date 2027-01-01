@@ -28,7 +28,7 @@ abstract class FinalizedCompanyMergeCleanupFixture {
     @Autowired protected lateinit var fixtureTransactions: PlatformTransactionManager
     private var fixtureSequence = 0
 
-    // 작업 행의 생성 시각은 DB의 실제 현재 시각이라, 기준 시각도 실행할 때의 현재에서 하루 뒤로 잡는다.
+    // 회사의 생성·수정 시각은 DB의 실제 현재 시각이 들어가므로, 기준 시각은 그보다 늦도록 실행할 때의 하루 뒤로 잡는다.
     protected val now: OffsetDateTime =
         OffsetDateTime
             .now(ZoneOffset.UTC)
