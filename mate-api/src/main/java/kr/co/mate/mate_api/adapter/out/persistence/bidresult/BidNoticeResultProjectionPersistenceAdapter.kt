@@ -103,6 +103,7 @@ class BidNoticeResultProjectionPersistenceAdapter(
             openingStatus(command.progress) == RESULT_OPENED &&
             currentStatus in TERMINAL_STATUSES
         ) {
+            if (currentStatus == RESULT_AWARDED) updateOpeningMessage(resultId, command)
             return ResultStatusChange(currentStatus, currentStatus)
         }
         val update = dsl.update(BID_NOTICE_RESULTS).set(BID_NOTICE_RESULTS.UPDATED_AT, command.observedAt)
@@ -154,6 +155,19 @@ class BidNoticeResultProjectionPersistenceAdapter(
             }
         if (affected != 1) persistenceError("BID_RESULT scalar projection 반영 건수가 올바르지 않습니다.")
         return ResultStatusChange(currentStatus, nextStatus)
+    }
+
+    /** 낙찰이 확정된 뒤 온 개찰 요약은 낙찰 정보를 건드리지 않고 안내 문구만 최신으로 바꾼다. */
+    private fun updateOpeningMessage(
+        resultId: Long,
+        command: BidNoticeResultScalarProjectionCommand.OpeningSummary,
+    ) {
+        dsl
+            .update(BID_NOTICE_RESULTS)
+            .set(BID_NOTICE_RESULTS.OPENING_RESULT_MESSAGE, command.resultNoticeContents)
+            .set(BID_NOTICE_RESULTS.UPDATED_AT, command.observedAt)
+            .where(BID_NOTICE_RESULTS.ID.eq(resultId))
+            .execute()
     }
 
     /**

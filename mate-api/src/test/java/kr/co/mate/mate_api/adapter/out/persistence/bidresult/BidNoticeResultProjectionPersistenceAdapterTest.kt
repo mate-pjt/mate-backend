@@ -101,6 +101,26 @@ class BidNoticeResultProjectionPersistenceAdapterTest {
     }
 
     @Test
+    fun `낙찰이 확정된 뒤 안내 문구만 바뀌면 낙찰 정보를 두고 문구만 바꾼다`() {
+        val fixture = fixture("NOTE-AWARDED")
+        port.apply(opening(fixture, VERSION, FP_A, "낙찰자없음"))
+        jdbc.update("UPDATE bid_notice_results SET result_status = 'AWARDED', winner_name = '낙찰사' WHERE id = ?", fixture.resultId)
+        val later = fixture.copy(payloadId = summaryPayload(fixture, NOW.plusDays(1)))
+
+        assertOutcome(
+            port.apply(opening(later, VERSION, FP_B, null)),
+            BidNoticeResultProjectionApplyResult.APPLIED,
+            emptySet(),
+        )
+
+        assertThat(message(fixture.resultId)).isNull()
+        assertThat(status(fixture.resultId)).isEqualTo("AWARDED")
+        assertThat(
+            jdbc.queryForObject("SELECT winner_name FROM bid_notice_results WHERE id = ?", String::class.java, fixture.resultId),
+        ).isEqualTo("낙찰사")
+    }
+
+    @Test
     fun `입력일시가 같은 개찰 요약은 먼저 받은 응답이 늦게 처리돼도 최신 문구를 덮지 않는다`() {
         val fixture = fixture("NOTE-LATE")
         val latest = fixture.copy(payloadId = summaryPayload(fixture, NOW.plusDays(1)))
