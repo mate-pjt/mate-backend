@@ -14,6 +14,7 @@ import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.jooq.DSLContext
+import org.jooq.ExecuteListener
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.springframework.beans.factory.annotation.Autowired
@@ -172,6 +173,36 @@ class BidNoticeResultRecheckPersistenceIntegrationTest {
         openingNotices.forEach { insertState(it, NOW.minusMinutes(1)) }
 
         assertThat(adapter.lockAndFindDueGroups(NOW, 4).map { it.bidNoticeId }).containsExactlyElementsOf(openingNotices)
+    }
+
+    @Test
+    fun `후보를 읽은 뒤 최종 낙찰 확인이 미뤄진 공고는 낙찰 자리를 쓰지 않는다`() {
+        val openingNotices = (1..4).map { insertNotice("POSTPONED-OPENING-$it") }
+        openingNotices.forEach { insertState(it, NOW.minusDays(1)) }
+        val postponedNotice = insertNotice("POSTPONED-BOTH")
+        insertState(postponedNotice, NOW.minusMinutes(1))
+        val postponedAward = insertResultState(postponedNotice, insertResult(postponedNotice), "FINAL_AWARD")
+        val awardNotice = insertNotice("POSTPONED-AWARD")
+        insertResultState(awardNotice, insertResult(awardNotice), "FINAL_AWARD")
+        // 후보를 읽은 뒤 첫 공고를 잠그기 직전에 다른 작업이 낙찰 확인을 미룬 상황을 만든다.
+        var postponed = false
+        val listener =
+            ExecuteListener.onExecuteStart { context ->
+                if (!postponed && context.sql()?.contains("pg_try_advisory_xact_lock") == true) {
+                    postponed = true
+                    jdbcTemplate.update(
+                        "UPDATE bid_notice_result_recheck_states SET next_check_at = ? WHERE id = ?",
+                        NOW.plusDays(1),
+                        postponedAward,
+                    )
+                }
+            }
+        val selector = BidNoticeResultRecheckDueSelector(dsl.configuration().deriveAppending(listener).dsl())
+
+        val groups = selector.lockAndFind(NOW, 4)
+
+        assertThat(postponed).isTrue()
+        assertThat(groups.map { it.bidNoticeId }).containsExactlyElementsOf(openingNotices.take(3) + awardNotice)
     }
 
     @Test
