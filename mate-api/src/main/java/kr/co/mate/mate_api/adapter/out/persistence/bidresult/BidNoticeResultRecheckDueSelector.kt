@@ -19,7 +19,12 @@ import org.jooq.impl.DSL
 import org.springframework.stereotype.Component
 import java.time.OffsetDateTime
 
-/** due 공고를 결정적 순서로 훑고 기능 전용 advisory lock 아래 state 집합을 확정한다. */
+/**
+ * due 공고를 결정적 순서로 훑고 기능 전용 advisory lock 아래 state 집합을 확정한다.
+ *
+ * 개찰 확인이 훨씬 많아 오래된 순서로만 고르면 최종 낙찰 확인이 몇 주씩 밀린다.
+ * 그래서 전체 수는 그대로 두고 1/4을 최종 낙찰에 먼저 준다. 낙찰이 그보다 적으면 남은 자리는 나머지가 쓴다.
+ */
 @Component
 class BidNoticeResultRecheckDueSelector(
     private val dsl: DSLContext,
@@ -29,11 +34,33 @@ class BidNoticeResultRecheckDueSelector(
         limit: Int,
     ): List<BidNoticeResultDueGroup> {
         completeUnreservedUnavailableNotices(currentAt)
+        val awardLimit = limit / AWARD_SHARE
+        // 후보를 읽은 뒤 다른 작업이 최종 낙찰 확인을 미뤘을 수 있어, 잠근 뒤에도 남아 있는 공고만 배정에 센다.
+        val awardGroups =
+            lockGroups(candidateNoticeIds(currentAt, awardLimit, finalAwardState()), currentAt, awardLimit, ::hasFinalAwardState)
+        val awardNoticeIds = awardGroups.map(BidNoticeResultDueGroup::bidNoticeId).toSet()
+        val otherGroups =
+            lockGroups(
+                candidateNoticeIds(currentAt, limit, DSL.noCondition()).filterNot(awardNoticeIds::contains),
+                currentAt,
+                limit - awardGroups.size,
+            )
+        return (awardGroups + otherGroups).sortedWith(
+            compareBy(BidNoticeResultDueGroup::selectedNextCheckAt, BidNoticeResultDueGroup::bidNoticeId),
+        )
+    }
+
+    private fun lockGroups(
+        candidateIds: List<Long>,
+        currentAt: OffsetDateTime,
+        limit: Int,
+        accepts: (BidNoticeResultDueGroup) -> Boolean = { true },
+    ): List<BidNoticeResultDueGroup> {
         val selected = mutableListOf<BidNoticeResultDueGroup>()
-        for (bidNoticeId in candidateNoticeIds(currentAt, limit)) {
+        for (bidNoticeId in candidateIds) {
             if (selected.size == limit) break
             if (!tryLockNotice(bidNoticeId)) continue
-            lockAndBuildGroup(bidNoticeId, currentAt)?.let(selected::add)
+            lockAndBuildGroup(bidNoticeId, currentAt)?.takeIf(accepts)?.let(selected::add)
         }
         return selected
     }
@@ -62,6 +89,7 @@ class BidNoticeResultRecheckDueSelector(
     private fun candidateNoticeIds(
         currentAt: OffsetDateTime,
         limit: Int,
+        stateCondition: Condition,
     ): List<Long> {
         val earliestNextCheckAt = DSL.min(BID_NOTICE_RESULT_RECHECK_STATES.NEXT_CHECK_AT)
         return dsl
@@ -72,6 +100,7 @@ class BidNoticeResultRecheckDueSelector(
             .where(BID_NOTICE_RESULT_RECHECK_STATES.RECHECK_STATUS.eq(ACTIVE))
             .and(BID_NOTICE_RESULT_RECHECK_STATES.NEXT_CHECK_AT.le(currentAt))
             .and(BID_NOTICE_RESULT_RECHECK_STATES.DELETED_AT.isNull)
+            .and(stateCondition)
             .and(BID_NOTICES.DELETED_AT.isNull)
             .and(BID_NOTICES.STATUS.ne(BidNoticeStatus.CANCELLED.name))
             .and(noActiveReservationForNotice())
@@ -164,6 +193,17 @@ class BidNoticeResultRecheckDueSelector(
             .eq(DSL.inline(ACTIVE))
             .and(BID_NOTICE_RESULT_RECHECK_STATES.DELETED_AT.isNull)
 
+    private fun finalAwardState(): Condition = BID_NOTICE_RESULT_RECHECK_STATES.PHASE.eq(FINAL_AWARD)
+
+    private fun hasFinalAwardState(group: BidNoticeResultDueGroup): Boolean =
+        dsl.fetchExists(
+            dsl
+                .selectOne()
+                .from(BID_NOTICE_RESULT_RECHECK_STATES)
+                .where(BID_NOTICE_RESULT_RECHECK_STATES.ID.`in`(group.states.map(BidNoticeResultDueState::id)))
+                .and(finalAwardState()),
+        )
+
     private fun noActiveReservationForNotice() =
         DSL.notExists(
             DSL
@@ -228,6 +268,8 @@ class BidNoticeResultRecheckDueSelector(
 
     private companion object {
         const val ACTIVE = "ACTIVE"
+        const val FINAL_AWARD = "FINAL_AWARD"
+        const val AWARD_SHARE = 4
         const val NOTICE_LOCK_NAMESPACE = "bid-result-recheck-notice"
         const val NOTICE_LOCK_SEED = 0x42525253L
         const val CANDIDATE_SCAN_MULTIPLIER = 10
