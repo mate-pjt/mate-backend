@@ -104,6 +104,32 @@ class CompanyProfileQueryPersistenceAdapterTest {
     }
 
     @Test
+    fun `업종이나 금액이 없어 실적이 되지 못한 대표면허 행만 반환한다`() {
+        val companyId = insertCompany("8333333333")
+        // 다른 테스트가 커밋해 둔 보고서가 보이지 않도록 먼 과거 시점에서 조회한다.
+        val query = CompanyConstructionCapabilityReadQuery(companyId, LocalDate.of(2001, 1, 2), PROCESSED_PAST.plusDays(2), 501)
+        insertReportSource("8333333333", LocalDate.of(2001, 1, 1), PROCESSED_PAST)
+
+        assertThat(capabilityAdapter.findUnlistedRepresentatives(query)).isEmpty()
+
+        val source = insertReportSource("8333333333", LocalDate.of(2001, 1, 2), PROCESSED_PAST.plusDays(1), "UNMAPPED")
+
+        assertThat(capabilityAdapter.findUnlistedRepresentatives(query).single().amountKrw).isEqualByComparingTo("100")
+
+        jdbc.update(
+            """
+            UPDATE procurement_company_capability_observations
+            SET mapping_status = 'CURRENT_NAME', target_industry_id = ?, raw_amount_text = '', amount_krw = NULL
+            WHERE id = ?
+            """.trimIndent(),
+            industryId(),
+            source.capabilityObservationId,
+        )
+
+        assertThat(capabilityAdapter.findUnlistedRepresentatives(query).single().amountKrw).isNull()
+    }
+
+    @Test
     fun `certification adapter는 저장된 active UNKNOWN의 provenance를 유지한다`() {
         val companyId = insertCompany("8333333333")
         val source = insertReportSource("8333333333", LocalDate.of(2026, 8, 10), PROCESSED_OLD)
@@ -560,6 +586,7 @@ class CompanyProfileQueryPersistenceAdapterTest {
         val PROCESSED_OLD: OffsetDateTime = OffsetDateTime.parse("2026-08-10T10:00:00+09:00")
         val PROCESSED_MIDDLE: OffsetDateTime = OffsetDateTime.parse("2026-08-11T10:00:00+09:00")
         val PROCESSED_NEW: OffsetDateTime = OffsetDateTime.parse("2026-08-12T10:00:00+09:00")
+        val PROCESSED_PAST: OffsetDateTime = OffsetDateTime.parse("2001-01-01T10:00:00+09:00")
         val HISTORY_START: OffsetDateTime = OffsetDateTime.parse("2026-08-13T00:00:00+09:00")
         val HISTORY_BOUNDARY: OffsetDateTime = OffsetDateTime.parse("2026-08-14T00:00:00+09:00")
         val REMOVE_BOUNDARY: OffsetDateTime = OffsetDateTime.parse("2026-08-16T00:00:00+09:00")

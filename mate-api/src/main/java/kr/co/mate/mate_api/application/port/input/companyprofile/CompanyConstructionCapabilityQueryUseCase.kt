@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.port.input.companyprofile
 
+import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyCapabilitySummary
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileRepresentativeDisplayStatus
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileValueSource
 import java.math.BigDecimal
@@ -19,11 +20,12 @@ data class GetCompanyConstructionCapabilityAssessmentsCommand(
     val asOf: LocalDate?,
 )
 
-/** current industry 그룹, representative 파생값과 매핑되지 않은 관측 수를 담은 조회 결과다. */
+/** 회사 정보 요약, current industry 그룹, representative 파생값과 매핑되지 않은 관측 수를 담은 조회 결과다. */
 data class CompanyConstructionCapabilityAssessmentsResult(
     val asOf: LocalDate?,
     val representativeStatus: CompanyProfileRepresentativeDisplayStatus,
     val representativeAssessmentId: UUID?,
+    val summary: CompanyCapabilitySummary,
     val industries: List<CompanyConstructionCapabilityIndustryResult>,
     val unmappedObservationCount: Int,
 )

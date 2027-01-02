@@ -13,6 +13,7 @@ import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileValueS
 import kr.co.mate.mate_api.domain.companyprofile.query.CompanyProfileDataStatus
 import kr.co.mate.mate_api.domain.companyprofile.report.ProcurementCompanyCertificationType
 import kr.co.mate.mate_api.domain.companyprofile.statistics.PublicProcurementPerformancePeriodType
+import kr.co.mate.mate_api.domain.companyregistration.SignupCompanyEvidenceStatus
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.OffsetDateTime
@@ -26,9 +27,24 @@ data class CompanyConstructionCapabilityAssessmentsResponse(
     val representativeStatus: CompanyProfileRepresentativeDisplayStatus,
     @field:Schema(description = "대표 평가 항목 ID. NONE 또는 UNDETERMINED면 null", nullable = true)
     val representativeAssessmentId: UUID?,
+    @field:Schema(description = "회사 정보 카드에 보여 줄 시공능력평가액과 대표면허. 가입 화면과 같은 기준으로 하나를 고른다.")
+    val summary: CompanyConstructionCapabilitySummaryResponse,
     val industries: List<CompanyConstructionCapabilityIndustryResponse>,
     val unmappedObservationCount: Int,
 )
+
+/** 대표면허 금액을 우선해 고른 회사 단위 요약이며 문자열 표현에서 금액을 숨긴다. */
+data class CompanyConstructionCapabilitySummaryResponse(
+    @field:Schema(description = "대표면허의 금액. 없으면 가장 큰 금액, 금액이 하나도 없으면 null. 정수 원 단위", example = "1500000000", nullable = true)
+    val amountKrw: BigDecimal?,
+    @field:Schema(description = "고른 금액의 평가연도. report 관측에는 없을 수 있음", example = "2025", nullable = true)
+    val assessmentYear: Int?,
+    @field:Schema(description = "회사의 대표면허 보유 여부. 금액이나 업종이 확인되지 않은 보고서 대표면허도 YES", example = "YES")
+    val representativeLicenseStatus: SignupCompanyEvidenceStatus,
+) {
+    override fun toString(): String =
+        "CompanyConstructionCapabilitySummaryResponse(representativeLicenseStatus=$representativeLicenseStatus, value=[REDACTED])"
+}
 
 /** capability가 표시되는 현재 업종 그룹이다. */
 data class CompanyConstructionCapabilityIndustryResponse(
@@ -107,6 +123,12 @@ fun CompanyConstructionCapabilityAssessmentsResult.toResponse(): CompanyConstruc
         asOf = asOf,
         representativeStatus = representativeStatus,
         representativeAssessmentId = representativeAssessmentId,
+        summary =
+            CompanyConstructionCapabilitySummaryResponse(
+                summary.amountKrw,
+                summary.assessmentYear,
+                summary.representativeLicenseStatus,
+            ),
         industries =
             industries.map { industry ->
                 CompanyConstructionCapabilityIndustryResponse(

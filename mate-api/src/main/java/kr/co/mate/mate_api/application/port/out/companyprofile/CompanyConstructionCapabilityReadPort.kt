@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.application.port.out.companyprofile
 
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileValueSource
+import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyUnlistedRepresentative
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.OffsetDateTime
@@ -13,6 +14,9 @@ interface CompanyConstructionCapabilityReadPort {
 
     /** raw 식별자를 노출하지 않고 선택 시점의 authoritative report unresolved count를 반환한다. */
     fun countUnmappedObservations(query: CompanyConstructionCapabilityReadQuery): Int
+
+    /** 선택 시점의 authoritative report에서 금액이나 업종이 없어 entry가 되지 못한 대표면허 행을 반환한다. */
+    fun findUnlistedRepresentatives(query: CompanyConstructionCapabilityReadQuery): List<CompanyUnlistedRepresentative>
 }
 
 /** capability SQL에 필요한 회사·날짜·bounded read 조건이다. */

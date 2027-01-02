@@ -103,6 +103,8 @@ class CompanyProfileDataStatusQueryServiceTest {
                     override fun findEntries(query: CompanyConstructionCapabilityReadQuery) = capabilityDates.map(::capability)
 
                     override fun countUnmappedObservations(query: CompanyConstructionCapabilityReadQuery) = error("상태 판단에서 쓰지 않는다")
+
+                    override fun findUnlistedRepresentatives(query: CompanyConstructionCapabilityReadQuery) = error("상태 판단에서 쓰지 않는다")
                 },
             certificationReadPort = CompanyPublicCertificationReadPort { _, _ -> listOf(manualCertification()) },
             performanceReadPort =

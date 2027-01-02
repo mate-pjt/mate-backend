@@ -19,12 +19,14 @@ import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyPubli
 import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyPublicCertificationsUseCase
 import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyPublicProcurementPerformancesCommand
 import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyPublicProcurementPerformancesUseCase
+import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyCapabilitySummary
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileCertificationStatus
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileRepresentativeDisplayStatus
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileValueSource
 import kr.co.mate.mate_api.domain.companyprofile.query.CompanyProfileDataStatus
 import kr.co.mate.mate_api.domain.companyprofile.report.ProcurementCompanyCertificationType
 import kr.co.mate.mate_api.domain.companyprofile.statistics.PublicProcurementPerformancePeriodType
+import kr.co.mate.mate_api.domain.companyregistration.SignupCompanyEvidenceStatus
 import kr.co.mate.mate_api.global.config.AuthenticationCorsConfiguration
 import kr.co.mate.mate_api.global.config.SecurityConfig
 import kr.co.mate.mate_api.global.exception.CompanyMembershipErrorCode
@@ -111,6 +113,8 @@ class CompanyProfileQueryControllerTest {
             .andExpect(jsonPath("$.data.industries[0].assessments[0].version").value(3))
             .andExpect(jsonPath("$.data.industries[0].assessments[0].representativeLicense").value(true))
             .andExpect(jsonPath("$.data.industries[0].assessments[0].amountKrw").value(300))
+            .andExpect(jsonPath("$.data.summary.amountKrw").value(300))
+            .andExpect(jsonPath("$.data.summary.representativeLicenseStatus").value("YES"))
             .andExpect(jsonPath("$.data.unmappedObservationCount").value(1))
 
         mockMvc
@@ -253,6 +257,7 @@ class CompanyProfileQueryControllerTest {
                 LocalDate.of(2026, 8, 15),
                 CompanyProfileRepresentativeDisplayStatus.SELECTED,
                 ASSESSMENT_ID,
+                CompanyCapabilitySummary(BigDecimal("300"), null, SignupCompanyEvidenceStatus.YES),
                 listOf(
                     CompanyConstructionCapabilityIndustryResult(
                         1,
