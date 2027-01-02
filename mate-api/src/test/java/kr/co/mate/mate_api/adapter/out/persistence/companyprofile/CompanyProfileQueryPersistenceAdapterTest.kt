@@ -107,11 +107,12 @@ class CompanyProfileQueryPersistenceAdapterTest {
     fun `업종이나 금액이 없어 실적이 되지 못한 대표면허 행만 반환한다`() {
         val companyId = insertCompany("8333333333")
         val query = CompanyConstructionCapabilityReadQuery(companyId, null, null, 501)
-        insertReportSource("8333333333", LocalDate.of(2026, 8, 10), PROCESSED_OLD)
+        // 다른 테스트가 커밋해 둔 보고서보다 항상 최신이 되도록 먼 미래 날짜를 쓴다.
+        insertReportSource("8333333333", LocalDate.of(2099, 1, 1), PROCESSED_FUTURE)
 
         assertThat(capabilityAdapter.findUnlistedRepresentatives(query)).isEmpty()
 
-        val source = insertReportSource("8333333333", LocalDate.of(2026, 8, 11), PROCESSED_MIDDLE, "UNMAPPED")
+        val source = insertReportSource("8333333333", LocalDate.of(2099, 1, 2), PROCESSED_FUTURE.plusDays(1), "UNMAPPED")
 
         assertThat(capabilityAdapter.findUnlistedRepresentatives(query).single().amountKrw).isEqualByComparingTo("100")
 
@@ -585,6 +586,7 @@ class CompanyProfileQueryPersistenceAdapterTest {
         val PROCESSED_OLD: OffsetDateTime = OffsetDateTime.parse("2026-08-10T10:00:00+09:00")
         val PROCESSED_MIDDLE: OffsetDateTime = OffsetDateTime.parse("2026-08-11T10:00:00+09:00")
         val PROCESSED_NEW: OffsetDateTime = OffsetDateTime.parse("2026-08-12T10:00:00+09:00")
+        val PROCESSED_FUTURE: OffsetDateTime = OffsetDateTime.parse("2099-01-01T10:00:00+09:00")
         val HISTORY_START: OffsetDateTime = OffsetDateTime.parse("2026-08-13T00:00:00+09:00")
         val HISTORY_BOUNDARY: OffsetDateTime = OffsetDateTime.parse("2026-08-14T00:00:00+09:00")
         val REMOVE_BOUNDARY: OffsetDateTime = OffsetDateTime.parse("2026-08-16T00:00:00+09:00")
