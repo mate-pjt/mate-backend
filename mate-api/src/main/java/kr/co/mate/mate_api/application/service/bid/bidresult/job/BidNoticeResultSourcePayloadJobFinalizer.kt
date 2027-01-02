@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.application.service.bid.bidresult.job
 
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultFinalizationContextPort
+import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultOtherWinnerPort
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultPageEvidencePort
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultProjectionPort
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultSourcePayloadPort
@@ -43,6 +44,7 @@ class BidNoticeResultSourcePayloadJobFinalizer(
     private val contextPort: BidNoticeResultFinalizationContextPort,
     private val evidencePort: BidNoticeResultPageEvidencePort,
     private val projectionPort: BidNoticeResultProjectionPort,
+    private val otherWinnerPort: BidNoticeResultOtherWinnerPort,
     private val discoveryPort: BidNoticeResultSummaryDiscoveryPort,
     private val wholeSetPort: BidNoticeResultWholeSetPort,
     private val alertEventRecordingService: BidNoticeResultAlertEventRecordingService,
@@ -80,7 +82,14 @@ class BidNoticeResultSourcePayloadJobFinalizer(
         evidencePort.save(resolved.evidence)
         val completedResultIds = linkedSetOf<Long>()
         resolved.scalarProjections.forEach { projection ->
-            completedResultIds += projectionPort.apply(projection).completedResultIds
+            val outcome = projectionPort.apply(projection)
+            completedResultIds += outcome.completedResultIds
+            if (
+                projection is BidNoticeResultScalarProjectionCommand.FinalAward &&
+                outcome.decision == BidNoticeResultProjectionApplyResult.APPLIED
+            ) {
+                otherWinnerPort.replace(projection.resultKey, resolved.otherWinners[projection].orEmpty(), prepared.processedAt)
+            }
             if (projection is BidNoticeResultScalarProjectionCommand.OpeningSummary) {
                 discoveryPort.record(projection)
             }

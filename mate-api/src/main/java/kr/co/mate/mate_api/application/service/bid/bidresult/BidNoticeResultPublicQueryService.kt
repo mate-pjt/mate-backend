@@ -301,7 +301,7 @@ class BidNoticeResultPublicQueryService(
             isWinner = isWinner,
         )
 
-    private fun BidNoticeResultSectionReadModel.Winner.toResult() =
+    private fun BidNoticeResultSectionReadModel.Winner.toResult(): BidNoticeResultSectionResult.Winner =
         BidNoticeResultSectionResult.Winner(
             companyName = companyName,
             businessNo = businessNo,
@@ -311,6 +311,7 @@ class BidNoticeResultPublicQueryService(
             successfulBidAmount = successfulBidAmount,
             successfulBidRate = successfulBidRate,
             successfulBidDate = successfulBidDate,
+            otherWinners = otherWinners.map { it.toResult() },
         )
 
     private fun BidNoticeResultSectionReadModel.Rebid.toResult() =

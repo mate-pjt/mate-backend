@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.service.bid.bidresult.job
 
+import kr.co.mate.mate_api.application.port.out.bid.bidresult.command.BidNoticeResultScalarProjectionCommand
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.result.BidNoticeResultLockedTarget
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.result.BidNoticeResultParentNotice
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.result.BidNoticeResultSourcePayloadRecord
@@ -62,6 +63,63 @@ class BidNoticeResultPersistenceCommandMapperTest {
             assertThat(it.failedItemCount).isZero()
             assertThat(it.evidence.observation.reportedTotalCount).isEqualTo(1)
         }
+    }
+
+    @Test
+    fun `한 분류에 낙찰자가 여러 곳이면 응답 순서와 관계없이 한 결과로 묶는다`() {
+        val operation = BidNoticeResultSourceOperation.GET_SCSBID_LIST_STTUS_CNSTWK
+        val cheapest = award().copy(winnerName = "가장 싼 업체", winnerBusinessNo = "1111111111", successfulBidAmount = BigDecimal("660"))
+        val next =
+            award().copy(
+                itemIndex = 1,
+                winnerName = "다음 업체",
+                winnerBusinessNo = "2222222222",
+                successfulBidAmount = BigDecimal("870"),
+            )
+
+        fun resolve(vararg items: NaraBidResultFinalAwardItem) =
+            mapper.map(
+                source(operation),
+                page(operation, award()).copy(items = BidNoticeResultPreparedItems.FinalAwards(items.toList())),
+                target(operation),
+                parents(),
+                NOW,
+            )
+
+        val resolved = resolve(next, cheapest)
+        val command = resolved.scalarProjections.single() as BidNoticeResultScalarProjectionCommand.FinalAward
+
+        assertThat(resolved.succeededItemCount).isEqualTo(2)
+        assertThat(command.winnerName).isEqualTo("가장 싼 업체")
+        assertThat(resolved.otherWinners.getValue(command).map { it.name }).containsExactly("다음 업체")
+        assertThat(resolve(cheapest, next).scalarProjections).containsExactly(command)
+        assertThat(resolve(cheapest).scalarProjections.single().contentFingerprint).isNotEqualTo(command.contentFingerprint)
+    }
+
+    @Test
+    fun `낙찰자가 한 곳이면 이미 저장된 fingerprint와 같은 값을 만든다`() {
+        val item = award()
+        val values =
+            listOf(
+                "FINAL_AWARD",
+                listOf(20L, item.key.bidClassificationNo, item.key.rebidNo),
+                item.participantCount,
+                item.winnerName,
+                item.winnerBusinessNo,
+                item.winnerCeoName,
+                item.winnerAddress,
+                item.winnerPhone,
+                item.successfulBidAmount,
+                item.successfulBidRate,
+                item.openedAt,
+                item.successfulBidDate,
+                item.successfulBidOfficer,
+            )
+        val operation = BidNoticeResultSourceOperation.GET_SCSBID_LIST_STTUS_CNSTWK
+
+        val command = mapper.map(source(operation), page(operation, item), target(operation), parents(), NOW).scalarProjections.single()
+
+        assertThat(command.contentFingerprint).isEqualTo(BidNoticeResultContentFingerprint().create(values))
     }
 
     @Test
