@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.application.service.bid.bidresult.job
 
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.command.BidNoticeResultFailureCommand
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.command.BidNoticeResultObservationCommand
+import kr.co.mate.mate_api.application.port.out.bid.bidresult.command.BidNoticeResultOtherWinner
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.command.BidNoticeResultPageEvidenceCommand
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.command.BidNoticeResultParticipantStageCommand
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.command.BidNoticeResultReserveStageCommand
@@ -20,6 +21,7 @@ import kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResul
 import kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResultRebidItem
 import kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResultReservePriceItem
 import org.springframework.stereotype.Component
+import java.math.BigDecimal
 import java.time.OffsetDateTime
 
 /** prepared item에 부모 ID를 결합하고 persistence 전용 command로 변환한다. */
@@ -42,6 +44,7 @@ class BidNoticeResultPersistenceCommandMapper(
         processedAt: OffsetDateTime,
     ): BidNoticeResultResolvedPage {
         val scalar = mutableListOf<BidNoticeResultScalarProjectionCommand>()
+        val finalAwards = mutableListOf<Pair<BidNoticeResultParentNotice, NaraBidResultFinalAwardItem>>()
         val participants = mutableListOf<BidNoticeResultParticipantStageCommand>()
         val reserves = mutableListOf<BidNoticeResultReserveStageCommand>()
         val failures = prepared.itemFailures.map { failure -> mapFailure(failure, source, target, parents) }.toMutableList()
@@ -57,14 +60,16 @@ class BidNoticeResultPersistenceCommandMapper(
             }
             when (item) {
                 is NaraBidResultOpeningSummaryItem -> scalar += opening(source, target, parent, item, processedAt)
-                is NaraBidResultFinalAwardItem -> scalar += finalAward(source, target, parent, item, processedAt)
+                is NaraBidResultFinalAwardItem -> finalAwards += parent to item
                 is NaraBidResultFailingItem -> scalar += failing(source, target, parent, item, processedAt)
                 is NaraBidResultRebidItem -> scalar += rebid(source, requireNotNull(target), parent, item, processedAt)
                 is NaraBidResultParticipantItem -> participants += participant(source, requireNotNull(target), parent, item)
                 is NaraBidResultReservePriceItem -> reserves += reserve(source, requireNotNull(target), parent, item)
             }
         }
-        val succeeded = scalar.size + participants.size + reserves.size
+        val succeeded = scalar.size + finalAwards.size + participants.size + reserves.size
+        val otherWinners = finalAwards(source, target, finalAwards, processedAt)
+        scalar += otherWinners.keys
         val observation =
             BidNoticeResultObservationCommand(
                 envelopeStatus = prepared.observation.envelopeStatus,
@@ -88,6 +93,7 @@ class BidNoticeResultPersistenceCommandMapper(
                     normalizedAt = processedAt,
                 ),
             scalarProjections = scalar,
+            otherWinners = otherWinners,
             succeededItemCount = succeeded,
             failedItemCount = failures.size,
             excludedItemCount = observation.excludedItemCount,
@@ -128,30 +134,45 @@ class BidNoticeResultPersistenceCommandMapper(
         )
     }
 
+    /**
+     * 물품 공고는 한 분류에 낙찰자가 여러 곳일 수 있어, 같은 결과를 같은 시각에 등록한 item을 한 command로 묶는다.
+     * 응답 순서가 바뀌어도 대표가 같도록 낙찰금액이 가장 낮은 업체를 대표로 둔다.
+     */
+    private fun finalAwards(
+        source: BidNoticeResultSourcePayloadRecord,
+        target: BidNoticeResultLockedTarget?,
+        awards: List<Pair<BidNoticeResultParentNotice, NaraBidResultFinalAwardItem>>,
+        observedAt: OffsetDateTime,
+    ): Map<BidNoticeResultScalarProjectionCommand.FinalAward, List<BidNoticeResultOtherWinner>> =
+        awards
+            .groupBy { (parent, item) -> item.executionKey(parent.id) to item.sourceVersionAt.toInstant() }
+            .entries
+            .associate { (identity, sameResult) ->
+                val winners =
+                    sameResult
+                        .map { it.second }
+                        .distinctBy { it.winnerValues() }
+                        .sortedWith(
+                            compareBy<NaraBidResultFinalAwardItem, BigDecimal?>(nullsLast()) { it.successfulBidAmount }
+                                .thenBy { it.winnerBusinessNo },
+                        )
+                finalAward(source, target, identity.first, winners.first(), winners.drop(1), observedAt) to
+                    winners.drop(1).map { it.toOtherWinner() }
+            }
+
     private fun finalAward(
         source: BidNoticeResultSourcePayloadRecord,
         target: BidNoticeResultLockedTarget?,
-        parent: BidNoticeResultParentNotice,
+        key: BidNoticeResultExecutionKey,
         item: NaraBidResultFinalAwardItem,
+        others: List<NaraBidResultFinalAwardItem>,
         observedAt: OffsetDateTime,
     ): BidNoticeResultScalarProjectionCommand.FinalAward {
-        val key = item.executionKey(parent.id)
         val values =
             listOf(
                 "FINAL_AWARD",
                 key.values(),
-                item.participantCount,
-                item.winnerName,
-                item.winnerBusinessNo,
-                item.winnerCeoName,
-                item.winnerAddress,
-                item.winnerPhone,
-                item.successfulBidAmount,
-                item.successfulBidRate,
-                item.openedAt,
-                item.successfulBidDate,
-                item.successfulBidOfficer,
-            )
+            ) + item.winnerValues() + others.map { it.winnerValues() }
         return BidNoticeResultScalarProjectionCommand.FinalAward(
             source.id,
             target?.id,
@@ -173,6 +194,34 @@ class BidNoticeResultPersistenceCommandMapper(
             item.successfulBidOfficer,
         )
     }
+
+    private fun NaraBidResultFinalAwardItem.toOtherWinner() =
+        BidNoticeResultOtherWinner(
+            winnerName,
+            winnerBusinessNo,
+            winnerCeoName,
+            winnerAddress,
+            winnerPhone,
+            successfulBidAmount,
+            successfulBidRate,
+            successfulBidDate,
+        )
+
+    /** 낙찰자가 한 곳일 때의 fingerprint가 이미 저장된 값과 같아야 하므로 순서와 항목을 바꾸지 않는다. */
+    private fun NaraBidResultFinalAwardItem.winnerValues(): List<Any?> =
+        listOf(
+            participantCount,
+            winnerName,
+            winnerBusinessNo,
+            winnerCeoName,
+            winnerAddress,
+            winnerPhone,
+            successfulBidAmount,
+            successfulBidRate,
+            openedAt,
+            successfulBidDate,
+            successfulBidOfficer,
+        )
 
     private fun failing(
         source: BidNoticeResultSourcePayloadRecord,
@@ -421,4 +470,6 @@ data class BidNoticeResultResolvedPage(
     val succeededItemCount: Int,
     val failedItemCount: Int,
     val excludedItemCount: Int,
+    /** 낙찰 command마다 대표와 함께 낙찰된 나머지 업체다. 한 곳뿐이면 빈 목록이다. */
+    val otherWinners: Map<BidNoticeResultScalarProjectionCommand.FinalAward, List<BidNoticeResultOtherWinner>> = emptyMap(),
 )

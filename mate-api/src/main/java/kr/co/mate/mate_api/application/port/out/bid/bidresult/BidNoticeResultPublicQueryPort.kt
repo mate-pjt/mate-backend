@@ -127,6 +127,8 @@ data class BidNoticeResultSectionReadModel(
         val successfulBidAmount: BigDecimal?,
         val successfulBidRate: BigDecimal?,
         val successfulBidDate: LocalDate?,
+        /** 같은 분류에서 함께 낙찰된 나머지 업체다. 한 곳뿐이면 비어 있다. */
+        val otherWinners: List<Winner> = emptyList(),
     )
 
     data class Rebid(
