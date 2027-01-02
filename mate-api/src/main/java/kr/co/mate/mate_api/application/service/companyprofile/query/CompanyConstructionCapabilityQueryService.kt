@@ -10,6 +10,9 @@ import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyConstructi
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyConstructionCapabilityReadPort
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyConstructionCapabilityReadQuery
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
+import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyCapabilitySummary
+import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyCapabilitySummaryCandidate
+import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyCapabilitySummaryPolicy
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileRepresentativeDisplayPolicy
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileRepresentativeValue
 import kr.co.mate.mate_api.global.exception.CompanyProfileQueryErrorCode
@@ -43,8 +46,22 @@ class CompanyConstructionCapabilityQueryService(
             asOf = command.asOf,
             representativeStatus = representative.status,
             representativeAssessmentId = representative.selectedEntryId,
+            summary = summarize(entries, query),
             industries = group(entries),
             unmappedObservationCount = readPort.countUnmappedObservations(query),
+        )
+    }
+
+    /** 확정 실적에 대표가 없을 때만 실적이 되지 못한 보고서 대표 행을 추가로 읽는다. */
+    private fun summarize(
+        entries: List<CompanyConstructionCapabilityReadModel>,
+        query: CompanyConstructionCapabilityReadQuery,
+    ): CompanyCapabilitySummary {
+        val unlisted =
+            if (entries.any { it.representativeLicense == true }) emptyList() else readPort.findUnlistedRepresentatives(query)
+        return CompanyCapabilitySummaryPolicy.summarize(
+            entries.map { CompanyCapabilitySummaryCandidate(it.amountKrw, it.assessmentYear, it.representativeLicense) },
+            unlisted,
         )
     }
 

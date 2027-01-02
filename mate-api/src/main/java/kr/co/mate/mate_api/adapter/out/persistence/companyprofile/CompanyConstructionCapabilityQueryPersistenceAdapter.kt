@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.adapter.out.persistence.companyprofile
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyConstructionCapabilityReadModel
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyConstructionCapabilityReadPort
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyConstructionCapabilityReadQuery
+import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyUnlistedRepresentative
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.DSLContext
@@ -22,6 +23,30 @@ class CompanyConstructionCapabilityQueryPersistenceAdapter(
         if (query.cutoff == null) findCurrent(query) else findAsOf(query)
 
     override fun countUnmappedObservations(query: CompanyConstructionCapabilityReadQuery): Int {
+        val count =
+            fetchReportObservations(
+                query,
+                select = "count(observation.id) AS unmapped_count",
+                condition = "observation.mapping_status IN ('AMBIGUOUS', 'UNMAPPED')",
+            ).firstOrNull()
+        return required(count?.get("unmapped_count", Long::class.java), "capability 미매핑 관측 수가 없습니다.").toInt()
+    }
+
+    override fun findUnlistedRepresentatives(query: CompanyConstructionCapabilityReadQuery): List<CompanyUnlistedRepresentative> =
+        fetchReportObservations(
+            query,
+            select = "observation.amount_krw",
+            condition =
+                "observation.representative_license = TRUE " +
+                    "AND (observation.amount_krw IS NULL OR observation.target_industry_id IS NULL)",
+        ).map { CompanyUnlistedRepresentative(it.get("amount_krw", BigDecimal::class.java)) }
+
+    /** 선택 시점에 보이던 최신 PROCESSED G2B 보고서에서 이 회사의 관측만 읽는다. */
+    private fun fetchReportObservations(
+        query: CompanyConstructionCapabilityReadQuery,
+        select: String,
+        condition: String,
+    ): List<Record> {
         val temporalPredicate =
             if (query.asOf == null) {
                 ""
@@ -34,35 +59,33 @@ class CompanyConstructionCapabilityQueryPersistenceAdapter(
             bindings += required(query.cutoff, "capability 조회 cutoff가 없습니다.")
         }
         bindings += query.companyId
-        val count =
-            dsl
-                .resultQuery(
-                    """
-                    WITH target_snapshot AS (
-                        SELECT id
-                        FROM procurement_company_report_snapshots
-                        WHERE source = 'G2B_REPORT'
-                          AND status = 'PROCESSED'
-                          $temporalPredicate
-                        ORDER BY snapshot_date DESC, processed_at DESC, id DESC
-                        LIMIT 1
-                    ), company_identity AS (
-                        SELECT business_number
-                        FROM companies
-                        WHERE id = ? AND deleted_at IS NULL
-                    )
-                    SELECT count(observation.id) AS unmapped_count
-                    FROM target_snapshot snapshot
-                    JOIN procurement_company_report_companies report_company
-                      ON report_company.snapshot_id = snapshot.id
-                     AND report_company.business_number = (SELECT business_number FROM company_identity)
-                    JOIN procurement_company_capability_observations observation
-                      ON observation.report_company_id = report_company.id
-                    WHERE observation.mapping_status IN ('AMBIGUOUS', 'UNMAPPED')
-                    """.trimIndent(),
-                    *bindings.toTypedArray(),
-                ).fetchOne()
-        return required(count?.get("unmapped_count", Long::class.java), "capability 미매핑 관측 수가 없습니다.").toInt()
+        return dsl
+            .resultQuery(
+                """
+                WITH target_snapshot AS (
+                    SELECT id
+                    FROM procurement_company_report_snapshots
+                    WHERE source = 'G2B_REPORT'
+                      AND status = 'PROCESSED'
+                      $temporalPredicate
+                    ORDER BY snapshot_date DESC, processed_at DESC, id DESC
+                    LIMIT 1
+                ), company_identity AS (
+                    SELECT business_number
+                    FROM companies
+                    WHERE id = ? AND deleted_at IS NULL
+                )
+                SELECT $select
+                FROM target_snapshot snapshot
+                JOIN procurement_company_report_companies report_company
+                  ON report_company.snapshot_id = snapshot.id
+                 AND report_company.business_number = (SELECT business_number FROM company_identity)
+                JOIN procurement_company_capability_observations observation
+                  ON observation.report_company_id = report_company.id
+                WHERE $condition
+                """.trimIndent(),
+                *bindings.toTypedArray(),
+            ).fetch()
     }
 
     private fun findCurrent(query: CompanyConstructionCapabilityReadQuery): List<CompanyConstructionCapabilityReadModel> =
