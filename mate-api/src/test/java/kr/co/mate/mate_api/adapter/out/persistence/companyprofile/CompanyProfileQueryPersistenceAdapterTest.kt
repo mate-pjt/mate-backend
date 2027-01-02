@@ -104,6 +104,31 @@ class CompanyProfileQueryPersistenceAdapterTest {
     }
 
     @Test
+    fun `업종이나 금액이 없어 실적이 되지 못한 대표면허 행만 반환한다`() {
+        val companyId = insertCompany("8333333333")
+        val query = CompanyConstructionCapabilityReadQuery(companyId, null, null, 501)
+        insertReportSource("8333333333", LocalDate.of(2026, 8, 10), PROCESSED_OLD)
+
+        assertThat(capabilityAdapter.findUnlistedRepresentatives(query)).isEmpty()
+
+        val source = insertReportSource("8333333333", LocalDate.of(2026, 8, 11), PROCESSED_MIDDLE, "UNMAPPED")
+
+        assertThat(capabilityAdapter.findUnlistedRepresentatives(query).single().amountKrw).isEqualByComparingTo("100")
+
+        jdbc.update(
+            """
+            UPDATE procurement_company_capability_observations
+            SET mapping_status = 'CURRENT_NAME', target_industry_id = ?, raw_amount_text = '', amount_krw = NULL
+            WHERE id = ?
+            """.trimIndent(),
+            industryId(),
+            source.capabilityObservationId,
+        )
+
+        assertThat(capabilityAdapter.findUnlistedRepresentatives(query).single().amountKrw).isNull()
+    }
+
+    @Test
     fun `certification adapter는 저장된 active UNKNOWN의 provenance를 유지한다`() {
         val companyId = insertCompany("8333333333")
         val source = insertReportSource("8333333333", LocalDate.of(2026, 8, 10), PROCESSED_OLD)

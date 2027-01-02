@@ -14,8 +14,10 @@ import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileCertificationStatus
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileRepresentativeDisplayStatus
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileValueSource
+import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyUnlistedRepresentative
 import kr.co.mate.mate_api.domain.companyprofile.report.ProcurementCompanyCertificationType
 import kr.co.mate.mate_api.domain.companyprofile.statistics.PublicProcurementPerformancePeriodType
+import kr.co.mate.mate_api.domain.companyregistration.SignupCompanyEvidenceStatus
 import kr.co.mate.mate_api.global.exception.CompanyMembershipErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyProfileQueryErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
@@ -45,6 +47,8 @@ class CompanyProfileQueryServicesTest {
         assertThat(result.representativeAssessmentId).isEqualTo(selectedId)
         assertThat(result.industries.single().assessments).hasSize(2)
         assertThat(result.unmappedObservationCount).isEqualTo(2)
+        assertThat(result.summary.representativeLicenseStatus).isEqualTo(SignupCompanyEvidenceStatus.YES)
+        assertThat(port.unlistedCalls).isZero()
         assertThat(port.lastQuery?.cutoff?.offset).isEqualTo(ZoneOffset.ofHours(9))
 
         val error =
@@ -53,6 +57,23 @@ class CompanyProfileQueryServicesTest {
             }
         assertThat(error.errorCode).isEqualTo(CompanyProfileQueryErrorCode.FUTURE_AS_OF)
         assertThat(authorization.calls).allMatch { it.permission == CompanyPermission.COMPANY_INFORMATION_VIEW }
+    }
+
+    @Test
+    fun `대표가 실적으로 저장되지 못한 회사도 보고서 대표를 요약에 반영한다`() {
+        val port =
+            CapabilityPort(
+                listOf(capability(UUID.randomUUID(), false), capability(UUID.randomUUID(), false)),
+                listOf(CompanyUnlistedRepresentative(BigDecimal("2134000000"))),
+            )
+
+        val result =
+            CompanyConstructionCapabilityQueryService(adminMembership(), port, CLOCK)
+                .get(GetCompanyConstructionCapabilityAssessmentsCommand(ACCOUNT_ID, COMPANY_ID, null))
+
+        assertThat(result.representativeAssessmentId).isNull()
+        assertThat(result.summary.amountKrw).isEqualByComparingTo("2134000000")
+        assertThat(result.summary.representativeLicenseStatus).isEqualTo(SignupCompanyEvidenceStatus.YES)
     }
 
     @Test
@@ -181,10 +202,12 @@ class CompanyProfileQueryServicesTest {
 
     private class CapabilityPort(
         private val entries: List<CompanyConstructionCapabilityReadModel>,
+        private val unlisted: List<CompanyUnlistedRepresentative> = emptyList(),
     ) : CompanyConstructionCapabilityReadPort {
         var lastQuery: CompanyConstructionCapabilityReadQuery? = null
         var findCalls: Int = 0
         var unmappedCalls: Int = 0
+        var unlistedCalls: Int = 0
 
         override fun findEntries(query: CompanyConstructionCapabilityReadQuery): List<CompanyConstructionCapabilityReadModel> {
             lastQuery = query
@@ -195,6 +218,11 @@ class CompanyProfileQueryServicesTest {
         override fun countUnmappedObservations(query: CompanyConstructionCapabilityReadQuery): Int {
             unmappedCalls += 1
             return 2
+        }
+
+        override fun findUnlistedRepresentatives(query: CompanyConstructionCapabilityReadQuery): List<CompanyUnlistedRepresentative> {
+            unlistedCalls += 1
+            return unlisted
         }
     }
 
